@@ -101,8 +101,8 @@ export function buildLayers({ run, result, stepOf, finished }: SceneInput): Laye
     }),
   ];
 
+  // All trees under all frontiers, so no friend's search buries another's frontier.
   for (const f of run.friends) {
-    const step = stepOf(f.friendId);
     layers.push(
       new PathLayer({
         id: `tree-${f.friendId}`,
@@ -112,8 +112,14 @@ export function buildLayers({ run, result, stepOf, finished }: SceneInput): Laye
         getWidth: 2.5,
         widthUnits: "pixels",
         extensions: [filter1],
-        filterRange: treeFilterRange(step),
+        filterRange: treeFilterRange(stepOf(f.friendId)),
+        // Dimmed once finished so the result paths stand out over overlapping searches.
+        opacity: finished ? 0.35 : 1,
       }),
+    );
+  }
+  for (const f of run.friends) {
+    layers.push(
       new ScatterplotLayer({
         id: `frontier-${f.friendId}`,
         data: f.frontier,
@@ -121,7 +127,7 @@ export function buildLayers({ run, result, stepOf, finished }: SceneInput): Laye
         getRadius: 3.5,
         radiusUnits: "pixels",
         extensions: [filter2],
-        filterRange: frontierFilterRange(step),
+        filterRange: frontierFilterRange(stepOf(f.friendId)),
       }),
     );
   }
@@ -133,6 +139,17 @@ export function buildLayers({ run, result, stepOf, finished }: SceneInput): Laye
 function resultLayers(result: SolveOk): Layer[] {
   const m = result.meeting;
   return [
+    // White casing so each path stays visible over a search area of its own colour.
+    new PathLayer({
+      id: "final-paths-outline",
+      data: result.friends,
+      getPath: (d: SolveOk["friends"][number]) => d.path,
+      getColor: [255, 255, 255, 255],
+      getWidth: 11,
+      widthUnits: "pixels",
+      capRounded: true,
+      jointRounded: true,
+    }),
     new PathLayer({
       id: "final-paths",
       data: result.friends,
