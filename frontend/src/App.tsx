@@ -1,15 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Player } from "./animation/player";
 import { usePlayer } from "./animation/usePlayer";
 import { getApi, type Api } from "./api/client";
 import { ApiError, NETWORK_MESSAGE, runErrorMessage, solveFailureMessage } from "./api/errors";
+import BottomSheet from "./components/BottomSheet";
 import FriendList from "./components/FriendList";
 import FriendStats from "./components/FriendStats";
 import PlaybackControls from "./components/PlaybackControls";
 import ResultPanel from "./components/ResultPanel";
 import RoutePanel, { RouteResult } from "./components/RoutePanel";
 import SolveControls from "./components/SolveControls";
-import { parseDurationSeconds } from "./components/format";
+import { sheetReducer } from "./components/sheet";
+import { formatKm, parseDurationSeconds } from "./components/format";
 import {
   addFriend,
   moveFriend,
@@ -29,7 +31,8 @@ import {
   type Endpoints,
 } from "./components/route";
 import { prepareRun } from "./map/layers";
-import MapView, { type MapRun } from "./map/MapView";
+import MapView, { type FitPadding, type MapRun } from "./map/MapView";
+import { meetingTitle } from "./map/routeGeometry";
 import type { GraphStatus, Objective, RouteOk, SolveOk } from "./types/api";
 import "./styles.css";
 
@@ -40,7 +43,32 @@ const TABS: { value: Mode; label: string }[] = [
   { value: "route", label: "單一路線" },
 ];
 
+const PHONE_QUERY = "(max-width: 767px)";
+
+/** Fit padding clearing the collapsed bottom sheet (phone) or the floating card (desktop). */
+const PHONE_FIT_PADDING: FitPadding = { top: 40, bottom: 100, left: 24, right: 24 };
+const DESKTOP_FIT_PADDING: FitPadding = { top: 40, bottom: 40, left: 384, right: 40 };
+
+function matchesPhone(): boolean {
+  return typeof window !== "undefined" && window.matchMedia(PHONE_QUERY).matches;
+}
+
+/** True while the viewport is phone-sized; follows resizes and rotations. */
+function useIsPhone(): boolean {
+  const [isPhone, setIsPhone] = useState(matchesPhone);
+  useEffect(() => {
+    const mql = window.matchMedia(PHONE_QUERY);
+    const onChange = () => setIsPhone(mql.matches);
+    onChange();
+    mql.addEventListener("change", onChange);
+    return () => mql.removeEventListener("change", onChange);
+  }, []);
+  return isPhone;
+}
+
 export default function App() {
+  const isPhone = useIsPhone();
+  const [sheetSize, dispatchSheet] = useReducer(sheetReducer, "half");
   const [mode, setMode] = useState<Mode>("meeting");
   const [friends, setFriends] = useState<Friend[]>([]);
   const [endpoints, setEndpoints] = useState<Endpoints>(EMPTY_ENDPOINTS);
@@ -236,6 +264,114 @@ export default function App() {
     [run, isRoute, friends],
   );
 
+  const finished = run?.player.status === "finished";
+
+  // Collapse the sheet once per run when its result appears, so the route draw-on is visible.
+  const collapsedForRun = useRef<MapRun | null>(null);
+  useEffect(() => {
+    if (!run || !finished || collapsedForRun.current === run) return;
+    collapsedForRun.current = run;
+    dispatchSheet({ type: "resultShown" });
+  }, [run, finished]);
+
+  const summary =
+    finished && isRoute && routeResult
+      ? `路線 ${formatKm(routeResult.distance_m)}`
+      : finished && !isRoute && shownResult
+        ? `集合點：${meetingTitle(shownResult)} · 總距離 ${formatKm(shownResult.total_distance_m)}`
+        : isRoute
+          ? "單一路線"
+          : `集合點 · ${friends.length} 位朋友`;
+
+  const panel = (
+    <>
+      <header>
+        <h1>台灣道路演算法遊樂場</h1>
+        <p className="muted">
+          {graph === null
+            ? "正在確認後端狀態…"
+            : graph === "unreachable"
+              ? NETWORK_MESSAGE
+              : graph.loaded
+                ? `道路資料已載入：${graph.node_count.toLocaleString()} 個路口`
+                : "道路資料尚未載入"}
+        </p>
+      </header>
+
+      <div className="toggle" role="tablist" aria-label="模式">
+        {TABS.map((t) => (
+          <button
+            key={t.value}
+            type="button"
+            role="tab"
+            aria-selected={mode === t.value}
+            className={mode === t.value ? "on" : ""}
+            onClick={() => onMode(t.value)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {isRoute ? (
+        <RoutePanel
+          endpoints={endpoints}
+          notice={notice}
+          onClear={onClearEndpoints}
+          durationText={durationText}
+          onDurationText={onDurationText}
+          canRoute={toRouteRequest(endpoints) !== null && durationS !== null}
+          solving={solving}
+          onRoute={onRoute}
+        />
+      ) : (
+        <>
+          <section>
+            <h2>朋友（{friends.length}/10）</h2>
+            <FriendList friends={friends} onRename={onRename} onRemove={onRemove} />
+            {notice && <p className="warn">{notice}</p>}
+            {friends.length === 1 && <p className="hint">再放一位朋友才能找集合點。</p>}
+          </section>
+
+          <SolveControls
+            objective={objective}
+            onObjective={onObjective}
+            durationText={durationText}
+            onDurationText={onDurationText}
+            canSolve={!tooFew && durationS !== null}
+            solving={solving}
+            onSolve={onSolve}
+          />
+        </>
+      )}
+      {durationS === null && <p className="warn">動畫總長請輸入 1 到 120 秒</p>}
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+
+      {run && shownResult && (
+        <>
+          <PlaybackControls player={run.player} />
+          <FriendStats player={run.player} result={shownResult} />
+          {isRoute ? (
+            run.player.status === "finished" && routeResult ? (
+              <RouteResult result={routeResult} />
+            ) : (
+              <p className="hint">搜尋動畫播完後會畫出最短路線。</p>
+            )
+          ) : run.player.status === "finished" ? (
+            <ResultPanel result={shownResult} />
+          ) : (
+            <p className="hint">搜尋動畫播完後會畫出每位朋友的路線和集合點。</p>
+          )}
+        </>
+      )}
+      <p className="muted small">道路距離沿可開車道路計算，未考慮轉彎限制。</p>
+    </>
+  );
+
   return (
     <div className="app">
       <MapView
@@ -243,93 +379,15 @@ export default function App() {
         run={run}
         onMapClick={isRoute ? onPlaceEndpoint : onAddFriend}
         onMoveMarker={isRoute ? onMoveEndpoint : onMoveFriend}
+        fitPadding={isPhone ? PHONE_FIT_PADDING : DESKTOP_FIT_PADDING}
       />
-      <aside className="panel">
-        <header>
-          <h1>台灣道路演算法遊樂場</h1>
-          <p className="muted">
-            {graph === null
-              ? "正在確認後端狀態…"
-              : graph === "unreachable"
-                ? NETWORK_MESSAGE
-                : graph.loaded
-                  ? `道路資料已載入：${graph.node_count.toLocaleString()} 個路口`
-                  : "道路資料尚未載入"}
-          </p>
-        </header>
-
-        <div className="toggle" role="tablist" aria-label="模式">
-          {TABS.map((t) => (
-            <button
-              key={t.value}
-              type="button"
-              role="tab"
-              aria-selected={mode === t.value}
-              className={mode === t.value ? "on" : ""}
-              onClick={() => onMode(t.value)}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-
-        {isRoute ? (
-          <RoutePanel
-            endpoints={endpoints}
-            notice={notice}
-            onClear={onClearEndpoints}
-            durationText={durationText}
-            onDurationText={onDurationText}
-            canRoute={toRouteRequest(endpoints) !== null && durationS !== null}
-            solving={solving}
-            onRoute={onRoute}
-          />
-        ) : (
-          <>
-            <section>
-              <h2>朋友（{friends.length}/10）</h2>
-              <FriendList friends={friends} onRename={onRename} onRemove={onRemove} />
-              {notice && <p className="warn">{notice}</p>}
-              {friends.length === 1 && <p className="hint">再放一位朋友才能找集合點。</p>}
-            </section>
-
-            <SolveControls
-              objective={objective}
-              onObjective={onObjective}
-              durationText={durationText}
-              onDurationText={onDurationText}
-              canSolve={!tooFew && durationS !== null}
-              solving={solving}
-              onSolve={onSolve}
-            />
-          </>
-        )}
-        {durationS === null && <p className="warn">動畫總長請輸入 1 到 120 秒</p>}
-        {error && (
-          <p className="error" role="alert">
-            {error}
-          </p>
-        )}
-
-        {run && shownResult && (
-          <>
-            <PlaybackControls player={run.player} />
-            <FriendStats player={run.player} result={shownResult} />
-            {isRoute ? (
-              run.player.status === "finished" && routeResult ? (
-                <RouteResult result={routeResult} />
-              ) : (
-                <p className="hint">搜尋動畫播完後會畫出最短路線。</p>
-              )
-            ) : run.player.status === "finished" ? (
-              <ResultPanel result={shownResult} />
-            ) : (
-              <p className="hint">搜尋動畫播完後會畫出每位朋友的路線和集合點。</p>
-            )}
-          </>
-        )}
-        <p className="muted small">道路距離沿可開車道路計算，未考慮轉彎限制。</p>
-      </aside>
+      {isPhone ? (
+        <BottomSheet size={sheetSize} onAction={dispatchSheet} summary={summary}>
+          {panel}
+        </BottomSheet>
+      ) : (
+        <aside className="panel">{panel}</aside>
+      )}
     </div>
   );
 }

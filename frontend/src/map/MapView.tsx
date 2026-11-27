@@ -25,7 +25,18 @@ interface Props {
   run: MapRun | null;
   onMapClick: (lng: number, lat: number) => void;
   onMoveMarker: (id: string, lng: number, lat: number) => void;
+  /** Padding for fitting a run's region, so overlapping UI (sheet, card) doesn't hide it. */
+  fitPadding?: FitPadding;
 }
+
+export interface FitPadding {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+}
+
+const DEFAULT_FIT_PADDING = 40;
 
 /** Duration of the route draw-on once the search finishes. */
 const REVEAL_MS = 1500;
@@ -38,7 +49,7 @@ function placeText(p: NearbyPlace): string {
   return `${p.name}（${p.category}，${formatMeters(p.distance_m)}）`;
 }
 
-export default function MapView({ markers, run, onMapClick, onMoveMarker }: Props) {
+export default function MapView({ markers, run, onMapClick, onMoveMarker, fitPadding }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const overlayRef = useRef<MapLibreOverlay | null>(null);
@@ -46,6 +57,9 @@ export default function MapView({ markers, run, onMapClick, onMoveMarker }: Prop
   const popupRef = useRef<maplibregl.Popup | null>(null);
   const clickRef = useRef(onMapClick);
   clickRef.current = onMapClick;
+  // Read when a run is fitted; a layout change alone doesn't refit.
+  const fitPaddingRef = useRef(fitPadding);
+  fitPaddingRef.current = fitPadding;
 
   // Create the map once.
   useEffect(() => {
@@ -57,7 +71,7 @@ export default function MapView({ markers, run, onMapClick, onMoveMarker }: Prop
       zoom: TAIWAN_ZOOM,
       attributionControl: { compact: false },
     });
-    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-left");
+    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
     const popup = new maplibregl.Popup({ closeButton: true, closeOnClick: false, offset: 12 });
     const overlay = new MapLibreOverlay({
       interleaved: false,
@@ -148,7 +162,7 @@ export default function MapView({ markers, run, onMapClick, onMoveMarker }: Prop
         [minLon, minLat],
         [maxLon, maxLat],
       ],
-      { padding: 40, maxZoom: 16, duration: 600 },
+      { padding: fitPaddingRef.current ?? DEFAULT_FIT_PADDING, maxZoom: 16, duration: 600 },
     );
     const unsubscribe = player.subscribe(draw);
     return () => {
