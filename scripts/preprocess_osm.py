@@ -22,6 +22,12 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "backend"))
 
 from app.graph.build import build_graph
+from app.places.build import (
+    build_admin_areas,
+    build_places,
+    save_admin_areas,
+    save_places,
+)
 from tqdm import tqdm
 
 DEFAULT_PBF = REPO_ROOT / "backend" / "data" / "taiwan-latest.osm.pbf"
@@ -58,6 +64,32 @@ def _read_network(pbf: Path):
     import pyrosm
 
     return pyrosm.OSM(str(pbf)).get_network(network_type="driving", nodes=True)
+
+
+POI_FILTER = {
+    "amenity": ["restaurant", "cafe", "fast_food"],
+    "shop": ["convenience", "coffee"],
+    "leisure": ["park"],
+    "tourism": ["attraction", "viewpoint", "museum"],
+}
+
+
+def _build_admin(pbf: Path, path: Path):
+    import pyrosm
+
+    boundaries = pyrosm.OSM(str(pbf)).get_boundaries(boundary_type="administrative")
+    admin = build_admin_areas(boundaries)
+    save_admin_areas(admin, path)
+    return admin
+
+
+def _build_places(pbf: Path, path: Path):
+    import pyrosm
+
+    pois = pyrosm.OSM(str(pbf)).get_pois(custom_filter=POI_FILTER)
+    places = build_places(pois)
+    save_places(places, path)
+    return places
 
 
 def _peak_memory_mb() -> float | None:
@@ -118,7 +150,8 @@ def main(argv: list[str] | None = None) -> int:
     log.info("start pbf=%s out=%s", pbf, out)
     t0 = time.perf_counter()
 
-    steps = ["read PBF", "build graph", "write nodes", "write edges"]
+    steps = ["read PBF", "build graph", "write nodes", "write edges",
+             "admin areas", "places"]
     with tqdm(total=len(steps), unit="step", dynamic_ncols=True) as bar:
         result = _timed_step(bar, steps[0], _read_network, pbf)
         raw_edges = result[1] if isinstance(result, tuple) else result
@@ -128,6 +161,9 @@ def main(argv: list[str] | None = None) -> int:
         log.info("graph: %d nodes, %d edges", len(nodes), len(edges))
         _timed_step(bar, steps[2], nodes.to_parquet, out / "nodes.parquet", index=False)
         _timed_step(bar, steps[3], edges.to_parquet, out / "edges.parquet", index=False)
+        admin = _timed_step(bar, steps[4], _build_admin, pbf, out / "admin_areas.parquet")
+        places = _timed_step(bar, steps[5], _build_places, pbf, out / "places.parquet")
+        log.info("admin areas: %d, places: %d", len(admin), len(places))
 
     stat = pbf.stat()
     meta = {
@@ -137,6 +173,8 @@ def main(argv: list[str] | None = None) -> int:
         "built_at_iso": datetime.now(UTC).isoformat(),
         "node_count": len(nodes),
         "edge_count": len(edges),
+        "admin_area_count": len(admin),
+        "place_count": len(places),
     }
     (out / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     elapsed = time.perf_counter() - t0
