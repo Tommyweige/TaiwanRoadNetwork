@@ -1,4 +1,4 @@
-import type { FriendInput } from "../types/api";
+import type { FriendInput, SolveOk } from "../types/api";
 
 export const MAX_FRIENDS = 10;
 export const MAX_FRIENDS_MESSAGE = "最多 10 位朋友";
@@ -64,4 +64,17 @@ export function moveFriend(friends: Friend[], id: string, lng: number, lat: numb
 
 export function toFriendInputs(friends: Friend[]): FriendInput[] {
   return friends.map((f) => ({ friend_id: f.id, name: f.name, lat: f.lat, lng: f.lng, color: f.color }));
+}
+
+/** `result` with each friend's name taken from `friends` (matched by friend_id); unmatched entries unchanged. Returns the same object when nothing changes. */
+export function withFriendNames(result: SolveOk, friends: Friend[]): SolveOk {
+  const names = new Map(friends.map((f) => [f.id, f.name]));
+  let changed = false;
+  const renamed = result.friends.map((r) => {
+    const name = names.get(r.friend_id);
+    if (name === undefined || name === r.name) return r;
+    changed = true;
+    return { ...r, name };
+  });
+  return changed ? { ...result, friends: renamed } : result;
 }

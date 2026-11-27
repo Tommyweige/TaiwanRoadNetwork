@@ -7,8 +7,10 @@ import {
   removeFriend,
   renameFriend,
   toFriendInputs,
+  withFriendNames,
 } from "./friends";
 import type { Friend } from "./friends";
+import type { FriendResult, SolveOk } from "../types/api";
 
 function addN(n: number, start: Friend[] = []): Friend[] {
   let list = start;
@@ -74,5 +76,79 @@ describe("friend allocation", () => {
     expect(toFriendInputs(list)).toEqual([
       { friend_id: list[0]!.id, name: "朋友A", lat: 25, lng: 121, color: list[0]!.color },
     ]);
+  });
+});
+
+function friendResult(friend_id: string, name: string): FriendResult {
+  return {
+    friend_id,
+    name,
+    color: "#000000",
+    snapped_lon: 121,
+    snapped_lat: 25,
+    snap_distance_m: 3,
+    distance_m: 1200,
+    path: [
+      [121, 25],
+      [121.01, 25.01],
+    ],
+    visited_nodes: 10,
+    explored_edges: 20,
+    execution_time_ms: 1.5,
+  };
+}
+
+function solveResult(friends: FriendResult[]): SolveOk {
+  return {
+    status: "ok",
+    run_id: "run-1",
+    objective: "min_sum",
+    region_bbox: [120, 24, 122, 26],
+    meeting: { node_id: 7, lon: 121.5, lat: 25.05, county: "臺北市", district: "大安區" },
+    total_distance_m: 2400,
+    max_distance_m: 1200,
+    tie_note: "",
+    friends,
+    nearby_places: [],
+    notes: [],
+  };
+}
+
+describe("withFriendNames", () => {
+  it("shows the current name of a renamed friend", () => {
+    const list = addN(2);
+    const result = solveResult([friendResult(list[0]!.id, "朋友A"), friendResult(list[1]!.id, "朋友B")]);
+    const renamed = renameFriend(list, list[1]!.id, "小華");
+    expect(withFriendNames(result, renamed).friends.map((f) => f.name)).toEqual(["朋友A", "小華"]);
+  });
+
+  it("leaves unmatched friend entries and every other field unchanged", () => {
+    const list = addN(1);
+    const ghost = friendResult("friend-gone", "舊朋友");
+    const result = solveResult([friendResult(list[0]!.id, "朋友A"), ghost]);
+    const out = withFriendNames(result, renameFriend(list, list[0]!.id, "小明"));
+    expect(out.friends[0]).toEqual({ ...friendResult(list[0]!.id, "朋友A"), name: "小明" });
+    expect(out.friends[1]).toBe(ghost);
+    expect(out.meeting).toEqual({ node_id: 7, lon: 121.5, lat: 25.05, county: "臺北市", district: "大安區" });
+    expect(out.total_distance_m).toBe(2400);
+    expect(out.max_distance_m).toBe(1200);
+    expect(out.friends[0]!.path).toEqual([
+      [121, 25],
+      [121.01, 25.01],
+    ]);
+    expect(out.friends[0]!.distance_m).toBe(1200);
+  });
+
+  it("does not mutate the input result", () => {
+    const list = addN(1);
+    const result = solveResult([friendResult(list[0]!.id, "朋友A")]);
+    withFriendNames(result, renameFriend(list, list[0]!.id, "小明"));
+    expect(result.friends[0]!.name).toBe("朋友A");
+  });
+
+  it("returns the same object when no name differs", () => {
+    const list = addN(2);
+    const result = solveResult([friendResult(list[0]!.id, "朋友A"), friendResult(list[1]!.id, "朋友B")]);
+    expect(withFriendNames(result, list)).toBe(result);
   });
 });

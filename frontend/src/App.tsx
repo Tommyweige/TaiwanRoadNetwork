@@ -16,6 +16,7 @@ import {
   removeFriend,
   renameFriend,
   toFriendInputs,
+  withFriendNames,
   type Friend,
 } from "./components/friends";
 import {
@@ -45,6 +46,8 @@ export default function App() {
   const [endpoints, setEndpoints] = useState<Endpoints>(EMPTY_ENDPOINTS);
   const [objective, setObjective] = useState<Objective>("min_sum");
   const [durationText, setDurationText] = useState("5");
+  /** Latest valid animation length, read when a run's Player is created (after the fetches). */
+  const durationMsRef = useRef((parseDurationSeconds("5") ?? 5) * 1000);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [solving, setSolving] = useState(false);
@@ -127,9 +130,9 @@ export default function App() {
 
   const routeMarkers = useMemo(() => endpointMarkers(endpoints), [endpoints]);
 
+  // Renaming keeps the current run (and any solve in flight); its names are overlaid below.
   const onRename = (id: string, name: string) => {
     setFriends((list) => renameFriend(list, id, name));
-    invalidate();
   };
 
   const onRemove = (id: string) => {
@@ -148,7 +151,9 @@ export default function App() {
   const onDurationText = (text: string) => {
     setDurationText(text);
     const s = parseDurationSeconds(text);
-    if (s !== null && run) run.player.durationMs = s * 1000;
+    if (s === null) return;
+    durationMsRef.current = s * 1000;
+    if (run) run.player.durationMs = s * 1000;
   };
 
   /** Starts a request: new token, previous run cleared. */
@@ -156,6 +161,7 @@ export default function App() {
     const token = ++solveToken.current;
     setSolving(true);
     setError(null);
+    setNotice(null);
     setRun(null);
     setRouteResult(null);
     return token;
@@ -165,13 +171,12 @@ export default function App() {
   const startRun = async (
     api: Api,
     token: number,
-    durationMs: number,
     result: SolveOk,
     endLabel?: string,
   ): Promise<boolean> => {
     const [roads, playback] = await Promise.all([api.roads(result.run_id), api.playback(result.run_id)]);
     if (token !== solveToken.current) return false;
-    const player = new Player(playback, durationMs);
+    const player = new Player(playback, durationMsRef.current);
     setRun({ result, prepared: prepareRun(roads, playback), player, endLabel });
     player.play(performance.now());
     return true;
@@ -193,7 +198,7 @@ export default function App() {
         setError(solveFailureMessage(res));
         return;
       }
-      await startRun(api, token, durationS * 1000, res);
+      await startRun(api, token, res);
     } catch (e) {
       onRunError(token, e);
     } finally {
@@ -213,7 +218,7 @@ export default function App() {
         setError(res.message);
         return;
       }
-      if (await startRun(api, token, durationS * 1000, routeToSolveView(res), "終點")) setRouteResult(res);
+      if (await startRun(api, token, routeToSolveView(res), "終點")) setRouteResult(res);
     } catch (e) {
       onRunError(token, e);
     } finally {
@@ -223,6 +228,12 @@ export default function App() {
 
   const tooFew = friends.length < 2;
   const isRoute = mode === "route";
+
+  /** The run's result as shown: in meeting mode with the friends' current names (renames keep the run). */
+  const shownResult = useMemo(
+    () => (run === null ? null : isRoute ? run.result : withFriendNames(run.result, friends)),
+    [run, isRoute, friends],
+  );
 
   return (
     <div className="app">
@@ -299,10 +310,10 @@ export default function App() {
           </p>
         )}
 
-        {run && (
+        {run && shownResult && (
           <>
             <PlaybackControls player={run.player} />
-            <FriendStats player={run.player} result={run.result} />
+            <FriendStats player={run.player} result={shownResult} />
             {isRoute ? (
               run.player.status === "finished" && routeResult ? (
                 <RouteResult result={routeResult} />
@@ -310,7 +321,7 @@ export default function App() {
                 <p className="hint">搜尋動畫播完後會畫出最短路線。</p>
               )
             ) : run.player.status === "finished" ? (
-              <ResultPanel result={run.result} />
+              <ResultPanel result={shownResult} />
             ) : (
               <p className="hint">搜尋動畫播完後會畫出每位朋友的路線和集合點。</p>
             )}
