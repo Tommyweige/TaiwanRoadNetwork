@@ -3,6 +3,7 @@
  * Runs a real Dijkstra on the grid so the playback data is consistent.
  * - A friend more than 30 km away gets snap_failed.
  * - A friend whose name contains 「孤島」 makes the solve unreachable.
+ * - route(): an endpoint more than 30 km from the nearest grid node gets snap_failed.
  */
 import type { Api } from "../api/client";
 import { toPlayback, toRoads } from "../api/convert";
@@ -11,6 +12,9 @@ import type {
   GraphStatus,
   PlaybackJson,
   RoadsJson,
+  RouteOk,
+  RouteRequest,
+  RouteResponse,
   SolveOk,
   SolveRequest,
   SolveResponse,
@@ -97,7 +101,8 @@ interface Search {
   exploredEdges: number;
 }
 
-function dijkstra(source: number): Search {
+/** With `target`, stops right after the target is settled (single-pair search). */
+function dijkstra(source: number, target?: number): Search {
   const n = grid.lon.length;
   const out: number[][] = Array.from({ length: n }, () => []);
   grid.edges.forEach((e, i) => out[e.from]!.push(i));
@@ -125,6 +130,7 @@ function dijkstra(source: number): Search {
     pb.settleStep.push(pb.stepCount);
     pb.settleDist.push(dist[u]!);
     pb.settlePredEdge.push(pred[u]!);
+    if (u === target) break;
     for (const ei of out[u]!) {
       explored++;
       const e = grid.edges[ei]!;
@@ -154,6 +160,26 @@ function pathTo(s: Search, target: number): [number, number][] {
   }
   return pts;
 }
+
+function nearestNode(lng: number, lat: number): { node: number; dist: number } {
+  let node = 0;
+  let dist = Infinity;
+  for (let i = 0; i < grid.lon.length; i++) {
+    const d = haversine(lng, lat, grid.lon[i]!, grid.lat[i]!);
+    if (d < dist) {
+      dist = d;
+      node = i;
+    }
+  }
+  return { node, dist };
+}
+
+const REGION_BBOX: [number, number, number, number] = [
+  ORIGIN_LON,
+  ORIGIN_LAT,
+  ORIGIN_LON + (SIZE - 1) * STEP,
+  ORIGIN_LAT + (SIZE - 1) * STEP,
+];
 
 const runs = new Map<string, PlaybackJson>();
 let runCounter = 0;
@@ -187,15 +213,7 @@ async function solve(req: SolveRequest): Promise<SolveResponse> {
   }
 
   const snapped = req.friends.map((f) => {
-    let best = 0;
-    let bestD = Infinity;
-    for (let i = 0; i < grid.lon.length; i++) {
-      const d = haversine(f.lng, f.lat, grid.lon[i]!, grid.lat[i]!);
-      if (d < bestD) {
-        bestD = d;
-        best = i;
-      }
-    }
+    const { node: best, dist: bestD } = nearestNode(f.lng, f.lat);
     const t0 = performance.now();
     const search = dijkstra(best);
     return { f, node: best, snapDist: bestD, search, ms: performance.now() - t0 };
@@ -233,7 +251,7 @@ async function solve(req: SolveRequest): Promise<SolveResponse> {
     status: "ok",
     run_id: runId,
     objective: req.objective,
-    region_bbox: [ORIGIN_LON, ORIGIN_LAT, ORIGIN_LON + (SIZE - 1) * STEP, ORIGIN_LAT + (SIZE - 1) * STEP],
+    region_bbox: REGION_BBOX,
     meeting: { node_id: 1000 + meeting, lon: mLon, lat: mLat, county: "臺北市", district: "信義區" },
     total_distance_m: distances.reduce((a, b) => a + b, 0),
     max_distance_m: Math.max(...distances),
@@ -266,8 +284,60 @@ async function solve(req: SolveRequest): Promise<SolveResponse> {
   return result;
 }
 
+async function route(req: RouteRequest): Promise<RouteResponse> {
+  await delay(300);
+  const ends = [
+    { id: "source", name: "起點", ...nearestNode(req.source.lng, req.source.lat) },
+    { id: "target", name: "終點", ...nearestNode(req.target.lng, req.target.lat) },
+  ];
+  const far = ends.filter((e) => e.dist > 30000);
+  if (far.length) {
+    return {
+      status: "snap_failed",
+      friends: far.map((e) => ({
+        friend_id: e.id,
+        name: e.name,
+        reason: "too_far",
+        snap_distance_m: e.dist,
+      })),
+      message: `${far.map((e) => e.name).join("、")} 附近找不到可開車的道路（模擬資料只有台北 101 附近）`,
+    };
+  }
+  const [src, dst] = ends as [(typeof ends)[0], (typeof ends)[0]];
+
+  const t0 = performance.now();
+  const search = dijkstra(src.node, dst.node);
+  const ms = performance.now() - t0;
+
+  runCounter++;
+  const runId = `mock-${runCounter}`;
+  runs.set(runId, { friends: [{ friendId: "source", color: "#7048e8", ...search.playback }] });
+
+  const endpoint = (e: (typeof ends)[0]) => ({
+    snapped_lon: grid.lon[e.node]!,
+    snapped_lat: grid.lat[e.node]!,
+    snap_distance_m: e.dist,
+  });
+  const result: RouteOk = {
+    status: "ok",
+    run_id: runId,
+    kind: "route",
+    region_bbox: REGION_BBOX,
+    source: endpoint(src),
+    target: endpoint(dst),
+    distance_m: search.dist[dst.node]!,
+    path: pathTo(search, dst.node),
+    visited_nodes: search.playback.settleNode.length,
+    explored_edges: search.exploredEdges,
+    execution_time_ms: ms,
+    notes: ["未考慮轉彎限制", "結果只限分析區域內"],
+  };
+  return result;
+}
+
 export const mockApi: Api = {
   solve,
+  route,
   async roads() {
     await delay(100);
     return toRoads(roadsJson());

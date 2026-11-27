@@ -1,4 +1,4 @@
-import type { GraphStatus, SolveRequest, SolveResponse } from "../types/api";
+import type { GraphStatus, RouteRequest, RouteResponse, SolveRequest, SolveResponse } from "../types/api";
 import type { FriendPlayback } from "../types/playback";
 import type { Roads } from "../types/roads";
 import { playbackFromBundle, roadsFromBundle } from "./bundle";
@@ -6,6 +6,8 @@ import { ApiError, NETWORK_MESSAGE, httpErrorMessage } from "./errors";
 
 export interface Api {
   solve(req: SolveRequest): Promise<SolveResponse>;
+  /** Single-pair shortest path; its run_id works with roads() and playback(). */
+  route(req: RouteRequest): Promise<RouteResponse>;
   roads(runId: string): Promise<Roads>;
   playback(runId: string): Promise<FriendPlayback[]>;
   graphStatus(): Promise<GraphStatus>;
@@ -46,6 +48,12 @@ const runUrl = (runId: string, file: string) => `/api/runs/${encodeURIComponent(
 export const httpApi: Api = {
   solve: (req) =>
     request<SolveResponse>("/api/meeting/solve", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(req),
+    }),
+  route: (req) =>
+    request<RouteResponse>("/api/algorithm/dijkstra", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(req),
