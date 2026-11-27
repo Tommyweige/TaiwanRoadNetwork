@@ -86,8 +86,13 @@ def _peak_memory_mb() -> float | None:
     psapi = ctypes.WinDLL("psapi")
     kernel32 = ctypes.WinDLL("kernel32")
     kernel32.GetCurrentProcess.restype = wintypes.HANDLE
-    handle = kernel32.GetCurrentProcess()
-    if not psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
+    psapi.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD]
+    psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
+    try:
+        handle = kernel32.GetCurrentProcess()
+        if not psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
+            return None
+    except (OSError, ctypes.ArgumentError):
         return None
     return counters.PeakWorkingSetSize / 2**20
 
