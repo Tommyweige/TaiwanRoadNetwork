@@ -174,9 +174,12 @@ export function buildLayers({ run, result, stepOf, finished, reveal, endLabel }:
   if (!finished) return layers;
 
   const revealed = reveal >= 1;
-  layers.push(...routeLayers(result, reveal), ...placeLayers(result.nearby_places));
+  const pinTitle = endLabel ?? meetingTitle(result);
+  // Once the pin shows a place's name, that place's own small label would just repeat it.
+  const placeLabelHidden = revealed ? pinTitle : undefined;
+  layers.push(...routeLayers(result, reveal), ...placeLayers(result.nearby_places, placeLabelHidden));
   if (revealed) {
-    layers.push(...meetingPinLayers(result), routeLabelLayer(result), meetingLabelLayer(result, endLabel ?? meetingTitle(result)));
+    layers.push(...meetingPinLayers(result), routeLabelLayer(result), meetingLabelLayer(result, pinTitle));
   }
   return layers;
 }
@@ -218,7 +221,8 @@ function routeLayers(result: SolveOk, reveal: number): Layer[] {
   ];
 }
 
-function placeLayers(places: NearbyPlace[]): Layer[] {
+function placeLayers(places: NearbyPlace[], hiddenLabel?: string): Layer[] {
+  const labelOf = (d: NearbyPlace) => d.name || d.category;
   return [
     // Id "places" and pickable: MapView's tooltip and popup depend on both.
     new ScatterplotLayer<NearbyPlace>({
@@ -238,9 +242,9 @@ function placeLayers(places: NearbyPlace[]): Layer[] {
     }),
     new TextLayer<NearbyPlace>({
       id: "place-labels",
-      data: places,
+      data: hiddenLabel === undefined ? places : places.filter((d) => labelOf(d) !== hiddenLabel),
       getPosition: (d) => [d.lon, d.lat],
-      getText: (d) => d.name || d.category,
+      getText: labelOf,
       characterSet: "auto",
       fontFamily: FONT,
       getSize: 11,

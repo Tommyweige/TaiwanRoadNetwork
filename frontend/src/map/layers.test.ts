@@ -108,6 +108,14 @@ describe("buildLayers order", () => {
   it("shows nothing at the meeting point and no route labels while still revealing", () => {
     expect(layers(true, 0.5).map((l) => l.id)).toEqual([...SEARCH, "route-glow", "route-core", "places", "place-labels"]);
   });
+
+  it("does not repeat the meeting pin's place name as a small place label once revealed", () => {
+    const labelsOf = (all: Layers) =>
+      (all.find((l) => l.id === "place-labels")?.props.data as { name: string }[]).map((p) => p.name);
+    expect(labelsOf(layers(true, 0.5))).toEqual(["店"]);
+    expect(labelsOf(layers(true, 1))).toEqual([]);
+    expect(labelsOf(layers(true, 1, "終點"))).toEqual(["店"]);
+  });
 });
 
 describe("buildLayers route draw-on", () => {
