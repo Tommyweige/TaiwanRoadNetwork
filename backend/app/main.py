@@ -13,9 +13,9 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field, field_validator
+from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
 
 from app.service import (
     DATA_SOURCE,
@@ -28,6 +28,7 @@ from app.service import (
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CACHE_DIR = REPO_ROOT / "backend" / "data" / "cache"
 MAX_EVENTS_LIMIT = 10_000
+BUNDLE_MEDIA_TYPE = "application/octet-stream"
 
 
 @asynccontextmanager
@@ -40,8 +41,14 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="台灣道路網路演算法遊樂場", lifespan=lifespan)
 # Level 6 instead of the default 9: on the whole-Taiwan roads payload it is ~4x faster
-# for <1% larger output.
-app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=6)
+# for <1% larger output. Array bundles (application/octet-stream) are never gzipped:
+# compressing the whole-Taiwan payload costs far more time than it saves.
+app.add_middleware(
+    GZipMiddleware,
+    minimum_size=1000,
+    compresslevel=6,
+    exclude_content_types=(*DEFAULT_EXCLUDED_CONTENT_TYPES, BUNDLE_MEDIA_TYPE),
+)
 
 
 # --- models -----------------------------------------------------------------------
@@ -213,6 +220,22 @@ def run_roads(run_id: str, service: Service) -> JSONResponse:
 def run_playback(run_id: str, service: Service) -> JSONResponse:
     try:
         return JSONResponse(service.playback(run_id))
+    except RunNotFoundError as exc:
+        raise _not_found(exc) from None
+
+
+@app.get("/api/runs/{run_id}/roads.bin")
+def run_roads_bin(run_id: str, service: Service) -> Response:
+    try:
+        return Response(content=service.roads_bundle(run_id), media_type=BUNDLE_MEDIA_TYPE)
+    except RunNotFoundError as exc:
+        raise _not_found(exc) from None
+
+
+@app.get("/api/runs/{run_id}/playback.bin")
+def run_playback_bin(run_id: str, service: Service) -> Response:
+    try:
+        return Response(content=service.playback_bundle(run_id), media_type=BUNDLE_MEDIA_TYPE)
     except RunNotFoundError as exc:
         raise _not_found(exc) from None
 
