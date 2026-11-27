@@ -266,3 +266,10 @@ button.link {
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
   cursor: grab;
 }
+/* The deck.gl canvas (non-interleaved overlay) sits in .maplibregl-ctrl-top-right,
+   which MapLibre gives z-index: 2; markers live in the canvas container below it.
+   Lift friend markers above that and keep them opaque. */
+.maplibregl-marker.friend-marker {
+  z-index: 3;
+  opacity: 1 !important;
+}
