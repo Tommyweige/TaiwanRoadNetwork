@@ -13,12 +13,21 @@ Per-run node and edge indices (used by ``roads`` and ``playback``):
 whole-Taiwan payload small; distances are never rounded. ``roads_bundle`` and
 ``playback_bundle`` carry the same data as array bundles (``app.bundle``), built straight
 from the numpy arrays; there coordinates and distances are float32 of the unrounded values.
+
+A run's ``_cache`` keeps only the encoded bundles; the JSON debug endpoints rebuild their
+dicts on each call. A solve keyed only by friend ids and positions (not names or colours)
+reuses the run and takes the request's names and colours.
+
+Threading: FastAPI calls these methods from a threadpool. ``_lock`` guards ``_runs``
+(lookup, LRU order, insert and eviction) and is never held while solving or encoding;
+each run's ``lock`` makes a bundle build once and orders it against renames.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -82,13 +91,46 @@ class _Run:
     results: dict[str, ShortestPathResult]
     friend_colors: dict[str, str]
     _index: _RunIndex | None = None
-    _cache: dict = field(default_factory=dict)
+    _cache: dict[str, bytes] = field(default_factory=dict)  # encoded bundles only
+    lock: threading.RLock = field(default_factory=threading.RLock)
 
     @property
     def index(self) -> _RunIndex:
-        if self._index is None:
-            self._index = _RunIndex(self.region, self.overlay)
-        return self._index
+        with self.lock:
+            if self._index is None:
+                self._index = _RunIndex(self.region, self.overlay)
+            return self._index
+
+    def bundle(self, name: str, build) -> bytes:
+        """The cached bundle ``name``, built once by ``build()`` under this run's lock."""
+        with self.lock:
+            if name not in self._cache:
+                self._cache[name] = build()
+            return self._cache[name]
+
+    def rename(self, friends: list[dict]) -> dict:
+        """Take ``friends``' names and colours; returns a copy of the updated result."""
+        with self.lock:
+            by_id = {f["friend_id"]: f for f in friends}
+            colors = {fid: by_id[fid]["color"] for fid in self.friend_colors}
+            if colors != self.friend_colors:
+                self.friend_colors = colors
+                self._cache.pop("playback.bin", None)
+            self.result = {**self.result, "friends": [
+                {**f, "name": by_id[f["friend_id"]]["name"],
+                 "color": by_id[f["friend_id"]]["color"]}
+                for f in self.result["friends"]
+            ]}
+            return _copy_result(self.result)
+
+
+def _copy_result(result: dict) -> dict:
+    """A copy callers may change without touching the stored result (paths stay shared)."""
+    out = {k: dict(v) if isinstance(v, dict) else v for k, v in result.items()}
+    for k in ("friends", "nearby_places"):
+        if k in out:
+            out[k] = [dict(x) for x in out[k]]
+    return out
 
 
 class _RunIndex:
@@ -142,8 +184,8 @@ class PlaygroundService:
         self.places = load_places(cache_dir / "places.parquet")
         self.meta = json.loads((cache_dir / "meta.json").read_text(encoding="utf-8"))
         self.data_version = str(self.meta.get("pbf_mtime_iso"))
-        self._runs: OrderedDict[str, _Run] = OrderedDict()
-        self._by_key: dict[str, str] = {}
+        self._runs: OrderedDict[str, _Run] = OrderedDict()  # run_id (== request key) -> run
+        self._lock = threading.RLock()
 
     # --- status -----------------------------------------------------------------
 
@@ -164,9 +206,9 @@ class PlaygroundService:
         Returns a dict with ``status`` "ok", "snap_failed" or "unreachable".
         """
         key = self._request_key(friends, objective)
-        cached = self._cached(key)
-        if cached is not None:
-            return cached
+        run = self._lookup(key)
+        if run is not None:
+            return run.rename(friends)
 
         points = [(float(f["lng"]), float(f["lat"])) for f in friends]
         g = self.graph
@@ -201,12 +243,13 @@ class PlaygroundService:
             "message": _quote_names([names[f] for f in unreachable]) + "所在位置無法開車到達其他人",
         }
 
-    def _cached(self, key: str) -> dict | None:
-        run_id = self._by_key.get(key)
-        if run_id is not None and run_id in self._runs:
-            self._runs.move_to_end(run_id)
-            return self._runs[run_id].result
-        return None
+    def _lookup(self, run_id: str) -> _Run | None:
+        """The run, marked most recently used; None when unknown or evicted."""
+        with self._lock:
+            run = self._runs.get(run_id)
+            if run is not None:
+                self._runs.move_to_end(run_id)
+            return run
 
     def _other_islands(self, overlay: SnapOverlay, ids: list[str]) -> list[str]:
         """Ids snapped onto a different road-network island than the largest group's.
@@ -255,9 +298,9 @@ class PlaygroundService:
         points = [(float(source["lng"]), float(source["lat"])),
                   (float(target["lng"]), float(target["lat"]))]
         key = self._route_key(points)
-        cached = self._cached(key)
-        if cached is not None:
-            return cached
+        run = self._lookup(key)
+        if run is not None:
+            return _copy_result(run.result)
 
         g = self.graph
         ends = [{"friend_id": fid, "name": name} for fid, name in ROUTE_NAMES.items()]
@@ -315,21 +358,30 @@ class PlaygroundService:
             "execution_time_ms": res.execution_time_ms,
             "notes": list(NOTES),
         }
-        self._remember(_Run(key, result, region, overlay, {"source": trace}, {"source": res},
-                            {"source": ROUTE_COLOR}))
-        return result
+        return self._remember(_Run(key, result, region, overlay, {"source": trace},
+                                   {"source": res}, {"source": ROUTE_COLOR}))
 
-    def _remember(self, run: _Run) -> None:
-        self._runs[run.run_id] = run
-        self._by_key[run.run_id] = run.run_id
-        while len(self._runs) > MAX_RUNS:
-            old, _ = self._runs.popitem(last=False)
-            self._by_key.pop(old, None)
+    def _remember(self, run: _Run) -> dict:
+        """Store ``run`` (evicting the least recently used); returns a copy of its result.
+
+        When another thread stored the same key meanwhile, keep theirs and rename it.
+        """
+        with self._lock:
+            existing = self._runs.get(run.run_id)
+            if existing is None:
+                self._runs[run.run_id] = run
+                while len(self._runs) > MAX_RUNS:
+                    self._runs.popitem(last=False)
+                return _copy_result(run.result)
+            self._runs.move_to_end(run.run_id)
+        if run.result.get("kind") == "route":
+            return _copy_result(existing.result)
+        return existing.rename(run.result["friends"])
 
     def _request_key(self, friends: list[dict], objective: str) -> str:
+        """Friend ids and rounded positions, objective, data version: not names or colours."""
         parts = [
-            (f["friend_id"], f["name"], f.get("color"),
-             round(float(f["lng"]), 6), round(float(f["lat"]), 6))
+            (f["friend_id"], round(float(f["lng"]), 6), round(float(f["lat"]), 6))
             for f in friends
         ]
         raw = json.dumps([parts, objective, self.data_version], ensure_ascii=False)
@@ -396,9 +448,8 @@ class PlaygroundService:
             "nearby_places": nearest_places(self.places, mlon, mlat),
             "notes": list(NOTES),
         }
-        self._remember(_Run(key, result, region, overlay, meeting.traces, meeting.results,
-                            {f["friend_id"]: f["color"] for f in friends}))
-        return result
+        return self._remember(_Run(key, result, region, overlay, meeting.traces,
+                                   meeting.results, {f["friend_id"]: f["color"] for f in friends}))
 
     @staticmethod
     def _path_coords(overlay: SnapOverlay, edge_ids: list[int], end: tuple[float, float]):
@@ -415,38 +466,38 @@ class PlaygroundService:
     # --- run accessors ----------------------------------------------------------
 
     def _run(self, run_id: str) -> _Run:
-        run = self._runs.get(run_id)
+        run = self._lookup(run_id)
         if run is None:
             raise RunNotFoundError(run_id)
-        self._runs.move_to_end(run_id)
         return run
 
     def result(self, run_id: str) -> dict:
-        return self._run(run_id).result
+        run = self._run(run_id)
+        with run.lock:
+            return _copy_result(run.result)
 
     def roads(self, run_id: str) -> dict:
-        run = self._run(run_id)
-        if "roads" not in run._cache:
-            a = self._roads_arrays(run)
+        """Built on each call (a debug endpoint); the bundle is what the app caches."""
+        a = self._roads_arrays(self._run(run_id))
 
-            def rounded(x: np.ndarray) -> list[float]:
-                return np.round(x, COORD_DECIMALS).tolist()
+        def rounded(x: np.ndarray) -> list[float]:
+            return np.round(x, COORD_DECIMALS).tolist()
 
-            run._cache["roads"] = {
-                "nodes": {"lon": rounded(a["lon"]), "lat": rounded(a["lat"])},
-                "edges": {
-                    "from_index": a["from_index"].tolist(),
-                    "to_index": a["to_index"].tolist(),
-                    "coord_offsets": a["coord_offsets"].tolist(),
-                    "coords": rounded(a["coords"]),
-                },
-            }
-        return run._cache["roads"]
+        return {
+            "nodes": {"lon": rounded(a["lon"]), "lat": rounded(a["lat"])},
+            "edges": {
+                "from_index": a["from_index"].tolist(),
+                "to_index": a["to_index"].tolist(),
+                "coord_offsets": a["coord_offsets"].tolist(),
+                "coords": rounded(a["coords"]),
+            },
+        }
 
     def roads_bundle(self, run_id: str) -> bytes:
         """``roads`` as an array bundle; coordinates are float32 of the unrounded values."""
         run = self._run(run_id)
-        if "roads.bin" not in run._cache:
+
+        def build() -> bytes:
             a = self._roads_arrays(run)
             arrays = {
                 "nodeLon": a["lon"].astype(np.float32),
@@ -456,12 +507,11 @@ class PlaygroundService:
                 "coordOffsets": a["coord_offsets"].astype(np.uint32),
                 "coords": a["coords"].astype(np.float32),
             }
-            run._cache["roads.bin"] = encode_bundle(arrays, {"kind": "roads"})
-        return run._cache["roads.bin"]
+            return encode_bundle(arrays, {"kind": "roads"})
+
+        return run.bundle("roads.bin", build)
 
     def _roads_arrays(self, run: _Run) -> dict[str, np.ndarray]:
-        if "roads.arrays" in run._cache:
-            return run._cache["roads.arrays"]
         g = self.graph
         idx = run.index
         virt = [run.overlay.virtual_nodes[int(v)] for v in idx.virtual_ids]
@@ -491,23 +541,21 @@ class PlaygroundService:
             "coord_offsets": offsets,
             "coords": coords,
         }
-        run._cache["roads.arrays"] = arrays
         return arrays
 
     def playback(self, run_id: str) -> dict:
-        run = self._run(run_id)
-        if "playback" not in run._cache:
-            run._cache["playback"] = {"friends": [
-                {**{k: v for k, v in f.items() if k in _PLAYBACK_META},
-                 **{k: f[k].tolist() for k in _PLAYBACK_ARRAYS}}
-                for f in self._playback_arrays(run)
-            ]}
-        return run._cache["playback"]
+        """Built on each call (a debug endpoint); the bundle is what the app caches."""
+        return {"friends": [
+            {**{k: v for k, v in f.items() if k in _PLAYBACK_META},
+             **{k: f[k].tolist() for k in _PLAYBACK_ARRAYS}}
+            for f in self._playback_arrays(self._run(run_id))
+        ]}
 
     def playback_bundle(self, run_id: str) -> bytes:
         """``playback`` as an array bundle; friend ``i``'s arrays are named ``"{i}.<field>"``."""
         run = self._run(run_id)
-        if "playback.bin" not in run._cache:
+
+        def build() -> bytes:
             friends = self._playback_arrays(run)
             arrays = {
                 f"{i}.{k}": f[k].astype(dtype)
@@ -516,12 +564,17 @@ class PlaygroundService:
             }
             meta = {"kind": "playback",
                     "friends": [{k: f[k] for k in _PLAYBACK_META} for f in friends]}
-            run._cache["playback.bin"] = encode_bundle(arrays, meta)
-        return run._cache["playback.bin"]
+            return encode_bundle(arrays, meta)
+
+        return run.bundle("playback.bin", build)
 
     def _playback_arrays(self, run: _Run) -> list[dict]:
-        if "playback.arrays" in run._cache:
-            return run._cache["playback.arrays"]
+        # Under the run lock: colours change on rename, and traces are shared state.
+        with run.lock:
+            return self._build_playback_arrays(run)
+
+    @staticmethod
+    def _build_playback_arrays(run: _Run) -> list[dict]:
         idx = run.index
         out = []
         for fid, trace in run.traces.items():
@@ -553,7 +606,6 @@ class PlaygroundService:
                 "discoverNode": idx.node_index(pushed[first]),
                 "discoverStep": np.asarray(push_step[first]),
             })
-        run._cache["playback.arrays"] = out
         return out
 
     def events(self, run_id: str, friend_id: str, offset: int = 0, limit: int = 1000) -> dict:

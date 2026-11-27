@@ -715,3 +715,100 @@ def test_route_rejects_bad_requests_and_needs_cache(client, tmp_path, monkeypatc
     monkeypatch.setenv("TRN_CACHE_DIR", str(tmp_path / "nothing"))
     with TestClient(app) as c:
         assert _route(c, NEAR_SRC, NEAR_DST).status_code == 503
+
+
+# --- run reuse on rename, lean run cache, thread safety (#33) -----------------------
+
+
+def _shifted(i):
+    """THREE moved north by ``i + 1`` steps of about 2 m, still next to the grid roads."""
+    dy = 0.00002 * (i + 1)
+    return [dict(f, lat=f["lat"] + dy) for f in THREE]
+
+
+def test_rename_and_recolour_reuse_the_run_without_resolving(counting_service):
+    svc, calls = counting_service
+    first = svc.solve(THREE)
+    _, meta = decode_bundle(svc.playback_bundle(first["run_id"]))
+    assert meta["friends"][0]["color"] == "#4285F4"
+    assert calls["solve"] == 1
+
+    renamed = [dict(THREE[0], name="阿明", color="#123456"), *THREE[1:]]
+    again = svc.solve(renamed)
+    assert calls["solve"] == 1, "a rename must not re-run the solve"
+    assert again["run_id"] == first["run_id"]
+    assert (again["friends"][0]["name"], again["friends"][0]["color"]) == ("阿明", "#123456")
+    assert [f["name"] for f in again["friends"][1:]] == ["B", "C"]
+    assert first["friends"][0]["name"] == "A", "earlier responses are not mutated"
+
+    stored = svc.result(first["run_id"])
+    assert (stored["friends"][0]["name"], stored["friends"][0]["color"]) == ("阿明", "#123456")
+    again["friends"][0]["name"] = "mutated by caller"
+    assert svc.result(first["run_id"])["friends"][0]["name"] == "阿明"
+
+    _, meta = decode_bundle(svc.playback_bundle(first["run_id"]))
+    assert [f["color"] for f in meta["friends"]] == ["#123456", "#DB4437", "#0F9D58"]
+    assert svc.playback(first["run_id"])["friends"][0]["color"] == "#123456"
+
+
+def test_rename_over_http_keeps_run_id_and_moving_a_friend_does_not(client):
+    first = client.post("/api/meeting/solve", json=_request(THREE)).json()
+    renamed = [dict(THREE[0], name="阿明"), *THREE[1:]]
+    again = client.post("/api/meeting/solve", json=_request(renamed)).json()
+    assert again["run_id"] == first["run_id"] and again["friends"][0]["name"] == "阿明"
+    assert client.get(f"/api/runs/{first['run_id']}/result").json() == again
+
+    moved = [dict(THREE[0], lng=THREE[0]["lng"] + 0.0005), *THREE[1:]]
+    other = client.post("/api/meeting/solve", json=_request(moved)).json()
+    assert other["status"] == "ok" and other["run_id"] != first["run_id"]
+
+
+def test_run_cache_keeps_only_encoded_bundles(cache):
+    svc = PlaygroundService(cache[0])
+    run_id = svc.solve(THREE)["run_id"]
+    roads, playback = svc.roads(run_id), svc.playback(run_id)
+    svc.roads_bundle(run_id)
+    svc.playback_bundle(run_id)
+    assert set(svc._runs[run_id]._cache) == {"roads.bin", "playback.bin"}
+    assert json.dumps(svc.roads(run_id)) == json.dumps(roads)
+    assert json.dumps(svc.playback(run_id)) == json.dumps(playback)
+    assert svc.roads_bundle(run_id) is svc.roads_bundle(run_id)
+
+
+def test_concurrent_solves_and_bundles_never_500(client):
+    from concurrent.futures import ThreadPoolExecutor
+
+    early = [client.post("/api/meeting/solve", json=_request(_shifted(i))).json()["run_id"]
+             for i in range(3)]
+
+    def call(job):
+        kind, arg = job
+        if kind == "solve":
+            return client.post("/api/meeting/solve", json=_request(_shifted(arg)))
+        return client.get(f"/api/runs/{early[arg % 3]}/{kind}")
+
+    jobs = [("solve", i) for i in range(3, 18)]
+    jobs += [(kind, i) for i in range(15) for kind in ("roads.bin", "playback.bin")]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        responses = list(pool.map(call, jobs))
+
+    assert {r.status_code for r in responses} <= {200, 404}
+    for r in responses:
+        if r.status_code == 404:
+            assert r.json()["detail"].startswith("找不到 ")
+    solves = [r.json() for r, (kind, _) in zip(responses, jobs, strict=True) if kind == "solve"]
+    assert all(b["status"] == "ok" for b in solves)
+    for run in early:
+        assert client.get(f"/api/runs/{run}/roads.bin").status_code == 404, "evicted"
+
+
+def test_service_bundle_for_an_evicted_run_raises_run_not_found(cache):
+    from app.service import MAX_RUNS, RunNotFoundError
+
+    svc = PlaygroundService(cache[0])
+    first = svc.solve(THREE)["run_id"]
+    for i in range(MAX_RUNS):
+        assert svc.solve(_shifted(i))["status"] == "ok"
+    for fn in (svc.roads_bundle, svc.playback_bundle, svc.roads, svc.playback, svc.result):
+        with pytest.raises(RunNotFoundError):
+            fn(first)
