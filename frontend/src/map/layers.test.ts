@@ -144,16 +144,38 @@ describe("buildLayers route draw-on", () => {
   });
 });
 
-describe("buildLayers tree opacity", () => {
-  it("dims settled roads more once the run has finished than while playing", () => {
-    const opacity = (finished: boolean) =>
-      layers(finished)
-        .filter((l) => l.id.startsWith("tree-"))
-        .map((l) => l.props.opacity);
-    const playing = opacity(false);
-    const done = opacity(true);
+describe("buildLayers search fade", () => {
+  const opacities = (all: Layers, prefix: string) =>
+    all.filter((l) => l.id.startsWith(prefix)).map((l) => l.props.opacity as number);
+  const playing = opacities(layers(false), "tree-");
+
+  it("keeps the playing tree opacity whatever reveal is", () => {
+    expect(playing).toHaveLength(2);
+    for (const reveal of [0, 0.5, 1]) expect(opacities(layers(false, reveal), "tree-")).toEqual(playing);
+  });
+
+  it("starts the finished fade at the playing tree opacity", () => {
+    expect(opacities(layers(true, 0), "tree-")).toEqual(playing);
+  });
+
+  it("fades settled roads to near nothing once the routes are fully revealed", () => {
+    const done = opacities(layers(true, 1), "tree-");
     expect(done).toHaveLength(2);
-    done.forEach((o, i) => expect(o).toBeLessThan(playing[i] as number));
+    for (const o of done) expect(o).toBeLessThanOrEqual(0.08);
+  });
+
+  it("fades the trees steadily as the reveal grows", () => {
+    const steps = [0, 0.25, 0.5, 0.75, 1].map((r) => opacities(layers(true, r), "tree-")[0] as number);
+    for (let i = 1; i < steps.length; i++) expect(steps[i]).toBeLessThan(steps[i - 1] as number);
+  });
+
+  it("hides the frontiers once finished but not while playing", () => {
+    for (const o of opacities(layers(false), "frontier-")) expect(o).toBeGreaterThan(0);
+    for (const reveal of [0, 0.5, 1]) {
+      const done = opacities(layers(true, reveal), "frontier-");
+      expect(done).toHaveLength(2);
+      for (const o of done) expect(o).toBe(0);
+    }
   });
 });
 

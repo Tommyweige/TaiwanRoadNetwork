@@ -107,6 +107,18 @@ export interface SceneInput {
   endLabel?: string;
 }
 
+/** Settled-tree opacity while the search plays. */
+export const TREE_OPACITY_PLAYING = 0.45;
+/** Settled-tree opacity once the routes are fully revealed: the city lit, then only the routes remain. */
+export const TREE_OPACITY_REVEALED = 0.06;
+
+/** Tree opacity fades linearly with the route reveal once the run has finished. */
+export function treeOpacity(finished: boolean, reveal: number): number {
+  if (!finished) return TREE_OPACITY_PLAYING;
+  const t = Math.min(1, Math.max(0, reveal));
+  return TREE_OPACITY_PLAYING + (TREE_OPACITY_REVEALED - TREE_OPACITY_PLAYING) * t;
+}
+
 /** Called every frame while playing or revealing; pure. */
 export function buildLayers({ run, result, stepOf, finished, reveal, endLabel }: SceneInput): Layer[] {
   const layers: Layer[] = [
@@ -133,8 +145,7 @@ export function buildLayers({ run, result, stepOf, finished, reveal, endLabel }:
         widthUnits: "pixels",
         extensions: [filter1],
         filterRange: treeFilterRange(stepOf(f.friendId)),
-        // Dimmed further once finished so the result routes stand out.
-        opacity: finished ? 0.2 : 0.45,
+        opacity: treeOpacity(finished, reveal),
       }),
     );
   }
@@ -149,6 +160,8 @@ export function buildLayers({ run, result, stepOf, finished, reveal, endLabel }:
         parameters: ADDITIVE,
         extensions: [filter2],
         filterRange: frontierFilterRange(stepOf(f.friendId)),
+        // Empty once finished anyway; hidden so nothing flickers over the result.
+        opacity: finished ? 0 : 1,
       }),
     );
   }

@@ -3,9 +3,14 @@ import type { Friend } from "../components/friends";
 
 type MoveHandler = (id: string, lng: number, lat: number) => void;
 
+/** Default names are 朋友A, 朋友B, ...; their initial is the suffix, not the shared 「朋」. */
+const DEFAULT_NAME = /^朋友(.+)$/u;
+
 /** First user-perceived character of a name (code-point aware, so CJK and emoji work). */
 export function avatarInitial(name: string): string {
-  return Array.from(name.trim())[0] ?? "?";
+  const trimmed = name.trim();
+  const suffix = DEFAULT_NAME.exec(trimmed)?.[1];
+  return Array.from(suffix ?? trimmed)[0] ?? "?";
 }
 
 function markerElement(): HTMLDivElement {
