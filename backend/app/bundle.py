@@ -134,6 +134,8 @@ def decode_bundle(data: bytes | memoryview) -> tuple[dict[str, np.ndarray], dict
             raise BundleError(f"array entry {i} is missing a field: {exc}") from exc
         if not isinstance(name, str):
             raise BundleError(f"array entry {i} name must be a string")
+        if name in arrays:
+            raise BundleError(f"duplicate array name {name!r}")
         if code not in _CODES:
             raise BundleError(f"array {name!r} has unknown dtype {code!r}; expected f32, i32 or u32")
         if not all(isinstance(v, int) and not isinstance(v, bool) for v in (length, offset)):
@@ -142,6 +144,10 @@ def decode_bundle(data: bytes | memoryview) -> tuple[dict[str, np.ndarray], dict
             raise BundleError(f"array {name!r} has negative length or offset")
         if offset % ALIGN:
             raise BundleError(f"array {name!r} offset {offset} is not a multiple of {ALIGN}")
+        if offset < header_end:
+            raise BundleError(
+                f"array {name!r} offset {offset} overlaps the header (data starts at {header_end})"
+            )
         dtype = _CODES[code]
         end = offset + length * dtype.itemsize
         if end > size:

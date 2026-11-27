@@ -175,6 +175,38 @@ def test_decode_rejects_invalid_json_header():
         decode_bundle(_with_header(b"{not json"))
 
 
+def _with_entries(entries: list[dict]) -> bytes:
+    """Bundle whose header lists ``entries``; ``offset: None`` becomes the first data slot."""
+
+    def raw(off: int) -> bytes:
+        filled = [{**e, "offset": off if e["offset"] is None else e["offset"]} for e in entries]
+        return json.dumps({"meta": {}, "arrays": filled}).encode()
+
+    data_start = 0
+    while (12 + len(raw(data_start)) + 7) // 8 * 8 != data_start:
+        data_start = (12 + len(raw(data_start)) + 7) // 8 * 8
+    return _with_header(raw(data_start))
+
+
+def test_decode_accepts_hand_built_entries():
+    data = _with_entries([{"name": "a", "dtype": "i32", "length": 2, "offset": None}])
+    got_arrays, _ = decode_bundle(data)
+    np.testing.assert_array_equal(got_arrays["a"], [0, 0])
+
+
+def test_decode_rejects_duplicate_array_names():
+    entry = {"name": "a", "dtype": "i32", "length": 2, "offset": None}
+    with pytest.raises(BundleError, match="duplicate"):
+        decode_bundle(_with_entries([entry, entry]))
+
+
+@pytest.mark.parametrize("offset", [0, 8, 16])
+def test_decode_rejects_array_overlapping_header(offset):
+    entry = {"name": "a", "dtype": "i32", "length": 1, "offset": offset}
+    with pytest.raises(BundleError, match="header"):
+        decode_bundle(_with_entries([entry]))
+
+
 def test_decode_rejects_header_without_required_fields():
     with pytest.raises(BundleError):
         decode_bundle(_with_header({"meta": {}}))
