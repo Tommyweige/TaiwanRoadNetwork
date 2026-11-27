@@ -75,6 +75,16 @@ class SolveRequest(BaseModel):
         return friends
 
 
+class LatLng(BaseModel):
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
+
+
+class RouteRequest(BaseModel):
+    source: LatLng
+    target: LatLng
+
+
 class Health(BaseModel):
     ok: bool
 
@@ -154,6 +164,30 @@ class Unreachable(BaseModel):
 SolveResponse = Annotated[SolveOk | SnapFailed | Unreachable, Field(discriminator="status")]
 
 
+class RouteEnd(BaseModel):
+    snapped_lon: float
+    snapped_lat: float
+    snap_distance_m: float
+
+
+class RouteOk(BaseModel):
+    status: Literal["ok"]
+    run_id: str
+    kind: Literal["route"]
+    region_bbox: list[float]
+    source: RouteEnd
+    target: RouteEnd
+    distance_m: float
+    path: list[list[float]]
+    visited_nodes: int
+    explored_edges: int
+    execution_time_ms: float
+    notes: list[str]
+
+
+RouteResponse = Annotated[RouteOk | SnapFailed | Unreachable, Field(discriminator="status")]
+
+
 class EventsPage(BaseModel):
     total: int
     events: list[dict]
@@ -199,7 +233,12 @@ def meeting_solve(body: SolveRequest, service: Service):
     return service.solve([f.model_dump() for f in body.friends], body.objective)
 
 
-@app.get("/api/runs/{run_id}/result", response_model=SolveOk)
+@app.post("/api/algorithm/dijkstra", response_model=RouteResponse)
+def algorithm_dijkstra(body: RouteRequest, service: Service):
+    return service.route(body.source.model_dump(), body.target.model_dump())
+
+
+@app.get("/api/runs/{run_id}/result", response_model=SolveOk | RouteOk)
 def run_result(run_id: str, service: Service):
     try:
         return service.result(run_id)
