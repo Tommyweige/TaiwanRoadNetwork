@@ -21,7 +21,7 @@ export default function PlaybackControls({ player }: { player: Player }) {
         <button type="button" onClick={() => player.stepForward()}>
           下一步
         </button>
-        <button type="button" onClick={() => player.restart()}>
+        <button type="button" onClick={() => player.restart(performance.now())}>
           重播
         </button>
         <button type="button" onClick={() => player.skipToEnd()}>

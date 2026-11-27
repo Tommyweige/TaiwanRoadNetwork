@@ -177,9 +177,13 @@ export class Player {
     this.stepBy(-STEP_FRACTION);
   }
 
-  restart(): void {
+  /** Jump back to the start and play from there, whatever the current status. */
+  restart(nowMs: number): void {
     this._progress = 0;
-    this._status = "idle";
+    this._status = "playing";
+    this.anchorProgress = 0;
+    this.anchorMs = nowMs;
+    this.lastTickMs = nowMs;
     this.emit();
   }
 

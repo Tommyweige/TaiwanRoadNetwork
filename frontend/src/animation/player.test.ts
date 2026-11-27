@@ -44,8 +44,7 @@ const NODES = [0, 1, 2, 3, 4];
 /** Playback progress that lands exactly on step `s` of the 4-step search. */
 function atStep(player: Player, s: number): void {
   player.durationMs = 4000;
-  player.restart();
-  player.play(0);
+  player.restart(0);
   player.tick(s * 1000);
 }
 
@@ -156,14 +155,38 @@ describe("Player manual stepping", () => {
 });
 
 describe("Player transport controls", () => {
-  it("restart returns to progress 0 and idle", () => {
-    const player = new Player([smallSearch()]);
+  const restartFrom: Record<string, (p: Player) => void> = {
+    idle: () => {},
+    playing: (p) => {
+      p.play(0);
+      p.tick(3000);
+    },
+    paused: (p) => {
+      p.play(0);
+      p.pause(3000);
+    },
+    finished: (p) => p.skipToEnd(),
+  };
+
+  for (const [from, setup] of Object.entries(restartFrom)) {
+    it(`restart from ${from} goes back to progress 0 and plays`, () => {
+      const player = new Player([smallSearch()]);
+      setup(player);
+      expect(player.status).toBe(from);
+      player.restart(10_000);
+      expect(player.progress).toBe(0);
+      expect(player.status).toBe("playing");
+      expect(player.settledCount("amy")).toBe(0);
+    });
+  }
+
+  it("after restart, ticking half the duration reaches progress 0.5", () => {
+    const player = new Player([smallSearch()], 4000);
     player.play(0);
     player.tick(3000);
-    player.restart();
-    expect(player.progress).toBe(0);
-    expect(player.status).toBe("idle");
-    expect(player.settledCount("amy")).toBe(0);
+    player.restart(10_000);
+    player.tick(12_000);
+    expect(player.progress).toBeCloseTo(0.5);
   });
 
   it("skipToEnd shows the final result", () => {
@@ -194,12 +217,12 @@ describe("Player transport controls", () => {
     player.pause(200);
     player.stepForward();
     player.stepBackward();
-    player.restart();
+    player.restart(300);
     player.skipToEnd();
     player.durationMs = 1000;
     expect(calls).toBe(8);
     unsubscribe();
-    player.restart();
+    player.restart(400);
     expect(calls).toBe(8);
   });
 });
