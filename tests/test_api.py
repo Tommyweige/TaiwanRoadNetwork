@@ -574,6 +574,139 @@ def test_route_run_serves_result_roads_playback_and_events(client):
     assert page["events"][-1]["type"] == "PATH_RECONSTRUCTED"
 
 
+# --- long roads and separate islands (#32) ------------------------------------------
+
+# A 30 km straight two-way road with intersections only at its ends (stubs keep them
+# real), far south of everything else. Near its east part, 250 m north of a probe
+# point, a short separate road; the long road is 60 m south of that probe.
+LONG_A, LONG_MID, LONG_B = (121.5, 23.5), (121.65, 23.5), (121.8, 23.5)
+M_PER_DEG_LAT_23_5 = 110_770.0
+PROBE_LAT = 23.5 + 60 / M_PER_DEG_LAT_23_5
+SHORT_LAT = PROBE_LAT + 250 / M_PER_DEG_LAT_23_5
+
+
+def _long_rows():
+    def row(u, v, k, coords):
+        return {"u": u, "v": v, "id": 700 + k, "highway": "primary", "name": f"long {k}",
+                "geometry": LineString(coords)}
+
+    return [
+        row(700, 701, 1, [LONG_A, LONG_MID, LONG_B]),
+        row(700, 702, 2, [LONG_A, (121.5, 23.49)]),
+        row(701, 703, 3, [LONG_B, (121.8, 23.49)]),
+        row(704, 705, 4, [(121.749, SHORT_LAT), (121.751, SHORT_LAT)]),
+    ]
+
+
+@pytest.fixture
+def long_cache(tmp_path):
+    path = tmp_path / "long_cache"
+    _write_cache(path, _long_rows())
+    return path
+
+
+@pytest.fixture
+def long_client(long_cache, monkeypatch):
+    monkeypatch.setenv("TRN_CACHE_DIR", str(long_cache))
+    with TestClient(app) as c:
+        yield c
+
+
+MID_LAT = 23.5 + 55 / M_PER_DEG_LAT_23_5
+
+
+def test_friends_near_the_middle_of_a_long_road_snap_and_meet(long_client):
+    friends = [_friend("f_a", "A", 121.64, MID_LAT), _friend("f_b", "B", 121.66, MID_LAT)]
+    body = long_client.post("/api/meeting/solve", json=_request(friends)).json()
+    assert body["status"] == "ok", body
+    for f in body["friends"]:
+        assert f["snap_distance_m"] == pytest.approx(55, abs=2)
+
+
+def test_route_near_the_middle_of_a_long_road(long_client):
+    body = _route(long_client, (121.64, MID_LAT), (121.66, MID_LAT)).json()
+    assert body["status"] == "ok", body
+    assert body["source"]["snap_distance_m"] == pytest.approx(55, abs=2)
+    assert body["distance_m"] == pytest.approx(2040, rel=0.02)
+
+
+def test_snap_picks_the_globally_nearest_road_not_a_nearer_region_one(long_client):
+    friends = [_friend("f_a", "A", 121.7495, PROBE_LAT), _friend("f_b", "B", 121.7505, PROBE_LAT)]
+    body = long_client.post("/api/meeting/solve", json=_request(friends)).json()
+    assert body["status"] == "ok", body
+    for f in body["friends"]:
+        assert f["snap_distance_m"] == pytest.approx(60, abs=2)
+        assert f["snapped_lat"] == pytest.approx(23.5, abs=1e-4), "on the long road"
+
+
+def test_graph_labels_weakly_connected_components(cache):
+    graph = RoadGraph.load(cache[0])
+    # Grid nodes 2 = (0, 1) and 5 = (1, 1) are intersections; 100 / 101 end the island road.
+    comp = graph.component_of(np.array([2, 5, 100, 101], dtype=np.int64))
+    assert comp[0] == comp[1]
+    assert comp[2] == comp[3]
+    assert comp[0] != comp[2]
+
+
+@pytest.fixture
+def counting_service(cache, monkeypatch):
+    import app.service as service_mod
+
+    calls = {"regions": 0, "solve": 0, "trace": 0}
+    real_region, real_solve = RoadGraph.region, service_mod.solve_meeting
+    real_trace = Dijkstra.generate_trace
+
+    def region(self, *a, **kw):
+        calls["regions"] += 1
+        return real_region(self, *a, **kw)
+
+    def solve(*a, **kw):
+        calls["solve"] += 1
+        return real_solve(*a, **kw)
+
+    def trace(self, *a, **kw):
+        calls["trace"] += 1
+        return real_trace(self, *a, **kw)
+
+    monkeypatch.setattr(RoadGraph, "region", region)
+    monkeypatch.setattr(service_mod, "solve_meeting", solve)
+    monkeypatch.setattr(Dijkstra, "generate_trace", trace)
+    return PlaygroundService(cache[0]), calls
+
+
+def test_friends_on_different_islands_are_unreachable_after_one_region(counting_service):
+    svc, calls = counting_service
+    island = _friend("f_isl", "島民", 121.031, 25.0001)
+    body = svc.solve([*THREE[:2], island])
+    assert body == {
+        "status": "unreachable",
+        "friend_ids": ["f_isl"],
+        "message": "「島民」所在位置無法開車到達其他人",
+    }
+    assert calls["regions"] == 1
+    assert calls["solve"] <= 1
+
+
+def test_island_tie_reports_friends_outside_the_first_friends_component(counting_service):
+    svc, calls = counting_service
+    friends = [THREE[0], _friend("f_isl", "島民", 121.031, 25.0001)]
+    body = svc.solve(friends)
+    assert body["status"] == "unreachable" and body["friend_ids"] == ["f_isl"]
+    assert calls["regions"] == 1
+
+
+def test_route_across_islands_is_unreachable_after_one_region(counting_service):
+    svc, calls = counting_service
+    body = svc.route(_pt(*NEAR_SRC), _pt(121.031, 25.0001))
+    assert body == {
+        "status": "unreachable",
+        "friend_ids": ["target"],
+        "message": "從起點無法開車到達終點",
+    }
+    assert calls["regions"] == 1
+    assert calls["trace"] <= 1
+
+
 def test_route_rejects_bad_requests_and_needs_cache(client, tmp_path, monkeypatch):
     bad = {"source": {"lat": 91, "lng": 121.0}, "target": _pt(*NEAR_DST)}
     assert client.post("/api/algorithm/dijkstra", json=bad).status_code == 422
