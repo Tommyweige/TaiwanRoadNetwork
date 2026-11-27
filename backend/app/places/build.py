@@ -116,6 +116,28 @@ def _bbox_around(lon: float, lat: float, radius_m: float) -> Polygon:
     return box(min(lons), min(lats), max(lons), max(lats))
 
 
+SAME_PLACE_M = 100.0
+
+
+def _drop_same_name_nearby(found: pd.DataFrame) -> pd.DataFrame:
+    """OSM often maps one place twice (e.g. two ways for 台北101); keep the nearest copy
+    and drop later rows with the same name within SAME_PLACE_M of a kept one."""
+    kept: list[int] = []
+    for i, row in enumerate(found.itertuples(index=False)):
+        duplicate = False
+        for j in kept:
+            other = found.iloc[j]
+            if other["name"] != row.name:
+                continue
+            _, _, d = GEOD.inv(other["lon"], other["lat"], row.lon, row.lat)
+            if d <= SAME_PLACE_M:
+                duplicate = True
+                break
+        if not duplicate:
+            kept.append(i)
+    return found.iloc[kept]
+
+
 def nearest_places(
     places: gpd.GeoDataFrame,
     lon: float,
@@ -143,7 +165,8 @@ def nearest_places(
         }
     )
     found = found[found["distance_m"] <= radius_m]
-    found = found.sort_values(["distance_m", "place_id"], kind="mergesort").head(limit)
+    found = found.sort_values(["distance_m", "place_id"], kind="mergesort")
+    found = _drop_same_name_nearby(found).head(limit)
     return [
         {
             "place_id": str(r.place_id),

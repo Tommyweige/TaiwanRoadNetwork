@@ -247,6 +247,25 @@ def test_nearest_places_respects_limit():
     assert [p["place_id"] for p in result] == [f"node/{i}" for i in range(1, 6)]
 
 
+def test_same_name_within_100_m_is_listed_once():
+    pois = _pois(
+        [
+            {"id": 1, "osm_type": "way", "name": "台北101", "tourism": "attraction",
+             "geometry": _east_of_origin(18.0)},
+            {"id": 2, "osm_type": "way", "name": "台北101", "tourism": "attraction",
+             "geometry": _east_of_origin(60.0)},
+            {"id": 3, "name": "台北101", "tourism": "attraction",
+             "geometry": _east_of_origin(250.0)},
+            {"id": 4, "name": "店", "amenity": "restaurant",
+             "geometry": _east_of_origin(30.0)},
+        ]
+    )
+
+    result = nearest_places(build_places(pois), *ORIGIN)
+
+    assert [p["place_id"] for p in result] == ["way/1", "node/4", "node/3"]
+
+
 def test_nearest_places_is_empty_when_nothing_is_in_range():
     places = _places_at([(1, 2000.0)])
 
