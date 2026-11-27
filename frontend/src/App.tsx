@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Player } from "./animation/player";
 import { usePlayer } from "./animation/usePlayer";
-import { getApi } from "./api/client";
+import { getApi, type Api } from "./api/client";
 import { ApiError, NETWORK_MESSAGE, solveFailureMessage } from "./api/errors";
 import FriendList from "./components/FriendList";
 import FriendStats from "./components/FriendStats";
 import PlaybackControls from "./components/PlaybackControls";
 import ResultPanel from "./components/ResultPanel";
+import RoutePanel, { RouteResult } from "./components/RoutePanel";
 import SolveControls from "./components/SolveControls";
 import { parseDurationSeconds } from "./components/format";
 import {
@@ -17,19 +18,39 @@ import {
   toFriendInputs,
   type Friend,
 } from "./components/friends";
+import {
+  EMPTY_ENDPOINTS,
+  endpointMarkers,
+  moveEndpoint,
+  placeEndpoint,
+  routeToSolveView,
+  toRouteRequest,
+  type Endpoints,
+} from "./components/route";
 import { prepareRun } from "./map/layers";
 import MapView, { type MapRun } from "./map/MapView";
-import type { GraphStatus, Objective } from "./types/api";
+import type { GraphStatus, Objective, RouteOk, SolveOk } from "./types/api";
 import "./styles.css";
 
+type Mode = "meeting" | "route";
+
+const TABS: { value: Mode; label: string }[] = [
+  { value: "meeting", label: "集合點" },
+  { value: "route", label: "單一路線" },
+];
+
 export default function App() {
+  const [mode, setMode] = useState<Mode>("meeting");
   const [friends, setFriends] = useState<Friend[]>([]);
+  const [endpoints, setEndpoints] = useState<Endpoints>(EMPTY_ENDPOINTS);
   const [objective, setObjective] = useState<Objective>("min_sum");
   const [durationText, setDurationText] = useState("5");
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [solving, setSolving] = useState(false);
   const [run, setRun] = useState<MapRun | null>(null);
+  /** The raw route result behind the current route-mode run (for its result panel). */
+  const [routeResult, setRouteResult] = useState<RouteOk | null>(null);
   const [graph, setGraph] = useState<GraphStatus | "unreachable" | null>(null);
   /** Bumped whenever inputs change so a late response is ignored. */
   const solveToken = useRef(0);
@@ -46,9 +67,17 @@ export default function App() {
   const invalidate = useCallback(() => {
     solveToken.current++;
     setRun(null);
+    setRouteResult(null);
     setError(null);
     setSolving(false);
   }, []);
+
+  const onMode = (m: Mode) => {
+    if (m === mode) return;
+    setMode(m);
+    setNotice(null);
+    invalidate();
+  };
 
   // MapView always calls the latest version of this, so reading `friends` directly is safe.
   const onAddFriend = (lng: number, lat: number) => {
@@ -69,6 +98,34 @@ export default function App() {
     },
     [invalidate],
   );
+
+  // Same as onAddFriend: MapView calls the latest version, so reading `endpoints` is safe.
+  const onPlaceEndpoint = (lng: number, lat: number) => {
+    const r = placeEndpoint(endpoints, lng, lat);
+    if (!r.ok) {
+      setNotice(r.message);
+      return;
+    }
+    setNotice(null);
+    setEndpoints(r.endpoints);
+    invalidate();
+  };
+
+  const onMoveEndpoint = useCallback(
+    (id: string, lng: number, lat: number) => {
+      setEndpoints((e) => moveEndpoint(e, id, lng, lat));
+      invalidate();
+    },
+    [invalidate],
+  );
+
+  const onClearEndpoints = () => {
+    setEndpoints(EMPTY_ENDPOINTS);
+    setNotice(null);
+    invalidate();
+  };
+
+  const routeMarkers = useMemo(() => endpointMarkers(endpoints), [endpoints]);
 
   const onRename = (id: string, name: string) => {
     setFriends((list) => renameFriend(list, id, name));
@@ -94,12 +151,40 @@ export default function App() {
     if (s !== null && run) run.player.durationMs = s * 1000;
   };
 
-  const onSolve = async () => {
-    if (durationS === null) return;
+  /** Starts a request: new token, previous run cleared. */
+  const beginRun = (): number => {
     const token = ++solveToken.current;
     setSolving(true);
     setError(null);
     setRun(null);
+    setRouteResult(null);
+    return token;
+  };
+
+  /** Fetches the run's roads and playback, then shows and plays it. False if superseded meanwhile. */
+  const startRun = async (
+    api: Api,
+    token: number,
+    durationMs: number,
+    result: SolveOk,
+    endLabel?: string,
+  ): Promise<boolean> => {
+    const [roads, playback] = await Promise.all([api.roads(result.run_id), api.playback(result.run_id)]);
+    if (token !== solveToken.current) return false;
+    const player = new Player(playback, durationMs);
+    setRun({ result, prepared: prepareRun(roads, playback), player, endLabel });
+    player.play(performance.now());
+    return true;
+  };
+
+  const onRunError = (token: number, e: unknown) => {
+    if (token !== solveToken.current) return;
+    setError(e instanceof ApiError ? e.message : e instanceof Error ? `資料格式錯誤：${e.message}` : NETWORK_MESSAGE);
+  };
+
+  const onSolve = async () => {
+    if (durationS === null) return;
+    const token = beginRun();
     try {
       const api = await getApi();
       const res = await api.solve({ friends: toFriendInputs(friends), objective });
@@ -108,24 +193,45 @@ export default function App() {
         setError(solveFailureMessage(res));
         return;
       }
-      const [roads, playback] = await Promise.all([api.roads(res.run_id), api.playback(res.run_id)]);
-      if (token !== solveToken.current) return;
-      const player = new Player(playback, durationS * 1000);
-      setRun({ result: res, prepared: prepareRun(roads, playback), player });
-      player.play(performance.now());
+      await startRun(api, token, durationS * 1000, res);
     } catch (e) {
+      onRunError(token, e);
+    } finally {
+      if (token === solveToken.current) setSolving(false);
+    }
+  };
+
+  const onRoute = async () => {
+    const req = toRouteRequest(endpoints);
+    if (durationS === null || req === null) return;
+    const token = beginRun();
+    try {
+      const api = await getApi();
+      const res = await api.route(req);
       if (token !== solveToken.current) return;
-      setError(e instanceof ApiError ? e.message : e instanceof Error ? `資料格式錯誤：${e.message}` : NETWORK_MESSAGE);
+      if (res.status !== "ok") {
+        setError(res.message);
+        return;
+      }
+      if (await startRun(api, token, durationS * 1000, routeToSolveView(res), "終點")) setRouteResult(res);
+    } catch (e) {
+      onRunError(token, e);
     } finally {
       if (token === solveToken.current) setSolving(false);
     }
   };
 
   const tooFew = friends.length < 2;
+  const isRoute = mode === "route";
 
   return (
     <div className="app">
-      <MapView friends={friends} run={run} onAddFriend={onAddFriend} onMoveFriend={onMoveFriend} />
+      <MapView
+        markers={isRoute ? routeMarkers : friends}
+        run={run}
+        onMapClick={isRoute ? onPlaceEndpoint : onAddFriend}
+        onMoveMarker={isRoute ? onMoveEndpoint : onMoveFriend}
+      />
       <aside className="panel">
         <header>
           <h1>台灣道路演算法遊樂場</h1>
@@ -140,22 +246,52 @@ export default function App() {
           </p>
         </header>
 
-        <section>
-          <h2>朋友（{friends.length}/10）</h2>
-          <FriendList friends={friends} onRename={onRename} onRemove={onRemove} />
-          {notice && <p className="warn">{notice}</p>}
-          {friends.length === 1 && <p className="hint">再放一位朋友才能找集合點。</p>}
-        </section>
+        <div className="toggle" role="tablist" aria-label="模式">
+          {TABS.map((t) => (
+            <button
+              key={t.value}
+              type="button"
+              role="tab"
+              aria-selected={mode === t.value}
+              className={mode === t.value ? "on" : ""}
+              onClick={() => onMode(t.value)}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
 
-        <SolveControls
-          objective={objective}
-          onObjective={onObjective}
-          durationText={durationText}
-          onDurationText={onDurationText}
-          canSolve={!tooFew && durationS !== null}
-          solving={solving}
-          onSolve={onSolve}
-        />
+        {isRoute ? (
+          <RoutePanel
+            endpoints={endpoints}
+            notice={notice}
+            onClear={onClearEndpoints}
+            durationText={durationText}
+            onDurationText={onDurationText}
+            canRoute={toRouteRequest(endpoints) !== null && durationS !== null}
+            solving={solving}
+            onRoute={onRoute}
+          />
+        ) : (
+          <>
+            <section>
+              <h2>朋友（{friends.length}/10）</h2>
+              <FriendList friends={friends} onRename={onRename} onRemove={onRemove} />
+              {notice && <p className="warn">{notice}</p>}
+              {friends.length === 1 && <p className="hint">再放一位朋友才能找集合點。</p>}
+            </section>
+
+            <SolveControls
+              objective={objective}
+              onObjective={onObjective}
+              durationText={durationText}
+              onDurationText={onDurationText}
+              canSolve={!tooFew && durationS !== null}
+              solving={solving}
+              onSolve={onSolve}
+            />
+          </>
+        )}
         {durationS === null && <p className="warn">動畫總長請輸入 1 到 120 秒</p>}
         {error && (
           <p className="error" role="alert">
@@ -167,7 +303,13 @@ export default function App() {
           <>
             <PlaybackControls player={run.player} />
             <FriendStats player={run.player} result={run.result} />
-            {run.player.status === "finished" ? (
+            {isRoute ? (
+              run.player.status === "finished" && routeResult ? (
+                <RouteResult result={routeResult} />
+              ) : (
+                <p className="hint">搜尋動畫播完後會畫出最短路線。</p>
+              )
+            ) : run.player.status === "finished" ? (
               <ResultPanel result={run.result} />
             ) : (
               <p className="hint">搜尋動畫播完後會畫出每位朋友的路線和集合點。</p>
