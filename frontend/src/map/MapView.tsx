@@ -15,7 +15,7 @@ export interface MapRun {
   result: SolveOk;
   prepared: PreparedRun;
   player: Player;
-  /** Label on the end marker; undefined shows 「集合點」. */
+  /** Title on the meeting pin; undefined shows meetingTitle(result). */
   endLabel?: string;
 }
 
@@ -25,6 +25,13 @@ interface Props {
   run: MapRun | null;
   onMapClick: (lng: number, lat: number) => void;
   onMoveMarker: (id: string, lng: number, lat: number) => void;
+}
+
+/** Duration of the route draw-on once the search finishes. */
+const REVEAL_MS = 1500;
+
+function easeOutCubic(t: number): number {
+  return 1 - (1 - t) ** 3;
 }
 
 function placeText(p: NearbyPlace): string {
@@ -102,16 +109,38 @@ export default function MapView({ markers, run, onMapClick, onMoveMarker }: Prop
       return;
     }
     const { player, prepared, result } = run;
-    const draw = () =>
+    // Route draw-on progress: runs 0 -> 1 once the player finishes, back to 0 when it leaves finished.
+    let reveal = 0;
+    let revealStart: number | null = null;
+    let frame = 0;
+    const render = () =>
       overlay.setProps({
         layers: buildLayers({
           run: prepared,
           result,
           stepOf: (id) => player.currentStep(id),
           finished: player.status === "finished",
+          reveal,
           endLabel: run.endLabel,
         }),
       });
+    const tick = (now: number) => {
+      revealStart ??= now;
+      reveal = easeOutCubic(Math.min(1, (now - revealStart) / REVEAL_MS));
+      render();
+      frame = reveal < 1 ? requestAnimationFrame(tick) : 0;
+    };
+    const cancelReveal = () => {
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
+      revealStart = null;
+      reveal = 0;
+    };
+    const draw = () => {
+      if (player.status !== "finished") cancelReveal();
+      else if (reveal < 1 && !frame) frame = requestAnimationFrame(tick);
+      render();
+    };
     draw();
     const [minLon, minLat, maxLon, maxLat] = result.region_bbox;
     mapRef.current?.fitBounds(
@@ -121,7 +150,11 @@ export default function MapView({ markers, run, onMapClick, onMoveMarker }: Prop
       ],
       { padding: 40, maxZoom: 16, duration: 600 },
     );
-    return player.subscribe(draw);
+    const unsubscribe = player.subscribe(draw);
+    return () => {
+      unsubscribe();
+      cancelReveal();
+    };
   }, [run]);
 
   return <div ref={container} className="map" />;

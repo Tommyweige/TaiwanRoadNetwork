@@ -3,6 +3,7 @@ import type { SolveOk } from "../types/api";
 import type { FriendPlayback } from "../types/playback";
 import type { Roads } from "../types/roads";
 import { buildLayers, prepareRun } from "./layers";
+import { meetingTitle } from "./routeGeometry";
 
 // 3 nodes, 2 edges: e0 = 0->1, e1 = 1->2
 const roads: Roads = {
@@ -59,62 +60,123 @@ const result: SolveOk = {
   notes: [],
 };
 
-function layers(finished: boolean) {
-  return buildLayers({ run, result, stepOf: () => 1, finished });
+type Props = Record<string, unknown>;
+type Layers = ReturnType<typeof buildLayers>;
+
+function layers(finished: boolean, reveal = 1, endLabel?: string): Layers {
+  return buildLayers({ run, result, stepOf: () => 1, finished, reveal, endLabel });
 }
+
+function props(all: Layers, id: string): Props {
+  const layer = all.find((l) => l.id === id);
+  if (!layer) throw new Error(`no layer ${id}`);
+  return layer.props as unknown as Props;
+}
+
+/** Applies a data accessor to every datum of a layer. */
+function mapData<T>(all: Layers, id: string, accessor: string): T[] {
+  const p = props(all, id);
+  return (p.data as unknown[]).map((d) => (p[accessor] as (d: unknown) => T)(d));
+}
+
+const SEARCH = ["roads", "tree-a", "tree-b", "frontier-a", "frontier-b"];
 
 describe("buildLayers order", () => {
   it("draws roads, then every tree, then every frontier while playing, with no result layers", () => {
-    expect(layers(false).map((l) => l.id)).toEqual(["roads", "tree-a", "tree-b", "frontier-a", "frontier-b"]);
+    expect(layers(false).map((l) => l.id)).toEqual(SEARCH);
   });
 
-  it("draws paths with a white outline, places and the meeting point above all search layers when finished", () => {
-    expect(layers(true).map((l) => l.id)).toEqual([
-      "roads",
-      "tree-a",
-      "tree-b",
-      "frontier-a",
-      "frontier-b",
-      "final-paths-outline",
-      "final-paths",
+  it("draws no routes, labels or meeting pin while not finished, whatever reveal is", () => {
+    expect(layers(false, 1).map((l) => l.id)).toEqual(SEARCH);
+    expect(layers(false, 0.5).map((l) => l.id)).toEqual(SEARCH);
+  });
+
+  it("stacks route glows, cores, places, the meeting pin, then labels once fully revealed", () => {
+    expect(layers(true, 1).map((l) => l.id)).toEqual([
+      ...SEARCH,
+      "route-glow",
+      "route-core",
       "places",
       "place-labels",
+      "meeting-glow",
       "meeting",
+      "route-labels",
       "meeting-label",
     ]);
   });
 
-  it("gives the path outline a wider white stroke than the path", () => {
+  it("shows nothing at the meeting point and no route labels while still revealing", () => {
+    expect(layers(true, 0.5).map((l) => l.id)).toEqual([...SEARCH, "route-glow", "route-core", "places", "place-labels"]);
+  });
+});
+
+describe("buildLayers route draw-on", () => {
+  it("draws only start points at reveal 0", () => {
+    for (const id of ["route-glow", "route-core"]) {
+      const paths = mapData<number[][]>(layers(true, 0), id, "getPath");
+      for (const p of paths) expect(p.length).toBeLessThanOrEqual(1);
+      expect(paths.flat()).toEqual([
+        [0, 0],
+        [2, 0],
+      ]);
+    }
+  });
+
+  it("draws complete paths at reveal 1", () => {
+    for (const id of ["route-glow", "route-core"]) {
+      expect(mapData(layers(true, 1), id, "getPath")).toEqual(result.friends.map((f) => f.path));
+    }
+  });
+
+  it("draws a wide translucent additive glow under a narrow opaque core of the same colour", () => {
     const all = layers(true);
-    const outline = all.find((l) => l.id === "final-paths-outline")!;
-    const path = all.find((l) => l.id === "final-paths")!;
-    expect(outline.props).toMatchObject({ getColor: [255, 255, 255, 255], widthUnits: "pixels", capRounded: true, jointRounded: true });
-    const width = (l: typeof outline) => (l.props as unknown as { getWidth: number }).getWidth;
-    expect(width(outline)).toBeGreaterThan(width(path));
+    const glow = props(all, "route-glow");
+    const core = props(all, "route-core");
+    for (const p of [glow, core]) expect(p).toMatchObject({ widthUnits: "pixels", capRounded: true, jointRounded: true });
+    expect(glow.getWidth as number).toBeGreaterThan(core.getWidth as number);
+    expect(glow.parameters).toMatchObject({ blendColorDstFactor: "one" });
+    const glowColors = mapData<number[]>(all, "route-glow", "getColor");
+    const coreColors = mapData<number[]>(all, "route-core", "getColor");
+    expect(glowColors.map((c) => c.slice(0, 3))).toEqual(coreColors.map((c) => c.slice(0, 3)));
+    expect(coreColors[0]?.slice(0, 3)).toEqual([255, 0, 0]);
+    for (const c of glowColors) expect(c[3]).toBeLessThan(128);
+    for (const c of coreColors) expect(c[3]).toBe(255);
   });
 });
 
 describe("buildLayers tree opacity", () => {
-  it("dims settled roads once the run has finished", () => {
-    for (const l of layers(true).filter((l) => l.id.startsWith("tree-"))) expect(l.props.opacity).toBe(0.35);
-  });
-
-  it("keeps settled roads fully opaque while playing", () => {
-    for (const l of layers(false).filter((l) => l.id.startsWith("tree-"))) expect(l.props.opacity).toBe(1);
+  it("dims settled roads more once the run has finished than while playing", () => {
+    const opacity = (finished: boolean) =>
+      layers(finished)
+        .filter((l) => l.id.startsWith("tree-"))
+        .map((l) => l.props.opacity);
+    const playing = opacity(false);
+    const done = opacity(true);
+    expect(done).toHaveLength(2);
+    done.forEach((o, i) => expect(o).toBeLessThan(playing[i] as number));
   });
 });
 
-describe("buildLayers end label", () => {
-  const labelText = (endLabel?: string) => {
-    const label = buildLayers({ run, result, stepOf: () => 1, finished: true, endLabel }).find((l) => l.id === "meeting-label")!;
-    return (label.props as unknown as { getText: (d: unknown) => string }).getText(result.meeting);
-  };
-
-  it("labels the end point 集合點 by default", () => {
-    expect(labelText()).toBe("集合點");
+describe("buildLayers labels", () => {
+  it("labels every route in its friend colour once fully revealed", () => {
+    const all = layers(true, 1);
+    expect(mapData<string>(all, "route-labels", "getText")).toHaveLength(2);
+    expect(mapData<number[]>(all, "route-labels", "getColor").map((c) => c.slice(0, 3))).toEqual([
+      [255, 0, 0],
+      [0, 0, 255],
+    ]);
+    expect(props(all, "route-labels")).toMatchObject({ characterSet: "auto", background: true });
   });
 
-  it("labels the end point with the given endLabel", () => {
-    expect(labelText("終點")).toBe("終點");
+  it("titles the meeting pin with meetingTitle by default", () => {
+    expect(mapData(layers(true, 1), "meeting-label", "getText")).toEqual([meetingTitle(result)]);
+  });
+
+  it("titles the meeting pin with the given endLabel", () => {
+    expect(mapData(layers(true, 1, "終點"), "meeting-label", "getText")).toEqual(["終點"]);
+  });
+
+  it("keeps nearby places pickable under the id the tooltip relies on", () => {
+    expect(props(layers(true, 0.5), "places").pickable).toBe(true);
   });
 });
