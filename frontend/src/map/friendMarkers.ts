@@ -3,6 +3,11 @@ import type { Friend } from "../components/friends";
 
 type MoveHandler = (id: string, lng: number, lat: number) => void;
 
+/** First user-perceived character of a name (code-point aware, so CJK and emoji work). */
+export function avatarInitial(name: string): string {
+  return Array.from(name.trim())[0] ?? "?";
+}
+
 function markerElement(): HTMLDivElement {
   const el = document.createElement("div");
   el.className = "friend-marker";
@@ -33,11 +38,13 @@ export class FriendMarkers {
       seen.add(f.id);
       let marker = this.markers.get(f.id);
       if (!marker) {
-        marker = new maplibregl.Marker({ element: markerElement(), draggable: true, anchor: "bottom" })
+        marker = new maplibregl.Marker({ element: markerElement(), draggable: true, anchor: "center" })
           .setLngLat([f.lng, f.lat])
           .addTo(this.map);
         const m = marker;
+        m.on("dragstart", () => m.getElement().classList.add("friend-marker--dragging"));
         m.on("dragend", () => {
+          m.getElement().classList.remove("friend-marker--dragging");
           const p = m.getLngLat();
           this.onMove(f.id, p.lng, p.lat);
         });
@@ -47,7 +54,7 @@ export class FriendMarkers {
       if (cur.lng !== f.lng || cur.lat !== f.lat) marker.setLngLat([f.lng, f.lat]);
       const el = marker.getElement();
       el.style.setProperty("--friend-color", f.color);
-      el.textContent = f.name;
+      el.textContent = avatarInitial(f.name);
       el.title = `${f.name}（可拖曳）`;
     }
     for (const [id, marker] of this.markers) {

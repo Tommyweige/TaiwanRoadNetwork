@@ -255,16 +255,27 @@ button.link {
 
 .friend-marker {
   --friend-color: #333;
-  padding: 2px 8px;
-  border-radius: 12px;
+  box-sizing: border-box;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   background: var(--friend-color);
   color: #fff;
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1;
   white-space: nowrap;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
   border: 2px solid #fff;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 0 12px 2px var(--friend-color);
   cursor: grab;
+  user-select: none;
+}
+.friend-marker--dragging {
+  cursor: grabbing;
 }
 /* The deck.gl canvas (non-interleaved overlay) sits in .maplibregl-ctrl-top-right,
    which MapLibre gives z-index: 2; markers live in the canvas container below it.
