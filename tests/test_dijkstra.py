@@ -3,8 +3,10 @@
 import random
 
 import networkx as nx
+import numpy as np
 import pytest
 from app.algorithms.dijkstra import Dijkstra
+from app.algorithms.trace import NO_NODE
 
 A, B, C, D = 1, 2, 3, 4
 
@@ -259,3 +261,67 @@ def test_unreachable_target_has_no_path_event():
 def test_trace_rejects_negative_edge():
     with pytest.raises(ValueError):
         Dijkstra().generate_trace({1: [(0, 2, -5.0)]}, 1)
+
+
+# --- trace columns -----------------------------------------------------------
+
+EVENT_TYPES = [
+    "INIT",
+    "QUEUE_PUSH",
+    "QUEUE_POP",
+    "NODE_SETTLED",
+    "EDGE_RELAX",
+    "DISTANCE_UPDATED",
+    "FINISHED",
+    "PATH_RECONSTRUCTED",
+]
+COLUMNAR_TYPES = ["QUEUE_PUSH", "QUEUE_POP", "NODE_SETTLED", "EDGE_RELAX", "DISTANCE_UPDATED"]
+
+
+def _as_event_value(value):
+    """A raw column value in the form ``events()`` serialises it."""
+    if isinstance(value, np.bool_):
+        return bool(value)
+    if isinstance(value, np.floating):
+        return None if value == float("inf") else float(value)
+    value = int(value)
+    return None if value == NO_NODE else value
+
+
+@pytest.mark.parametrize("etype", EVENT_TYPES)
+def test_trace_columns_match_events_field_by_field(etype):
+    _, trace = Dijkstra().generate_trace(spec_graph(), A, D)
+    expected = [e for e in all_events(trace) if e["type"] == etype]
+    assert expected, etype
+
+    cols = trace.columns(etype)
+    assert {"seq", "step"} <= cols.keys()
+    for name, col in cols.items():
+        assert isinstance(col, np.ndarray)
+        assert len(col) == len(expected), name
+    for i, event in enumerate(expected):
+        for name, col in cols.items():
+            assert _as_event_value(col[i]) == event[name], (etype, i, name)
+
+
+@pytest.mark.parametrize("etype", COLUMNAR_TYPES)
+def test_trace_columns_cover_every_payload_field(etype):
+    _, trace = Dijkstra().generate_trace(spec_graph(), A, D)
+    event = next(e for e in all_events(trace) if e["type"] == etype)
+    assert trace.columns(etype).keys() == event.keys() - {"type", "friend_id"}
+
+
+def test_trace_columns_are_read_only():
+    _, trace = Dijkstra().generate_trace(spec_graph(), A, D)
+    for etype in EVENT_TYPES:
+        for name, col in trace.columns(etype).items():
+            assert not col.flags.writeable, (etype, name)
+            with pytest.raises(ValueError):
+                col[...] = 0
+    assert trace.columns("NODE_SETTLED")["node_id"].tolist() == [A, B, C, D]
+
+
+def test_trace_columns_unknown_type_is_rejected():
+    _, trace = Dijkstra().generate_trace(spec_graph(), A, D)
+    with pytest.raises(ValueError):
+        trace.columns("NOT_A_TYPE")
