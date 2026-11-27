@@ -1,0 +1,65 @@
+import { maplibregl } from "./maplibreSetup";
+import type { Friend } from "../components/friends";
+
+type MoveHandler = (id: string, lng: number, lat: number) => void;
+
+function markerElement(): HTMLDivElement {
+  const el = document.createElement("div");
+  el.className = "friend-marker";
+  // Clicking a marker must not also add a friend on the map underneath.
+  el.addEventListener("click", (e) => e.stopPropagation());
+  return el;
+}
+
+/** Keeps one draggable DOM marker per friend in sync with the friend list. */
+export class FriendMarkers {
+  private readonly markers = new Map<string, maplibregl.Marker>();
+  private onMove: MoveHandler;
+
+  constructor(
+    private readonly map: maplibregl.Map,
+    onMove: MoveHandler,
+  ) {
+    this.onMove = onMove;
+  }
+
+  setMoveHandler(onMove: MoveHandler): void {
+    this.onMove = onMove;
+  }
+
+  sync(friends: Friend[]): void {
+    const seen = new Set<string>();
+    for (const f of friends) {
+      seen.add(f.id);
+      let marker = this.markers.get(f.id);
+      if (!marker) {
+        marker = new maplibregl.Marker({ element: markerElement(), draggable: true, anchor: "bottom" })
+          .setLngLat([f.lng, f.lat])
+          .addTo(this.map);
+        const m = marker;
+        m.on("dragend", () => {
+          const p = m.getLngLat();
+          this.onMove(f.id, p.lng, p.lat);
+        });
+        this.markers.set(f.id, marker);
+      }
+      const cur = marker.getLngLat();
+      if (cur.lng !== f.lng || cur.lat !== f.lat) marker.setLngLat([f.lng, f.lat]);
+      const el = marker.getElement();
+      el.style.setProperty("--friend-color", f.color);
+      el.textContent = f.name;
+      el.title = `${f.name}（可拖曳）`;
+    }
+    for (const [id, marker] of this.markers) {
+      if (!seen.has(id)) {
+        marker.remove();
+        this.markers.delete(id);
+      }
+    }
+  }
+
+  destroy(): void {
+    for (const m of this.markers.values()) m.remove();
+    this.markers.clear();
+  }
+}
