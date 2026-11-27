@@ -1,0 +1,160 @@
+"""Meeting intersection (集合點) over one full Dijkstra per friend (spec section 7).
+
+Each friend gets their own single-source search, so ``d(friend, v)`` is the road
+distance from that friend *to* intersection v (no return trip). A multi-source
+search is never used: it would only give the distance to the nearest friend.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from app.algorithms.base import Adjacency, ShortestPathAlgorithm, ShortestPathResult
+from app.algorithms.dijkstra import Dijkstra
+from app.algorithms.trace import Trace
+
+TIE_NOTE = "依規則選出的路口，可能有其他同樣好的路口"
+OBJECTIVES = ("min_sum", "minimax")
+
+
+class UnreachableFriendsError(Exception):
+    """Some friends cannot drive to (or be reached from) the others."""
+
+    def __init__(self, friend_ids: list[str]) -> None:
+        self.friend_ids = friend_ids
+        super().__init__(f"friends cut off from the others: {', '.join(friend_ids)}")
+
+
+@dataclass(frozen=True)
+class FriendRoute:
+    source_node: int
+    distance_m: float
+    path_nodes: list[int]
+    path_edge_ids: list[int]
+
+
+@dataclass
+class MeetingResult:
+    objective: str
+    meeting_node: int
+    total_distance_m: float
+    max_distance_m: float
+    per_friend: dict[str, FriendRoute]
+    candidate_count: int
+    traces: dict[str, Trace] = field(default_factory=dict)
+    results: dict[str, ShortestPathResult] = field(default_factory=dict)
+    tie_note: str = TIE_NOTE
+
+
+def solve_meeting(
+    adjacency: Adjacency,
+    friend_sources: Mapping[str, int],
+    objective: str = "min_sum",
+    candidates: set[int] | None = None,
+    algorithm: ShortestPathAlgorithm | None = None,
+    trace: bool = True,
+) -> MeetingResult:
+    """Pick exactly one meeting intersection for ``friend_sources`` (friend id -> node).
+
+    ``min_sum`` minimises the total distance (ties: smaller max, then smaller
+    node id); ``minimax`` minimises the largest distance (ties: smaller total,
+    then smaller node id). Only real intersections (node id > 0) settled by
+    every friend, optionally intersected with ``candidates``, are considered.
+    """
+    if len(friend_sources) < 2:
+        raise ValueError("need at least 2 friends")
+    if objective not in OBJECTIVES:
+        raise ValueError(f"unknown objective {objective!r}; expected one of {OBJECTIVES}")
+    if algorithm is None:
+        algorithm = Dijkstra()
+    if not algorithm.get_metadata().get("single_source_all_targets"):
+        raise ValueError("algorithm must support single-source all-targets search")
+
+    results: dict[str, ShortestPathResult] = {}
+    traces: dict[str, Trace] = {}
+    for fid, source in friend_sources.items():
+        if trace:
+            results[fid], traces[fid] = algorithm.generate_trace(
+                adjacency, source, friend_id=fid
+            )
+        else:
+            results[fid] = algorithm.run(adjacency, source)
+
+    dists = [r.dist for r in results.values()]
+    common = set(min(dists, key=len))
+    for d in dists:
+        common.intersection_update(d.keys())
+    if candidates is not None:
+        common.intersection_update(candidates)
+    nodes = [n for n in common if n > 0]
+    if not nodes:
+        raise UnreachableFriendsError(_cut_off_friends(friend_sources, results))
+
+    node = _best_node(nodes, dists, objective)
+    per_friend: dict[str, FriendRoute] = {}
+    for fid, source in friend_sources.items():
+        path_nodes, path_edges, distance = results[fid].path(node)
+        per_friend[fid] = FriendRoute(source, distance, path_nodes, path_edges)
+    distances = [route.distance_m for route in per_friend.values()]
+    return MeetingResult(
+        objective=objective,
+        meeting_node=node,
+        total_distance_m=sum(distances),
+        max_distance_m=max(distances),
+        per_friend=per_friend,
+        candidate_count=len(nodes),
+        traces=traces,
+        results=results,
+    )
+
+
+def _best_node(nodes: list[int], dists: list[dict[int, float]], objective: str) -> int:
+    n = len(nodes)
+    ids = np.fromiter(nodes, dtype=np.int64, count=n)
+    matrix = np.empty((len(dists), n), dtype=np.float64)
+    for row, d in zip(matrix, dists, strict=True):
+        row[:] = np.fromiter(map(d.__getitem__, nodes), dtype=np.float64, count=n)
+    total = matrix.sum(axis=0)
+    worst = matrix.max(axis=0)
+    primary, secondary = (total, worst) if objective == "min_sum" else (worst, total)
+
+    keep = primary == primary.min()
+    secondary = secondary[keep]
+    ids = ids[keep]
+    keep = secondary == secondary.min()
+    return int(ids[keep].min())
+
+
+def _cut_off_friends(
+    friend_sources: Mapping[str, int], results: Mapping[str, ShortestPathResult]
+) -> list[str]:
+    """Friends outside the largest mutually-connected group (ties: earliest friend's group)."""
+    order = list(friend_sources)
+    parent = {fid: fid for fid in order}
+
+    def find(fid: str) -> str:
+        while parent[fid] != fid:
+            parent[fid] = parent[parent[fid]]
+            fid = parent[fid]
+        return fid
+
+    for i, f in enumerate(order):
+        for g in order[i + 1 :]:
+            if (
+                friend_sources[g] in results[f].dist
+                and friend_sources[f] in results[g].dist
+            ):
+                parent[find(g)] = find(f)
+
+    groups: dict[str, list[str]] = {}
+    for fid in order:
+        groups.setdefault(find(fid), []).append(fid)
+    # dict keeps first-seen order, so max() returns the earliest group on ties.
+    best = max(groups.values(), key=len)
+    if len(best) == len(order):
+        return order
+    kept = set(best)
+    return [fid for fid in order if fid not in kept]
