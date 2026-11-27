@@ -21,7 +21,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "backend"))
 
-from app.graph.build import build_graph
+from app.graph.build import build_graph, prune_to_strong_cores
 from app.places.build import (
     build_admin_areas,
     build_places,
@@ -63,7 +63,7 @@ def _timed_step(bar: tqdm, label: str, fn, *args, **kwargs):
 def _read_network(pbf: Path):
     import pyrosm
 
-    return pyrosm.OSM(str(pbf)).get_network(network_type="driving", nodes=True)
+    return pyrosm.OSM(str(pbf)).get_network(network_type="driving+service", nodes=True)
 
 
 POI_FILTER = {
@@ -150,7 +150,7 @@ def main(argv: list[str] | None = None) -> int:
     log.info("start pbf=%s out=%s", pbf, out)
     t0 = time.perf_counter()
 
-    steps = ["read PBF", "build graph", "write nodes", "write edges",
+    steps = ["read PBF", "build graph", "prune traps", "write nodes", "write edges",
              "admin areas", "places"]
     with tqdm(total=len(steps), unit="step", dynamic_ncols=True) as bar:
         result = _timed_step(bar, steps[0], _read_network, pbf)
@@ -158,11 +158,17 @@ def main(argv: list[str] | None = None) -> int:
         log.info("input edge rows: %d", len(raw_edges))
         nodes, edges = _timed_step(bar, steps[1], build_graph, raw_edges)
         del raw_edges, result
-        log.info("graph: %d nodes, %d edges", len(nodes), len(edges))
-        _timed_step(bar, steps[2], nodes.to_parquet, out / "nodes.parquet", index=False)
-        _timed_step(bar, steps[3], edges.to_parquet, out / "edges.parquet", index=False)
-        admin = _timed_step(bar, steps[4], _build_admin, pbf, out / "admin_areas.parquet")
-        places = _timed_step(bar, steps[5], _build_places, pbf, out / "places.parquet")
+        log.info("graph before pruning: %d nodes, %d edges", len(nodes), len(edges))
+        before = (len(nodes), len(edges))
+        nodes, edges = _timed_step(bar, steps[2], prune_to_strong_cores, nodes, edges)
+        log.info("graph after pruning: %d nodes, %d edges (pruned %d nodes, %d edges)",
+                 len(nodes), len(edges), before[0] - len(nodes), before[1] - len(edges))
+        print(f"Pruned {before[0] - len(nodes)} of {before[0]} nodes, "
+              f"{before[1] - len(edges)} of {before[1]} edges")
+        _timed_step(bar, steps[3], nodes.to_parquet, out / "nodes.parquet", index=False)
+        _timed_step(bar, steps[4], edges.to_parquet, out / "edges.parquet", index=False)
+        admin = _timed_step(bar, steps[5], _build_admin, pbf, out / "admin_areas.parquet")
+        places = _timed_step(bar, steps[6], _build_places, pbf, out / "places.parquet")
         log.info("admin areas: %d, places: %d", len(admin), len(places))
 
     stat = pbf.stat()

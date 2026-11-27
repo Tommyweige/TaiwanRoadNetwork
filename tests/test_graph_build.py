@@ -4,8 +4,10 @@ import itertools
 import math
 
 import geopandas as gpd
+import networkx as nx
+import pandas as pd
 import pytest
-from app.graph.build import build_graph
+from app.graph.build import build_graph, prune_to_strong_cores
 from pyproj import Geod
 from shapely.geometry import LineString
 
@@ -235,3 +237,104 @@ def test_edge_ids_are_deterministic_and_sorted():
     assert list(first["edge_id"]) == list(range(len(first)))
     key = ["from_node", "to_node", "length_m"]
     assert first[key].equals(second[key])
+
+
+@pytest.mark.parametrize("service", ["parking_aisle", "drive-through"])
+def test_parking_and_drive_through_service_roads_are_dropped(service):
+    rows = [seg(1, 2), seg(2, 3, way=200, highway="service", service=service)]
+    _, edges = build_graph(frame(rows))
+
+    assert pairs(edges) == [(1, 2), (2, 1)]
+
+
+def test_plain_and_other_service_roads_are_kept():
+    rows = [seg(1, 2, highway="service"), seg(2, 3, way=200, highway="service", service="alley")]
+    _, edges = build_graph(frame(rows))
+
+    assert pairs(edges) == [(1, 3), (3, 1)]
+
+
+# --- prune_to_strong_cores -------------------------------------------------------------
+
+
+def graph(arcs, coords=None):
+    """Hand-made graph in build_graph's output schema; arcs are (from, to) or (from, to, len)."""
+    rows = []
+    for arc in arcs:
+        u, v, length = (*arc, 1.0) if len(arc) == 2 else arc
+        rows.append(
+            {
+                "from_node": u, "to_node": v, "length_m": float(length), "oneway": False,
+                "highway": "residential", "name": None, "way_ids": [100 + u],
+                "geometry": LineString([(121 + u / 1000, 25.0), (121 + v / 1000, 25.001)]),
+            }
+        )
+    edges = gpd.GeoDataFrame(rows, geometry="geometry", crs="EPSG:4326")
+    edges.insert(0, "edge_id", range(len(edges)))
+    ids = sorted(set(edges["from_node"]) | set(edges["to_node"]))
+    nodes = pd.DataFrame({"node_id": ids, "lon": [121 + i / 1000 for i in ids],
+                          "lat": [25.0] * len(ids)})
+    return nodes, edges
+
+
+def two_way(*pairs_):
+    return [arc for u, v in pairs_ for arc in ((u, v), (v, u))]
+
+
+GRID = two_way((1, 2), (2, 3), (3, 4), (4, 1), (2, 5), (5, 6), (6, 3))
+
+
+def test_oneway_spur_with_no_way_back_is_pruned():
+    nodes, edges = prune_to_strong_cores(*graph(GRID + [(3, 7), (7, 8)]))
+
+    assert sorted(nodes["node_id"]) == [1, 2, 3, 4, 5, 6]
+    assert pairs(edges) == sorted(GRID)
+
+
+def test_source_trap_with_only_outgoing_edges_is_pruned():
+    nodes, edges = prune_to_strong_cores(*graph(GRID + [(9, 1), (9, 4)]))
+
+    assert 9 not in set(nodes["node_id"])
+    assert pairs(edges) == sorted(GRID)
+
+
+def test_each_island_keeps_its_own_largest_strong_core():
+    island = two_way((20, 21), (21, 22)) + [(22, 23)]
+    nodes, edges = prune_to_strong_cores(*graph(GRID + island))
+
+    assert sorted(nodes["node_id"]) == [1, 2, 3, 4, 5, 6, 20, 21, 22]
+    assert pairs(edges) == sorted(GRID + two_way((20, 21), (21, 22)))
+
+
+def test_equal_sized_strong_cores_tie_break_to_smallest_node_id():
+    # Two 2-node cores joined one way: {30, 31} -> {10, 11}. Keep the one holding 10.
+    arcs = two_way((30, 31), (10, 11)) + [(31, 10)]
+    nodes, _ = prune_to_strong_cores(*graph(arcs))
+
+    assert sorted(nodes["node_id"]) == [10, 11]
+
+
+def test_pruned_graph_is_strongly_connected_per_island_with_dense_edge_ids():
+    arcs = (GRID + [(3, 7), (7, 8), (9, 1), (9, 4), (6, 9)]
+            + two_way((20, 21), (21, 22)) + [(22, 23), (24, 20)] + [(40, 40)])
+    nodes, edges = prune_to_strong_cores(*graph(arcs))
+
+    assert list(edges["edge_id"]) == list(range(len(edges)))
+    assert list(nodes["node_id"]) == sorted(nodes["node_id"])
+    assert set(nodes["node_id"]) == set(edges["from_node"]) | set(edges["to_node"])
+    g = nx.MultiDiGraph(list(zip(edges["from_node"], edges["to_node"])))
+    weak = list(nx.weakly_connected_components(g))
+    assert len(weak) == 3
+    for comp in weak:
+        assert nx.is_strongly_connected(g.subgraph(comp))
+
+
+def test_pruned_edges_are_renumbered_in_build_graph_order():
+    arcs = [(2, 1, 5.0), (1, 2, 9.0), (1, 2, 3.0), (2, 1, 1.0), (1, 3)]
+    _, edges = prune_to_strong_cores(*graph(arcs))
+
+    assert list(edges["edge_id"]) == [0, 1, 2, 3]
+    assert list(zip(edges["from_node"], edges["to_node"], edges["length_m"])) == [
+        (1, 2, 3.0), (1, 2, 9.0), (2, 1, 1.0), (2, 1, 5.0)
+    ]
+    assert list(edges.columns) == list(graph(arcs)[1].columns)
