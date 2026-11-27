@@ -1,0 +1,293 @@
+"""FastAPI app for the playground (spec section 10).
+
+Start: ``python -m uvicorn app.main:app --app-dir backend --port 8000``. The cache
+directory comes from env ``TRN_CACHE_DIR`` (default ``backend/data/cache``). Without a
+cache the app still starts; graph endpoints then answer 503.
+"""
+
+from __future__ import annotations
+
+import os
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Annotated, Literal
+
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel, Field, field_validator
+from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
+
+from app.service import (
+    DATA_SOURCE,
+    PREPROCESS_HINT,
+    PlaygroundService,
+    RunNotFoundError,
+    load_service,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_CACHE_DIR = REPO_ROOT / "backend" / "data" / "cache"
+MAX_EVENTS_LIMIT = 10_000
+BUNDLE_MEDIA_TYPE = "application/octet-stream"
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    cache_dir = os.environ.get("TRN_CACHE_DIR") or str(DEFAULT_CACHE_DIR)
+    app.state.service = load_service(cache_dir)
+    yield
+    app.state.service = None
+
+
+app = FastAPI(title="台灣道路網路演算法遊樂場", lifespan=lifespan)
+# Level 6 instead of the default 9: on the whole-Taiwan roads payload it is ~4x faster
+# for <1% larger output. Array bundles (application/octet-stream) are never gzipped:
+# compressing the whole-Taiwan payload costs far more time than it saves.
+app.add_middleware(
+    GZipMiddleware,
+    minimum_size=1000,
+    compresslevel=6,
+    exclude_content_types=(*DEFAULT_EXCLUDED_CONTENT_TYPES, BUNDLE_MEDIA_TYPE),
+)
+
+
+# --- models -----------------------------------------------------------------------
+
+
+class Friend(BaseModel):
+    friend_id: str = Field(min_length=1)
+    name: str
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
+    color: str
+
+
+class SolveRequest(BaseModel):
+    friends: list[Friend] = Field(min_length=2, max_length=10)
+    objective: Literal["min_sum", "minimax"] = "min_sum"
+
+    @field_validator("friends")
+    @classmethod
+    def unique_ids(cls, friends: list[Friend]) -> list[Friend]:
+        ids = [f.friend_id for f in friends]
+        if len(set(ids)) != len(ids):
+            raise ValueError("friend_id must be unique")
+        return friends
+
+
+class LatLng(BaseModel):
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
+
+
+class RouteRequest(BaseModel):
+    source: LatLng
+    target: LatLng
+
+
+class Health(BaseModel):
+    ok: bool
+
+
+class GraphStatus(BaseModel):
+    loaded: bool
+    data_source: str
+    data_version: str | None
+    node_count: int
+    edge_count: int
+
+
+class Meeting(BaseModel):
+    node_id: int
+    lon: float
+    lat: float
+    county: str | None
+    district: str | None
+
+
+class FriendRoute(BaseModel):
+    friend_id: str
+    name: str
+    color: str
+    snapped_lon: float
+    snapped_lat: float
+    snap_distance_m: float
+    distance_m: float
+    path: list[list[float]]
+    visited_nodes: int
+    explored_edges: int
+    execution_time_ms: float
+
+
+class Place(BaseModel):
+    place_id: str
+    name: str
+    category: str
+    lon: float
+    lat: float
+    distance_m: float
+
+
+class SolveOk(BaseModel):
+    status: Literal["ok"]
+    run_id: str
+    objective: str
+    region_bbox: list[float]
+    meeting: Meeting
+    total_distance_m: float
+    max_distance_m: float
+    tie_note: str
+    friends: list[FriendRoute]
+    nearby_places: list[Place]
+    notes: list[str]
+
+
+class SnapFailedFriend(BaseModel):
+    friend_id: str
+    name: str
+    reason: str | None
+    snap_distance_m: float | None
+
+
+class SnapFailed(BaseModel):
+    status: Literal["snap_failed"]
+    friends: list[SnapFailedFriend]
+    message: str
+
+
+class Unreachable(BaseModel):
+    status: Literal["unreachable"]
+    friend_ids: list[str]
+    message: str
+
+
+SolveResponse = Annotated[SolveOk | SnapFailed | Unreachable, Field(discriminator="status")]
+
+
+class RouteEnd(BaseModel):
+    snapped_lon: float
+    snapped_lat: float
+    snap_distance_m: float
+
+
+class RouteOk(BaseModel):
+    status: Literal["ok"]
+    run_id: str
+    kind: Literal["route"]
+    region_bbox: list[float]
+    source: RouteEnd
+    target: RouteEnd
+    distance_m: float
+    path: list[list[float]]
+    visited_nodes: int
+    explored_edges: int
+    execution_time_ms: float
+    notes: list[str]
+
+
+RouteResponse = Annotated[RouteOk | SnapFailed | Unreachable, Field(discriminator="status")]
+
+
+class EventsPage(BaseModel):
+    total: int
+    events: list[dict]
+
+
+# --- dependencies -------------------------------------------------------------------
+
+
+def get_service(request: Request) -> PlaygroundService:
+    service = getattr(request.app.state, "service", None)
+    if service is None:
+        raise HTTPException(status_code=503, detail=PREPROCESS_HINT)
+    return service
+
+
+Service = Annotated[PlaygroundService, Depends(get_service)]
+
+
+def _not_found(exc: RunNotFoundError) -> HTTPException:
+    return HTTPException(status_code=404, detail=f"找不到 {exc.args[0]}")
+
+
+# --- routes -------------------------------------------------------------------------
+
+
+@app.get("/api/health", response_model=Health)
+def health() -> Health:
+    return Health(ok=True)
+
+
+@app.get("/api/graph/status", response_model=GraphStatus)
+def graph_status(request: Request) -> GraphStatus:
+    service = getattr(request.app.state, "service", None)
+    if service is None:
+        return GraphStatus(
+            loaded=False, data_source=DATA_SOURCE, data_version=None, node_count=0, edge_count=0
+        )
+    return GraphStatus(**service.status())
+
+
+@app.post("/api/meeting/solve", response_model=SolveResponse)
+def meeting_solve(body: SolveRequest, service: Service):
+    return service.solve([f.model_dump() for f in body.friends], body.objective)
+
+
+@app.post("/api/algorithm/dijkstra", response_model=RouteResponse)
+def algorithm_dijkstra(body: RouteRequest, service: Service):
+    return service.route(body.source.model_dump(), body.target.model_dump())
+
+
+@app.get("/api/runs/{run_id}/result", response_model=SolveOk | RouteOk)
+def run_result(run_id: str, service: Service):
+    try:
+        return service.result(run_id)
+    except RunNotFoundError as exc:
+        raise _not_found(exc) from None
+
+
+@app.get("/api/runs/{run_id}/roads")
+def run_roads(run_id: str, service: Service) -> JSONResponse:
+    # Large plain number arrays: skip response-model validation.
+    try:
+        return JSONResponse(service.roads(run_id))
+    except RunNotFoundError as exc:
+        raise _not_found(exc) from None
+
+
+@app.get("/api/runs/{run_id}/playback")
+def run_playback(run_id: str, service: Service) -> JSONResponse:
+    try:
+        return JSONResponse(service.playback(run_id))
+    except RunNotFoundError as exc:
+        raise _not_found(exc) from None
+
+
+@app.get("/api/runs/{run_id}/roads.bin")
+def run_roads_bin(run_id: str, service: Service) -> Response:
+    try:
+        return Response(content=service.roads_bundle(run_id), media_type=BUNDLE_MEDIA_TYPE)
+    except RunNotFoundError as exc:
+        raise _not_found(exc) from None
+
+
+@app.get("/api/runs/{run_id}/playback.bin")
+def run_playback_bin(run_id: str, service: Service) -> Response:
+    try:
+        return Response(content=service.playback_bundle(run_id), media_type=BUNDLE_MEDIA_TYPE)
+    except RunNotFoundError as exc:
+        raise _not_found(exc) from None
+
+
+@app.get("/api/runs/{run_id}/events", response_model=EventsPage)
+def run_events(
+    run_id: str,
+    service: Service,
+    friend_id: str,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=MAX_EVENTS_LIMIT)] = 1000,
+):
+    try:
+        return service.events(run_id, friend_id, offset, limit)
+    except RunNotFoundError as exc:
+        raise _not_found(exc) from None

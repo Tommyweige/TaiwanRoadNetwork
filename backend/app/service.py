@@ -1,0 +1,625 @@
+"""Framework-free playground service: snap friends, solve the 集合點 or a route, keep recent runs.
+
+``PlaygroundService`` owns the loaded caches (road graph, admin areas, places, meta)
+and an in-memory LRU of the last ``MAX_RUNS`` successful runs. The HTTP layer in
+``app.main`` only translates requests and errors.
+
+Per-run node and edge indices (used by ``roads`` and ``playback``):
+- node index = position in [region node ids ascending] + [virtual ids -1, -2, ...];
+- edge index = position in [region edges not removed by the overlay, by edge id]
+  + [overlay-added edges, by edge id].
+
+``roads`` coordinates are rounded to ``COORD_DECIMALS`` (about 0.1 m) to keep the
+whole-Taiwan payload small; distances are never rounded. ``roads_bundle`` and
+``playback_bundle`` carry the same data as array bundles (``app.bundle``), built straight
+from the numpy arrays; there coordinates and distances are float32 of the unrounded values.
+
+A run's ``_cache`` keeps only the encoded bundles; the JSON debug endpoints rebuild their
+dicts on each call. A solve keyed only by friend ids and positions (not names or colours)
+reuses the run and takes the request's names and colours.
+
+Threading: FastAPI calls these methods from a threadpool. ``_lock`` guards ``_runs``
+(lookup, LRU order, insert and eviction) and is never held while solving or encoding;
+each run's ``lock`` makes a bundle build once and orders it against renames.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import threading
+from collections import OrderedDict
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+import shapely
+
+from app.algorithms.base import ShortestPathResult
+from app.algorithms.dijkstra import Dijkstra
+from app.algorithms.trace import Trace
+from app.bundle import encode_bundle
+from app.graph.snap import SnapOverlay, snap_friends
+from app.graph.store import Region, RoadGraph
+from app.optimization.meeting_point import (
+    MeetingResult,
+    UnreachableFriendsError,
+    solve_meeting,
+)
+from app.places.build import load_admin_areas, load_places, locate, nearest_places
+
+MAX_RUNS = 10
+MAX_SNAP_M = 300.0
+BASE_BUFFER_M = 5000.0
+RETRY_FACTOR = 4
+COORD_DECIMALS = 6
+DATA_SOURCE = "OpenStreetMap 台灣"
+NOTES = ["未考慮轉彎限制", "結果只限分析區域內"]
+CACHE_FILES = ("nodes.parquet", "edges.parquet", "admin_areas.parquet", "places.parquet",
+               "meta.json")
+ROUTE_COLOR = "#7048e8"
+ROUTE_NAMES = {"source": "起點", "target": "終點"}
+PREPROCESS_HINT = "尚未載入道路資料，請先執行 python -u scripts/preprocess_osm.py 建立快取"
+
+# Playback per-friend fields: scalar meta, then arrays with their bundle dtype.
+_PLAYBACK_META = ("friendId", "color", "stepCount")
+_PLAYBACK_ARRAYS = {
+    "settleNode": np.int32,
+    "settleStep": np.int32,
+    "settleDist": np.float32,
+    "settlePredEdge": np.int32,
+    "discoverNode": np.int32,
+    "discoverStep": np.int32,
+}
+
+
+class CacheMissingError(FileNotFoundError):
+    """The cache directory lacks one of ``CACHE_FILES``."""
+
+
+class RunNotFoundError(KeyError):
+    """Unknown run id, or unknown friend id within a run."""
+
+
+@dataclass
+class _Run:
+    run_id: str
+    result: dict
+    region: Region
+    overlay: SnapOverlay
+    traces: dict[str, Trace]
+    results: dict[str, ShortestPathResult]
+    friend_colors: dict[str, str]
+    _index: _RunIndex | None = None
+    _cache: dict[str, bytes] = field(default_factory=dict)  # encoded bundles only
+    lock: threading.RLock = field(default_factory=threading.RLock)
+
+    @property
+    def index(self) -> _RunIndex:
+        with self.lock:
+            if self._index is None:
+                self._index = _RunIndex(self.region, self.overlay)
+            return self._index
+
+    def bundle(self, name: str, build) -> bytes:
+        """The cached bundle ``name``, built once by ``build()`` under this run's lock."""
+        with self.lock:
+            if name not in self._cache:
+                self._cache[name] = build()
+            return self._cache[name]
+
+    def rename(self, friends: list[dict]) -> dict:
+        """Take ``friends``' names and colours; returns a copy of the updated result."""
+        with self.lock:
+            by_id = {f["friend_id"]: f for f in friends}
+            colors = {fid: by_id[fid]["color"] for fid in self.friend_colors}
+            if colors != self.friend_colors:
+                self.friend_colors = colors
+                self._cache.pop("playback.bin", None)
+            self.result = {**self.result, "friends": [
+                {**f, "name": by_id[f["friend_id"]]["name"],
+                 "color": by_id[f["friend_id"]]["color"]}
+                for f in self.result["friends"]
+            ]}
+            return _copy_result(self.result)
+
+
+def _copy_result(result: dict) -> dict:
+    """A copy callers may change without touching the stored result (paths stay shared)."""
+    out = {k: dict(v) if isinstance(v, dict) else v for k, v in result.items()}
+    for k in ("friends", "nearby_places"):
+        if k in out:
+            out[k] = [dict(x) for x in out[k]]
+    return out
+
+
+class _RunIndex:
+    """Node / edge index maps for one run (see module docstring)."""
+
+    def __init__(self, region: Region, overlay: SnapOverlay) -> None:
+        g = region.graph
+        self.real_ids = region.node_ids
+        self.virtual_ids = np.array(sorted(overlay.virtual_nodes, reverse=True), dtype=np.int64)
+        self.node_count = len(self.real_ids) + len(self.virtual_ids)
+
+        kept = region.edge_ids
+        if overlay.removed_edge_ids:
+            removed = np.fromiter(overlay.removed_edge_ids, dtype=np.int64)
+            kept = kept[~np.isin(kept, removed)]
+        added = sorted(overlay.added_edges, key=lambda e: e["edge_id"])
+        self.kept_edge_ids = kept
+        self.added_edges = added
+        added_ids = np.array([e["edge_id"] for e in added], dtype=np.int64)
+        self.edge_ids = np.concatenate([kept, added_ids])
+        size = max(g.max_edge_id + 1, int(added_ids.max()) + 1 if len(added_ids) else 0)
+        self.edge_pos = np.full(size, -1, dtype=np.int64)
+        self.edge_pos[self.edge_ids] = np.arange(len(self.edge_ids), dtype=np.int64)
+
+    def node_index(self, ids: np.ndarray) -> np.ndarray:
+        ids = np.asarray(ids, dtype=np.int64)
+        out = np.empty(len(ids), dtype=np.int64)
+        real = ids >= 0
+        out[real] = np.searchsorted(self.real_ids, ids[real])
+        # virtual_ids is -1, -2, ...: its negation is ascending.
+        out[~real] = len(self.real_ids) + np.searchsorted(-self.virtual_ids, -ids[~real])
+        return out
+
+    def edge_index(self, ids: np.ndarray) -> np.ndarray:
+        return self.edge_pos[np.asarray(ids, dtype=np.int64)]
+
+
+def _quote_names(names: list[str]) -> str:
+    return "「" + "、".join(names) + "」"
+
+
+class PlaygroundService:
+    def __init__(self, cache_dir: str | Path) -> None:
+        cache_dir = Path(cache_dir)
+        missing = [f for f in CACHE_FILES if not (cache_dir / f).is_file()]
+        if missing:
+            raise CacheMissingError(f"missing {', '.join(missing)} in {cache_dir}")
+        self.cache_dir = cache_dir
+        self.graph = RoadGraph.load(cache_dir)
+        self.admin_areas = load_admin_areas(cache_dir / "admin_areas.parquet")
+        self.places = load_places(cache_dir / "places.parquet")
+        self.meta = json.loads((cache_dir / "meta.json").read_text(encoding="utf-8"))
+        self.data_version = str(self.meta.get("pbf_mtime_iso"))
+        self._runs: OrderedDict[str, _Run] = OrderedDict()  # run_id (== request key) -> run
+        self._lock = threading.RLock()
+
+    # --- status -----------------------------------------------------------------
+
+    def status(self) -> dict:
+        return {
+            "loaded": True,
+            "data_source": DATA_SOURCE,
+            "data_version": self.data_version,
+            "node_count": len(self.graph.node_id),
+            "edge_count": len(self.graph.edge_length),
+        }
+
+    # --- solve ------------------------------------------------------------------
+
+    def solve(self, friends: list[dict], objective: str = "min_sum") -> dict:
+        """Snap ``friends`` (friend_id, name, lat, lng, color) and pick one 集合點.
+
+        Returns a dict with ``status`` "ok", "snap_failed" or "unreachable".
+        """
+        key = self._request_key(friends, objective)
+        run = self._lookup(key)
+        if run is not None:
+            return run.rename(friends)
+
+        points = [(float(f["lng"]), float(f["lat"])) for f in friends]
+        g = self.graph
+        regions = self._regions(points)
+        names = {f["friend_id"]: f["name"] for f in friends}
+        unreachable: list[str] = []
+        for make_region in regions:
+            region = make_region()
+            overlay = snap_friends(
+                g, region, [(f["friend_id"], p[0], p[1]) for f, p in zip(friends, points)],
+                max_snap_m=MAX_SNAP_M,
+            )
+            failed = [f for f in friends if not overlay.results[f["friend_id"]].ok]
+            if failed:
+                return self._snap_failed(failed, overlay)
+            cut_off = self._other_islands(overlay, [f["friend_id"] for f in friends])
+            if cut_off:
+                unreachable = cut_off
+                break
+            adjacency = overlay.apply(region.adjacency())
+            sources = {f["friend_id"]: overlay.results[f["friend_id"]].node_id for f in friends}
+            try:
+                meeting = solve_meeting(adjacency, sources, objective=objective, trace=True)
+            except UnreachableFriendsError as exc:
+                unreachable = exc.friend_ids
+                continue
+            return self._store_run(key, friends, region, overlay, meeting)
+
+        return {
+            "status": "unreachable",
+            "friend_ids": unreachable,
+            "message": _quote_names([names[f] for f in unreachable]) + "所在位置無法開車到達其他人",
+        }
+
+    def _lookup(self, run_id: str) -> _Run | None:
+        """The run, marked most recently used; None when unknown or evicted."""
+        with self._lock:
+            run = self._runs.get(run_id)
+            if run is not None:
+                self._runs.move_to_end(run_id)
+            return run
+
+    def _other_islands(self, overlay: SnapOverlay, ids: list[str]) -> list[str]:
+        """Ids snapped onto a different road-network island than the largest group's.
+
+        Ties go to the island of the first id; empty when all share one island. A virtual
+        snap node takes the island of its split edge's from-node.
+        """
+        g = self.graph
+        nodes = []
+        for fid in ids:
+            snap = overlay.results[fid]
+            nodes.append(snap.node_id if snap.node_id >= 0 else int(g.edge_from[snap.edge_id]))
+        comp = g.component_of(np.array(nodes, dtype=np.int64)).tolist()
+        main = max(dict.fromkeys(comp), key=comp.count)
+        return [fid for fid, c in zip(ids, comp) if c != main]
+
+    def _regions(self, points: list[tuple[float, float]]):
+        """Region makers to try in turn: base buffer, larger buffer, the whole graph.
+
+        Each region's bbox also covers both ends of every point's nearest edge (within
+        ``MAX_SNAP_M``), so a point near the middle of a long road keeps that road.
+        """
+        g = self.graph
+        points = list(points)
+        for lon, lat in list(points):
+            points.extend(g.nearest_edge_endpoints(lon, lat, MAX_SNAP_M))
+        return [
+            lambda: g.region_for_points(points, BASE_BUFFER_M),
+            lambda: g.region_for_points(points, BASE_BUFFER_M * RETRY_FACTOR),
+            lambda: g.region(
+                min(g.lon.min(), *(p[0] for p in points)),
+                min(g.lat.min(), *(p[1] for p in points)),
+                max(g.lon.max(), *(p[0] for p in points)),
+                max(g.lat.max(), *(p[1] for p in points)),
+                buffer_m=0,
+            ),
+        ]
+
+    # --- route ------------------------------------------------------------------
+
+    def route(self, source: dict, target: dict) -> dict:
+        """Snap ``source`` / ``target`` (lat, lng) and run Dijkstra until the target settles.
+
+        Returns a dict with ``status`` "ok", "snap_failed" or "unreachable".
+        """
+        points = [(float(source["lng"]), float(source["lat"])),
+                  (float(target["lng"]), float(target["lat"]))]
+        key = self._route_key(points)
+        run = self._lookup(key)
+        if run is not None:
+            return _copy_result(run.result)
+
+        g = self.graph
+        ends = [{"friend_id": fid, "name": name} for fid, name in ROUTE_NAMES.items()]
+        for make_region in self._regions(points):
+            region = make_region()
+            overlay = snap_friends(
+                g, region, [(e["friend_id"], p[0], p[1]) for e, p in zip(ends, points)],
+                max_snap_m=MAX_SNAP_M,
+            )
+            failed = [e for e in ends if not overlay.results[e["friend_id"]].ok]
+            if failed:
+                return self._snap_failed(failed, overlay)
+            if self._other_islands(overlay, list(ROUTE_NAMES)):
+                break
+            adjacency = overlay.apply(region.adjacency())
+            src_node = overlay.results["source"].node_id
+            dst_node = overlay.results["target"].node_id
+            res, trace = Dijkstra().generate_trace(
+                adjacency, src_node, target=dst_node, friend_id="source"
+            )
+            if dst_node not in res.dist:
+                continue
+            return self._store_route(key, region, overlay, res, trace)
+
+        return {
+            "status": "unreachable",
+            "friend_ids": ["target"],
+            "message": "從起點無法開車到達終點",
+        }
+
+    def _route_key(self, points: list[tuple[float, float]]) -> str:
+        parts = [(round(lon, 6), round(lat, 6)) for lon, lat in points]
+        raw = json.dumps(["route", parts, self.data_version])
+        return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
+
+    def _store_route(self, key, region, overlay, res: ShortestPathResult, trace: Trace) -> dict:
+        def end(fid: str) -> dict:
+            snap = overlay.results[fid]
+            return {"snapped_lon": snap.snapped_lon, "snapped_lat": snap.snapped_lat,
+                    "snap_distance_m": snap.snap_distance_m}
+
+        src, dst = end("source"), end("target")
+        _, edge_ids, distance = res.path(overlay.results["target"].node_id)
+        result = {
+            "status": "ok",
+            "run_id": key,
+            "kind": "route",
+            "region_bbox": [float(v) for v in region.bbox],
+            "source": src,
+            "target": dst,
+            "distance_m": distance,
+            "path": self._path_coords(overlay, edge_ids, (dst["snapped_lon"], dst["snapped_lat"])),
+            "visited_nodes": res.visited_nodes,
+            "explored_edges": res.explored_edges,
+            "execution_time_ms": res.execution_time_ms,
+            "notes": list(NOTES),
+        }
+        return self._remember(_Run(key, result, region, overlay, {"source": trace},
+                                   {"source": res}, {"source": ROUTE_COLOR}))
+
+    def _remember(self, run: _Run) -> dict:
+        """Store ``run`` (evicting the least recently used); returns a copy of its result.
+
+        When another thread stored the same key meanwhile, keep theirs and rename it.
+        """
+        with self._lock:
+            existing = self._runs.get(run.run_id)
+            if existing is None:
+                self._runs[run.run_id] = run
+                while len(self._runs) > MAX_RUNS:
+                    self._runs.popitem(last=False)
+                return _copy_result(run.result)
+            self._runs.move_to_end(run.run_id)
+        if run.result.get("kind") == "route":
+            return _copy_result(existing.result)
+        return existing.rename(run.result["friends"])
+
+    def _request_key(self, friends: list[dict], objective: str) -> str:
+        """Friend ids and rounded positions, objective, data version: not names or colours."""
+        parts = [
+            (f["friend_id"], round(float(f["lng"]), 6), round(float(f["lat"]), 6))
+            for f in friends
+        ]
+        raw = json.dumps([parts, objective, self.data_version], ensure_ascii=False)
+        return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
+
+    def _snap_failed(self, failed: list[dict], overlay: SnapOverlay) -> dict:
+        out, messages = [], []
+        for f in failed:
+            r = overlay.results[f["friend_id"]]
+            out.append({
+                "friend_id": f["friend_id"],
+                "name": f["name"],
+                "reason": r.reason,
+                "snap_distance_m": r.snap_distance_m,
+            })
+            if r.reason == "too_far":
+                messages.append(
+                    f"{_quote_names([f['name']])}離最近的道路 {r.snap_distance_m:.0f} 公尺，"
+                    f"超過 {MAX_SNAP_M:.0f} 公尺，請把位置移近道路"
+                )
+            else:
+                messages.append(f"{_quote_names([f['name']])}附近找不到可開車的道路，請把位置移近道路")
+        return {"status": "snap_failed", "friends": out, "message": "；".join(messages)}
+
+    def _store_run(self, key, friends, region, overlay, meeting: MeetingResult) -> dict:
+        g = self.graph
+        mlon, mlat = g.node_lonlat(meeting.meeting_node)
+        where = locate(self.admin_areas, mlon, mlat)
+        friend_out = []
+        for f in friends:
+            fid = f["friend_id"]
+            snap = overlay.results[fid]
+            route = meeting.per_friend[fid]
+            res = meeting.results[fid]
+            friend_out.append({
+                "friend_id": fid,
+                "name": f["name"],
+                "color": f["color"],
+                "snapped_lon": snap.snapped_lon,
+                "snapped_lat": snap.snapped_lat,
+                "snap_distance_m": snap.snap_distance_m,
+                "distance_m": route.distance_m,
+                "path": self._path_coords(overlay, route.path_edge_ids, (mlon, mlat)),
+                "visited_nodes": res.visited_nodes,
+                "explored_edges": res.explored_edges,
+                "execution_time_ms": res.execution_time_ms,
+            })
+        result = {
+            "status": "ok",
+            "run_id": key,
+            "objective": meeting.objective,
+            "region_bbox": [float(v) for v in region.bbox],
+            "meeting": {
+                "node_id": meeting.meeting_node,
+                "lon": mlon,
+                "lat": mlat,
+                "county": where[0] if where else None,
+                "district": where[1] if where else None,
+            },
+            "total_distance_m": meeting.total_distance_m,
+            "max_distance_m": meeting.max_distance_m,
+            "tie_note": meeting.tie_note,
+            "friends": friend_out,
+            "nearby_places": nearest_places(self.places, mlon, mlat),
+            "notes": list(NOTES),
+        }
+        return self._remember(_Run(key, result, region, overlay, meeting.traces,
+                                   meeting.results, {f["friend_id"]: f["color"] for f in friends}))
+
+    @staticmethod
+    def _path_coords(overlay: SnapOverlay, edge_ids: list[int], end: tuple[float, float]):
+        if not edge_ids:
+            return [[end[0], end[1]]]
+        out: list[list[float]] = []
+        for eid in edge_ids:
+            coords = shapely.get_coordinates(overlay.edge_geometry(eid)).tolist()
+            if out and coords and out[-1] == coords[0]:
+                coords = coords[1:]
+            out.extend(coords)
+        return out
+
+    # --- run accessors ----------------------------------------------------------
+
+    def _run(self, run_id: str) -> _Run:
+        run = self._lookup(run_id)
+        if run is None:
+            raise RunNotFoundError(run_id)
+        return run
+
+    def result(self, run_id: str) -> dict:
+        run = self._run(run_id)
+        with run.lock:
+            return _copy_result(run.result)
+
+    def roads(self, run_id: str) -> dict:
+        """Built on each call (a debug endpoint); the bundle is what the app caches."""
+        a = self._roads_arrays(self._run(run_id))
+
+        def rounded(x: np.ndarray) -> list[float]:
+            return np.round(x, COORD_DECIMALS).tolist()
+
+        return {
+            "nodes": {"lon": rounded(a["lon"]), "lat": rounded(a["lat"])},
+            "edges": {
+                "from_index": a["from_index"].tolist(),
+                "to_index": a["to_index"].tolist(),
+                "coord_offsets": a["coord_offsets"].tolist(),
+                "coords": rounded(a["coords"]),
+            },
+        }
+
+    def roads_bundle(self, run_id: str) -> bytes:
+        """``roads`` as an array bundle; coordinates are float32 of the unrounded values."""
+        run = self._run(run_id)
+
+        def build() -> bytes:
+            a = self._roads_arrays(run)
+            arrays = {
+                "nodeLon": a["lon"].astype(np.float32),
+                "nodeLat": a["lat"].astype(np.float32),
+                "edgeFrom": a["from_index"].astype(np.int32),
+                "edgeTo": a["to_index"].astype(np.int32),
+                "coordOffsets": a["coord_offsets"].astype(np.uint32),
+                "coords": a["coords"].astype(np.float32),
+            }
+            return encode_bundle(arrays, {"kind": "roads"})
+
+        return run.bundle("roads.bin", build)
+
+    def _roads_arrays(self, run: _Run) -> dict[str, np.ndarray]:
+        g = self.graph
+        idx = run.index
+        virt = [run.overlay.virtual_nodes[int(v)] for v in idx.virtual_ids]
+        mask = run.region.node_mask
+        lon = np.concatenate([g.lon[mask], np.array([v[0] for v in virt], dtype=np.float64)])
+        lat = np.concatenate([g.lat[mask], np.array([v[1] for v in virt], dtype=np.float64)])
+
+        kept = idx.kept_edge_ids
+        added = idx.added_edges
+        geoms = np.concatenate([
+            g.edge_geoms[kept],
+            np.array([e["geometry"] for e in added], dtype=object),
+        ]) if added else g.edge_geoms[kept]
+        counts = shapely.get_num_coordinates(geoms)
+        offsets = np.concatenate([[0], np.cumsum(counts)]).astype(np.int64)
+        coords = shapely.get_coordinates(geoms).ravel()
+
+        frm = np.concatenate([g.edge_from[kept],
+                              np.array([e["from_node"] for e in added], dtype=np.int64)])
+        to = np.concatenate([g.edge_to[kept],
+                             np.array([e["to_node"] for e in added], dtype=np.int64)])
+        arrays = {
+            "lon": lon,
+            "lat": lat,
+            "from_index": idx.node_index(frm),
+            "to_index": idx.node_index(to),
+            "coord_offsets": offsets,
+            "coords": coords,
+        }
+        return arrays
+
+    def playback(self, run_id: str) -> dict:
+        """Built on each call (a debug endpoint); the bundle is what the app caches."""
+        return {"friends": [
+            {**{k: v for k, v in f.items() if k in _PLAYBACK_META},
+             **{k: f[k].tolist() for k in _PLAYBACK_ARRAYS}}
+            for f in self._playback_arrays(self._run(run_id))
+        ]}
+
+    def playback_bundle(self, run_id: str) -> bytes:
+        """``playback`` as an array bundle; friend ``i``'s arrays are named ``"{i}.<field>"``."""
+        run = self._run(run_id)
+
+        def build() -> bytes:
+            friends = self._playback_arrays(run)
+            arrays = {
+                f"{i}.{k}": f[k].astype(dtype)
+                for i, f in enumerate(friends)
+                for k, dtype in _PLAYBACK_ARRAYS.items()
+            }
+            meta = {"kind": "playback",
+                    "friends": [{k: f[k] for k in _PLAYBACK_META} for f in friends]}
+            return encode_bundle(arrays, meta)
+
+        return run.bundle("playback.bin", build)
+
+    def _playback_arrays(self, run: _Run) -> list[dict]:
+        # Under the run lock: colours change on rename, and traces are shared state.
+        with run.lock:
+            return self._build_playback_arrays(run)
+
+    @staticmethod
+    def _build_playback_arrays(run: _Run) -> list[dict]:
+        idx = run.index
+        out = []
+        for fid, trace in run.traces.items():
+            res = run.results[fid]
+            settle_cols = trace.columns("NODE_SETTLED")
+            settled = settle_cols["node_id"]
+            pred = res.pred
+            pred_edge = np.fromiter(
+                (pred[n][1] if n in pred else -1 for n in settled.tolist()),
+                dtype=np.int64, count=len(settled),
+            )
+            pred_index = np.full(len(pred_edge), -1, dtype=np.int64)
+            has = pred_edge >= 0
+            pred_index[has] = idx.edge_index(pred_edge[has])
+
+            push_cols = trace.columns("QUEUE_PUSH")
+            pushed = push_cols["node_id"]
+            push_step = push_cols["step"]
+            _, first = np.unique(pushed, return_index=True)
+            first.sort()
+            out.append({
+                "friendId": fid,
+                "color": run.friend_colors[fid],
+                "stepCount": trace.step_count,
+                "settleNode": idx.node_index(settled),
+                "settleStep": np.asarray(settle_cols["step"]),
+                "settleDist": np.asarray(settle_cols["final_distance"]),
+                "settlePredEdge": pred_index,
+                "discoverNode": idx.node_index(pushed[first]),
+                "discoverStep": np.asarray(push_step[first]),
+            })
+        return out
+
+    def events(self, run_id: str, friend_id: str, offset: int = 0, limit: int = 1000) -> dict:
+        run = self._run(run_id)
+        trace = run.traces.get(friend_id)
+        if trace is None:
+            raise RunNotFoundError(friend_id)
+        return {"total": len(trace), "events": trace.events(offset, limit)}
+
+
+def load_service(cache_dir: str | Path) -> PlaygroundService | None:
+    """The service, or None when the cache is missing."""
+    try:
+        return PlaygroundService(cache_dir)
+    except CacheMissingError:
+        return None
+

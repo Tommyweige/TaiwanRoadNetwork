@@ -7,3 +7,11 @@ logs/
 .claude/settings.local.json
 __pycache__/
 .scratch/
+
+# Python
+.venv/
+backend/data/
+.pytest_cache/
+node_modules/
+frontend/dist/
+.claude/worktrees/
