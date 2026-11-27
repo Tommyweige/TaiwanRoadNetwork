@@ -1,4 +1,4 @@
-"""HTTP API: graph status, meeting solve, run result / roads / playback / events."""
+"""HTTP API: graph status, meeting solve, route, run result / roads / playback / events."""
 
 import itertools
 import json
@@ -6,6 +6,7 @@ import json
 import geopandas as gpd
 import numpy as np
 import pytest
+from app.algorithms.dijkstra import Dijkstra
 from app.bundle import decode_bundle
 from app.graph.build import build_graph
 from app.graph.snap import snap_friends
@@ -13,6 +14,7 @@ from app.graph.store import RoadGraph
 from app.main import app
 from app.optimization.meeting_point import TIE_NOTE, solve_meeting
 from app.places.build import save_admin_areas, save_places
+from app.service import PlaygroundService
 from fastapi.testclient import TestClient
 from shapely.geometry import LineString, Point, box
 
@@ -88,8 +90,9 @@ DETOUR = [
 ]
 
 
-def _write_cache(path):
-    nodes, edges = build_graph(gpd.GeoDataFrame(_rows(), geometry="geometry", crs="EPSG:4326"))
+def _write_cache(path, extra_rows=()):
+    rows = _rows() + list(extra_rows)
+    nodes, edges = build_graph(gpd.GeoDataFrame(rows, geometry="geometry", crs="EPSG:4326"))
     path.mkdir(parents=True, exist_ok=True)
     nodes.to_parquet(path / "nodes.parquet", index=False)
     edges.to_parquet(path / "edges.parquet", index=False)
@@ -422,3 +425,160 @@ def test_json_stays_gzipped_and_bin_endpoints_404_for_unknown_run(client):
         r = client.get(f"/api/runs/{run}/{what}", headers={"Accept-Encoding": "gzip"})
         assert r.headers["content-encoding"] == "gzip"
         assert client.get(f"/api/runs/nope/{what}.bin").status_code == 404
+
+
+# --- route (single source -> target) ------------------------------------------------
+
+# A one-way road P -> Q about 500 m long, closed into a loop Q -> R -> S -> P (one-way too),
+# with a two-way stub at P and at Q so both stay real intersections. About 10 km east of
+# the grid, unconnected to it.
+LOOP = {
+    "P": (121.100, 25.050), "Q": (121.105, 25.050), "R": (121.105, 25.055),
+    "S": (121.100, 25.055), "P0": (121.100, 25.049), "Q0": (121.105, 25.049),
+}
+LOOP_EDGES = [("P", "Q", "yes"), ("Q", "R", "yes"), ("R", "S", "yes"), ("S", "P", "yes"),
+              ("P", "P0", "no"), ("Q", "Q0", "no")]
+
+
+def _loop_rows():
+    ids = {k: 300 + n for n, k in enumerate(LOOP)}
+    return [
+        {"u": ids[a], "v": ids[b], "id": 600 + k, "highway": "residential",
+         "name": f"loop {k}", "oneway": oneway,
+         "geometry": LineString([LOOP[a], LOOP[b]])}
+        for k, (a, b, oneway) in enumerate(LOOP_EDGES)
+    ]
+
+
+@pytest.fixture
+def loop_client(tmp_path, monkeypatch):
+    path = tmp_path / "loop_cache"
+    _write_cache(path, _loop_rows())
+    monkeypatch.setenv("TRN_CACHE_DIR", str(path))
+    with TestClient(app) as c:
+        yield c
+
+
+def _pt(lon, lat):
+    return {"lat": lat, "lng": lon}
+
+
+def _route(client, src, dst):
+    return client.post("/api/algorithm/dijkstra", json={"source": _pt(*src), "target": _pt(*dst)})
+
+
+NEAR_SRC = (121.0012, 25.0001)
+NEAR_DST = (121.0040, 25.0001)
+
+
+def _expected_route(cache_dir, src, dst):
+    graph = RoadGraph.load(cache_dir)
+    region = graph.region_for_points([src, dst], 5000)
+    overlay = snap_friends(graph, region, [("source", *src), ("target", *dst)])
+    adjacency = overlay.apply(region.adjacency())
+    s, t = overlay.results["source"].node_id, overlay.results["target"].node_id
+    return overlay, adjacency, s, t
+
+
+def test_route_matches_direct_dijkstra_and_stops_early(client, cache):
+    r = _route(client, NEAR_SRC, NEAR_DST)
+    assert r.status_code == 200
+    body = r.json()
+    overlay, adjacency, s, t = _expected_route(cache[0], NEAR_SRC, NEAR_DST)
+    expected = Dijkstra().run(adjacency, s, target=t)
+    _, edge_ids, distance = expected.path(t)
+    full = Dijkstra().run(adjacency, s)
+
+    assert body["status"] == "ok" and body["kind"] == "route"
+    assert body["distance_m"] == pytest.approx(distance)
+    snapped_t = overlay.results["target"]
+    assert body["path"] == PlaygroundService._path_coords(
+        overlay, edge_ids, (snapped_t.snapped_lon, snapped_t.snapped_lat))
+    src, dst = body["source"], body["target"]
+    assert body["path"][0] == pytest.approx([src["snapped_lon"], src["snapped_lat"]], abs=1e-9)
+    assert body["path"][-1] == pytest.approx([dst["snapped_lon"], dst["snapped_lat"]], abs=1e-9)
+    assert src["snap_distance_m"] < 20 and dst["snap_distance_m"] < 20
+    assert body["visited_nodes"] == expected.visited_nodes
+    assert body["visited_nodes"] < full.visited_nodes
+    assert body["explored_edges"] == expected.explored_edges
+    assert body["execution_time_ms"] >= 0
+    assert len(body["region_bbox"]) == 4
+    assert body["notes"] == ["未考慮轉彎限制", "結果只限分析區域內"]
+
+    again = _route(client, NEAR_SRC, NEAR_DST).json()
+    assert again["run_id"] == body["run_id"]
+    assert client.get(f"/api/runs/{body['run_id']}/result").json() == body
+    meeting = client.post("/api/meeting/solve", json=_request(THREE)).json()
+    assert meeting["run_id"] != body["run_id"]
+
+
+def test_route_same_point_has_zero_distance(client):
+    body = _route(client, NEAR_SRC, NEAR_SRC).json()
+    assert body["status"] == "ok"
+    assert body["distance_m"] == 0
+    assert body["path"] == [[body["target"]["snapped_lon"], body["target"]["snapped_lat"]]]
+
+
+def test_route_respects_one_way(loop_client):
+    near_p, near_q = (121.1012, 25.0501), (121.1038, 25.0501)
+    forward = _route(loop_client, near_p, near_q).json()
+    backward = _route(loop_client, near_q, near_p).json()
+    assert forward["status"] == backward["status"] == "ok"
+    assert forward["distance_m"] < 400
+    assert backward["distance_m"] > 1500
+
+
+def test_route_snap_failed_names_source_or_target(client):
+    far = (121.005, 25.010 + 0.0037)
+    body = _route(client, NEAR_SRC, far).json()
+    assert body["status"] == "snap_failed"
+    assert [f["friend_id"] for f in body["friends"]] == ["target"]
+    assert body["friends"][0]["name"] == "終點"
+    assert body["message"].startswith("「終點」離最近的道路")
+
+    body = _route(client, far, NEAR_SRC).json()
+    assert body["friends"][0]["name"] == "起點"
+    assert "「起點」" in body["message"]
+
+
+def test_route_to_island_is_unreachable(client):
+    body = _route(client, NEAR_SRC, (121.031, 25.0001)).json()
+    assert body == {
+        "status": "unreachable",
+        "friend_ids": ["target"],
+        "message": "從起點無法開車到達終點",
+    }
+
+
+def test_route_run_serves_result_roads_playback_and_events(client):
+    body = _route(client, NEAR_SRC, NEAR_DST).json()
+    run = body["run_id"]
+    roads = client.get(f"/api/runs/{run}/roads").json()
+    assert len(roads["nodes"]["lon"]) > 0
+    arrays, meta = _get_bin(client, f"/api/runs/{run}/roads.bin")
+    assert meta == {"kind": "roads"} and len(arrays["nodeLon"]) == len(roads["nodes"]["lon"])
+
+    playback = client.get(f"/api/runs/{run}/playback").json()
+    assert [p["friendId"] for p in playback["friends"]] == ["source"]
+    p = playback["friends"][0]
+    assert len(p["settleNode"]) == body["visited_nodes"]
+    arrays, meta = _get_bin(client, f"/api/runs/{run}/playback.bin")
+    assert meta == {
+        "kind": "playback",
+        "friends": [{"friendId": "source", "color": "#7048e8", "stepCount": p["stepCount"]}],
+    }
+    assert arrays["0.settleNode"].tolist() == p["settleNode"]
+
+    page = client.get(f"/api/runs/{run}/events", params={"friend_id": "source"}).json()
+    assert page["events"][0]["type"] == "INIT"
+    assert page["events"][-1]["type"] == "PATH_RECONSTRUCTED"
+
+
+def test_route_rejects_bad_requests_and_needs_cache(client, tmp_path, monkeypatch):
+    bad = {"source": {"lat": 91, "lng": 121.0}, "target": _pt(*NEAR_DST)}
+    assert client.post("/api/algorithm/dijkstra", json=bad).status_code == 422
+    assert client.post("/api/algorithm/dijkstra", json={"source": _pt(*NEAR_SRC)}).status_code == 422
+
+    monkeypatch.setenv("TRN_CACHE_DIR", str(tmp_path / "nothing"))
+    with TestClient(app) as c:
+        assert _route(c, NEAR_SRC, NEAR_DST).status_code == 503
