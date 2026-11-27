@@ -276,7 +276,7 @@ scripts/{download_osm_data.py, preprocess_osm.py}
 
 ### 14.2 Dijkstra
 
-小型人工圖：A–B 100m、A–C 300m、B–C 100m、B–D 200m、C–D 100m。A 到 D 最短 200m。
+小型人工圖：A–B 100m、A–C 300m、B–C 100m、B–D 200m、C–D 100m。A 到 D 最短 300m（A→B→D 與 A→B→C→D 同為 300m；v0.1 寫的 200m 是算錯）。
 
 - 距離、路徑、事件正確；確定順序符合 Dijkstra。
 - 和 NetworkX 交叉驗證，包含單行道和平行道路的圖。
