@@ -1,0 +1,9 @@
+data/
+models/
+outputs/
+logs/
+*.log
+.env
+.claude/settings.local.json
+__pycache__/
+.scratch/
