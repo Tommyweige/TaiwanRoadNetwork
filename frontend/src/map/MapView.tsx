@@ -27,6 +27,8 @@ interface Props {
   onMoveMarker: (id: string, lng: number, lat: number) => void;
   /** Padding for fitting a run's region, so overlapping UI (sheet, card) doesn't hide it. */
   fitPadding?: FitPadding;
+  /** Result whose names label the routes (e.g. after a rename); defaults to run.result. */
+  labelResult?: SolveOk;
 }
 
 export interface FitPadding {
@@ -49,7 +51,7 @@ function placeText(p: NearbyPlace): string {
   return `${p.name}（${p.category}，${formatMeters(p.distance_m)}）`;
 }
 
-export default function MapView({ markers, run, onMapClick, onMoveMarker, fitPadding }: Props) {
+export default function MapView({ markers, run, onMapClick, onMoveMarker, fitPadding, labelResult }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const overlayRef = useRef<MapLibreOverlay | null>(null);
@@ -60,6 +62,11 @@ export default function MapView({ markers, run, onMapClick, onMoveMarker, fitPad
   // Read when a run is fitted; a layout change alone doesn't refit.
   const fitPaddingRef = useRef(fitPadding);
   fitPaddingRef.current = fitPadding;
+  // Read on every draw, so a rename relabels the routes without restarting the run.
+  const labelResultRef = useRef(labelResult);
+  labelResultRef.current = labelResult;
+  /** Redraws the current run's frame; null when there is no run. */
+  const drawRef = useRef<(() => void) | null>(null);
 
   // Create the map once.
   useEffect(() => {
@@ -131,7 +138,7 @@ export default function MapView({ markers, run, onMapClick, onMoveMarker, fitPad
       overlay.setProps({
         layers: buildLayers({
           run: prepared,
-          result,
+          result: labelResultRef.current ?? result,
           stepOf: (id) => player.currentStep(id),
           finished: player.status === "finished",
           reveal,
@@ -165,11 +172,18 @@ export default function MapView({ markers, run, onMapClick, onMoveMarker, fitPad
       { padding: fitPaddingRef.current ?? DEFAULT_FIT_PADDING, maxZoom: 16, duration: 600 },
     );
     const unsubscribe = player.subscribe(draw);
+    drawRef.current = draw;
     return () => {
+      drawRef.current = null;
       unsubscribe();
       cancelReveal();
     };
   }, [run]);
+
+  // New labels: redraw the current frame (no refit, reveal keeps going).
+  useEffect(() => {
+    drawRef.current?.();
+  }, [labelResult]);
 
   return <div ref={container} className="map" />;
 }

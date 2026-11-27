@@ -10,7 +10,7 @@ import PlaybackControls from "./components/PlaybackControls";
 import ResultPanel from "./components/ResultPanel";
 import RoutePanel, { RouteResult } from "./components/RoutePanel";
 import SolveControls from "./components/SolveControls";
-import { sheetReducer } from "./components/sheet";
+import { sheetReducer, type SheetSize } from "./components/sheet";
 import { formatKm, parseDurationSeconds } from "./components/format";
 import {
   addFriend,
@@ -45,8 +45,12 @@ const TABS: { value: Mode; label: string }[] = [
 
 const PHONE_QUERY = "(max-width: 767px)";
 
-/** Fit padding clearing the collapsed bottom sheet (phone) or the floating card (desktop). */
-const PHONE_FIT_PADDING: FitPadding = { top: 40, bottom: 100, left: 24, right: 24 };
+/** Fit padding clearing the bottom sheet at its current size (phone); read when a run is fitted. */
+function phoneFitPadding(size: SheetSize): FitPadding {
+  const bottom = size === "collapsed" ? 100 : Math.round(window.innerHeight * 0.45) + 16;
+  return { top: 72, bottom, left: 56, right: 56 };
+}
+/** Fit padding clearing the floating card (desktop). */
 const DESKTOP_FIT_PADDING: FitPadding = { top: 40, bottom: 40, left: 384, right: 40 };
 
 function matchesPhone(): boolean {
@@ -266,13 +270,13 @@ export default function App() {
 
   const finished = run?.player.status === "finished";
 
-  // Collapse the sheet once per run when its result appears, so the route draw-on is visible.
+  // On phones, collapse the sheet once per run when its result appears, so the route draw-on is visible.
   const collapsedForRun = useRef<MapRun | null>(null);
   useEffect(() => {
     if (!run || !finished || collapsedForRun.current === run) return;
     collapsedForRun.current = run;
-    dispatchSheet({ type: "resultShown" });
-  }, [run, finished]);
+    if (isPhone) dispatchSheet({ type: "resultShown" });
+  }, [run, finished, isPhone]);
 
   const summary =
     finished && isRoute && routeResult
@@ -379,7 +383,8 @@ export default function App() {
         run={run}
         onMapClick={isRoute ? onPlaceEndpoint : onAddFriend}
         onMoveMarker={isRoute ? onMoveEndpoint : onMoveFriend}
-        fitPadding={isPhone ? PHONE_FIT_PADDING : DESKTOP_FIT_PADDING}
+        fitPadding={isPhone ? phoneFitPadding(sheetSize) : DESKTOP_FIT_PADDING}
+        labelResult={shownResult ?? undefined}
       />
       {isPhone ? (
         <BottomSheet size={sheetSize} onAction={dispatchSheet} summary={summary}>

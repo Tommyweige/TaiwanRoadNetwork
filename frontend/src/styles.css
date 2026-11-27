@@ -299,8 +299,11 @@ input {
   border: 1px solid var(--line);
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
 }
-.maplibregl-ctrl-group button {
+.maplibregl-ctrl.maplibregl-ctrl-group button {
+  /* 44px touch targets (maplibre-gl.css sets 29px). */
   min-height: 0;
+  width: 44px;
+  height: 44px;
   border-radius: 0;
 }
 .maplibregl-ctrl-group button + button {
@@ -323,12 +326,17 @@ input {
   border: 1px solid var(--line);
   border-radius: 8px;
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
-  padding: 10px 30px 10px 12px;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 12px 44px 12px 12px;
 }
-.maplibregl-popup-close-button {
+.maplibregl-popup .maplibregl-popup-close-button {
   min-height: 0;
-  width: 28px;
-  height: 28px;
+  width: 44px;
+  height: 44px;
+  top: 0;
+  right: 0;
+  font-size: 20px;
   border: none;
   background: none;
   color: var(--muted);
@@ -351,10 +359,21 @@ input {
 }
 
 @media (max-width: 767px) {
-  /* Keep the attribution clear of the collapsed bottom sheet. */
-  .maplibregl-ctrl-bottom-right,
-  .maplibregl-ctrl-bottom-left {
-    bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+  /* The bottom sheet (z-index 20, up to 85vh) covers the bottom corners, so move the
+     OSM/ODbL attribution to the top left at every sheet size, leaving room on the
+     right for the zoom control (44px + 10px margin). */
+  .maplibregl-ctrl-bottom-right {
+    top: env(safe-area-inset-top, 0px);
+    bottom: auto;
+    left: 0;
+    right: auto;
+  }
+  .maplibregl-ctrl-bottom-right .maplibregl-ctrl {
+    float: left;
+    margin: 10px 0 0 10px;
+  }
+  .maplibregl-ctrl-bottom-right .maplibregl-ctrl-attrib {
+    max-width: calc(100vw - 84px);
   }
 }
 
@@ -382,7 +401,7 @@ input {
 .friend-marker--dragging {
   cursor: grabbing;
 }
-/* The deck.gl canvas (non-interleaved overlay) sits in .maplibregl-ctrl-top-right,
+/* The deck.gl canvas (non-interleaved overlay) sits in .maplibregl-ctrl-top-left,
    which MapLibre gives z-index: 2; markers live in the canvas container below it.
    Lift friend markers above that and keep them opaque. */
 .maplibregl-marker.friend-marker {
