@@ -85,10 +85,12 @@ export interface SceneInput {
   result: SolveOk;
   stepOf: (friendId: string) => number;
   finished: boolean;
+  /** Text on the end-point marker once finished. */
+  endLabel?: string;
 }
 
 /** Called every frame while playing; only filterRange values change between calls. */
-export function buildLayers({ run, result, stepOf, finished }: SceneInput): Layer[] {
+export function buildLayers({ run, result, stepOf, finished, endLabel = "集合點" }: SceneInput): Layer[] {
   const layers: Layer[] = [
     new PathLayer({
       id: "roads",
@@ -132,11 +134,11 @@ export function buildLayers({ run, result, stepOf, finished }: SceneInput): Laye
     );
   }
 
-  if (finished) layers.push(...resultLayers(result));
+  if (finished) layers.push(...resultLayers(result, endLabel));
   return layers;
 }
 
-function resultLayers(result: SolveOk): Layer[] {
+function resultLayers(result: SolveOk, endLabel: string): Layer[] {
   const m = result.meeting;
   return [
     // White casing so each path stays visible over a search area of its own colour.
@@ -205,7 +207,7 @@ function resultLayers(result: SolveOk): Layer[] {
       id: "meeting-label",
       data: [m],
       getPosition: (d: typeof m) => [d.lon, d.lat],
-      getText: () => "集合點",
+      getText: () => endLabel,
       characterSet: "auto",
       fontFamily: FONT,
       fontWeight: "bold",
