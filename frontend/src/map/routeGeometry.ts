@@ -20,13 +20,13 @@ function segmentLength(a: LonLat, b: LonLat): number {
 }
 
 /**
- * Prefix of `path` covering `fraction` (clamped to 0..1) of its total length;
+ * Prefix of `path` covering `fraction` (clamped to 0..1, NaN as 0) of its total length;
  * the last point is interpolated inside the segment.
  */
 export function trimPath(path: LonLat[], fraction: number): LonLat[] {
   const [first, ...rest] = path;
   if (first === undefined) return [];
-  const f = Math.min(1, Math.max(0, fraction));
+  const f = Number.isNaN(fraction) ? 0 : Math.min(1, Math.max(0, fraction));
   const start: LonLat = [first[0], first[1]];
   if (rest.length === 0 || f === 0) return [start];
   if (f === 1) return path.map((p): LonLat => [p[0], p[1]]);
