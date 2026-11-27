@@ -24,7 +24,6 @@ from pathlib import Path
 import numpy as np
 import shapely
 
-from app.algorithms.trace import EventType, Trace
 from app.graph.snap import SnapOverlay, snap_friends
 from app.graph.store import Region, RoadGraph
 from app.optimization.meeting_point import (
@@ -105,15 +104,6 @@ class _RunIndex:
 
     def edge_index(self, ids: np.ndarray) -> np.ndarray:
         return self.edge_pos[np.asarray(ids, dtype=np.int64)]
-
-
-def _trace_column(trace: Trace, etype: EventType, name: str) -> np.ndarray:
-    # Trace has no public column accessor; read the finalised numpy columns directly.
-    return trace._np[etype][name]
-
-
-def _trace_steps(trace: Trace, etype: EventType) -> np.ndarray:
-    return trace._step[trace._types == etype]
 
 
 def _quote_names(names: list[str]) -> str:
@@ -353,9 +343,10 @@ class PlaygroundService:
         out = []
         for fid, trace in run.meeting.traces.items():
             res = run.meeting.results[fid]
-            settled = _trace_column(trace, EventType.NODE_SETTLED, "node_id")
-            settle_step = _trace_steps(trace, EventType.NODE_SETTLED)
-            settle_dist = _trace_column(trace, EventType.NODE_SETTLED, "final_distance")
+            settle_cols = trace.columns("NODE_SETTLED")
+            settled = settle_cols["node_id"]
+            settle_step = settle_cols["step"]
+            settle_dist = settle_cols["final_distance"]
             pred = res.pred
             pred_edge = np.fromiter(
                 (pred[n][1] if n in pred else -1 for n in settled.tolist()),
@@ -365,8 +356,9 @@ class PlaygroundService:
             has = pred_edge >= 0
             pred_index[has] = idx.edge_index(pred_edge[has])
 
-            pushed = _trace_column(trace, EventType.QUEUE_PUSH, "node_id")
-            push_step = _trace_steps(trace, EventType.QUEUE_PUSH)
+            push_cols = trace.columns("QUEUE_PUSH")
+            pushed = push_cols["node_id"]
+            push_step = push_cols["step"]
             _, first = np.unique(pushed, return_index=True)
             first.sort()
             out.append({

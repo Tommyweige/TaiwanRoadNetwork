@@ -222,6 +222,32 @@ class Trace:
         stop = int(np.searchsorted(self._step, step_to, side="right"))
         return start, max(start, stop)
 
+    def columns(self, event_type: str) -> dict[str, np.ndarray]:
+        """Read-only numpy columns of one event type, in event order.
+
+        Keys are ``"seq"``, ``"step"`` and, for the columnar types (QUEUE_PUSH,
+        QUEUE_POP, NODE_SETTLED, EDGE_RELAX, DISTANCE_UPDATED), the same field
+        names ``events()`` emits. INIT, FINISHED and PATH_RECONSTRUCTED have only
+        ``seq`` and ``step``; their payload is in ``events()``.
+
+        Values are raw, not serialised: unreached distances are ``inf``, a missing
+        predecessor is ``NO_NODE`` and ``updated`` is a bool column. Payload
+        columns are views of the trace (no copy); ``seq`` and ``step`` hold only
+        this type's events. Unknown ``event_type`` raises ``ValueError``.
+        """
+        try:
+            etype = EventType[event_type]
+        except KeyError:
+            raise ValueError(f"unknown event type: {event_type!r}") from None
+        seq = np.flatnonzero(self._types == etype)
+        out = {"seq": seq, "step": self._step[seq]}
+        for name, code in _COLUMNS.get(etype, ()):
+            col = self._np[etype][name]
+            out[name] = col.view(np.bool_) if code == "b" else col.view()
+        for col in out.values():
+            col.flags.writeable = False
+        return out
+
     def events(self, offset: int, limit: int) -> list[dict]:
         """Events ``offset .. offset+limit-1`` as dicts with the spec field names."""
         stop = min(len(self._types), offset + limit)
