@@ -50,8 +50,8 @@ v0.2 是 v0.1 經過兩輪討論後的修訂版。用詞以 `GLOSSARY.md` 為準
 ## 3. 技術架構
 
 - 前端：React + TypeScript。
-- 底圖：Leaflet 加 OpenStreetMap 圖磚。
-- 搜尋動畫圖層：WebGL（用顯卡畫），才撐得住全台灣規模。實際套件在動工前驗證和 Leaflet 的相容性。
+- 底圖：MapLibre GL JS 加 OpenStreetMap 點陣圖磚（見 ADR 0002）。
+- 搜尋動畫圖層：deck.gl（WebGL，用顯卡畫），才撐得住全台灣規模。
 - 後端：Python 3.12 + FastAPI。
 - OSM 解析：Pyrosm（已確認 0.29.1 有 Windows／Python 3.12 的預編譯版本）。
 - 地理處理：GeoPandas / Shapely。
@@ -317,3 +317,14 @@ scripts/{download_osm_data.py, preprocess_osm.py}
 5. 補齊測試、README 和 Windows 啟動說明。
 
 每個階段完成後跑相關測試。不准：用隨機或虛構道路、用直線距離代替道路距離、把單行道轉雙向、讓動畫和演算法耦合、寫死集合點、只交偽程式碼。
+
+## 16. 已確認的設計決定（2026-11-27 使用者確認）
+
+1. 地圖改用 MapLibre GL JS + deck.gl，不用 Leaflet（ADR 0002）。
+2. 道路包含服務道路，但不含停車場內通道（parking_aisle）和得來速車道（drive-through）。每座島（弱連通塊）只保留其中最大的強連通路網，進得去出不來或出得來進不去的死角路段刪除。
+3. `access` 為 permit、bus（以及 no、private）的路段視為不能走；`oneway` 為 reversible、alternating 的可逆車道整段不用。
+4. 朋友之間不連通時，分析區域緩衝先擴大到 20 km，再不行就用全台路網；仍不連通才回報「無法開車到達」。
+5. 附近地點中，同名且相距 100 公尺內的只列一次（保留較近的）。
+6. 動畫「下一步／上一步」一次移動總長的 1/50。
+7. 朋友能開出去、但別人開不到他所在處時，照樣計算集合點，不報錯（距離只算他開到集合點）。
+8. 規格第 10 節的單一起點到單一終點路徑演示（`POST /api/algorithm/dijkstra`）保留，列為獨立任務，排在 MVP 主流程之後。
