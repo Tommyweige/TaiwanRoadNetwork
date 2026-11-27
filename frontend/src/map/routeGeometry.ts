@@ -57,11 +57,15 @@ export function trimPath(path: LonLat[], fraction: number): LonLat[] {
   return out;
 }
 
-/** One label per friend, at the tip of its revealed route. Empty when reveal <= 0. */
+/** Fraction of the revealed route at which a friend's label sits (keeps labels off the meeting point). */
+export const LABEL_AT = 0.7;
+
+/** One label per friend, at LABEL_AT of its revealed route. Empty when reveal <= 0. */
 export function routeLabels(result: SolveOk, reveal: number): RouteLabel[] {
   if (reveal <= 0) return [];
+  const at = LABEL_AT * Math.min(1, reveal);
   return result.friends.map((friend) => {
-    const trimmed = trimPath(friend.path, reveal);
+    const trimmed = trimPath(friend.path, at);
     const tip = trimmed[trimmed.length - 1] ?? [result.meeting.lon, result.meeting.lat];
     return {
       friendId: friend.friend_id,

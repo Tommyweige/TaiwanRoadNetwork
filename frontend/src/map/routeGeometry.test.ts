@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { formatKm } from "../components/format";
 import type { FriendResult, SolveOk } from "../types/api";
-import { meetingTitle, routeLabels, trimPath, type LonLat } from "./routeGeometry";
+import { LABEL_AT, meetingTitle, routeLabels, trimPath, type LonLat } from "./routeGeometry";
 
 const straight: LonLat[] = [
   [0, 0],
@@ -108,23 +108,50 @@ function result(over: Partial<SolveOk> = {}): SolveOk {
 }
 
 describe("routeLabels", () => {
-  it("places one label per friend at the revealed tip with name and distance", () => {
+  it("exports LABEL_AT = 0.7", () => {
+    expect(LABEL_AT).toBe(0.7);
+  });
+
+  it("places one label per friend at LABEL_AT of the revealed route with name and distance", () => {
     const [a, b, ...more] = routeLabels(result(), 0.5);
     expect(more).toEqual([]);
     if (!a || !b) throw new Error("expected two labels");
     expect(a.friendId).toBe("a");
     expect(a.color).toBe("#ff0000");
     expect(a.text).toBe(`阿明 · ${formatKm(1234)}`);
-    expectPoint(a.position, [1, 0]);
+    // 0.7 * 0.5 = 0.35 of a length-2 path
+    expectPoint(a.position, [0.7, 0]);
     expect(b.friendId).toBe("b");
+    expect(b.color).toBe("#00ff00");
     expect(b.text).toBe(`小華 · ${formatKm(500)}`);
-    expectPoint(b.position, [3, 0]);
+    expectPoint(b.position, [3.3, 0]);
   });
 
-  it("puts labels at the meeting point when fully revealed", () => {
+  it("puts labels 70% along each route when fully revealed", () => {
     const labels = routeLabels(result(), 1);
-    expectPoint(labels[0]?.position, [2, 0]);
-    expectPoint(labels[1]?.position, [2, 0]);
+    expectPoint(labels[0]?.position, [1.4, 0]);
+    expectPoint(labels[1]?.position, [2.6, 0]);
+  });
+
+  it("clamps reveal above 1", () => {
+    const labels = routeLabels(result(), 2);
+    expectPoint(labels[0]?.position, [1.4, 0]);
+    expectPoint(labels[1]?.position, [2.6, 0]);
+  });
+
+  it("spreads labels of routes sharing a meeting point apart from it and each other", () => {
+    const r = result();
+    const meeting: LonLat = [r.meeting.lon, r.meeting.lat];
+    const [a, b] = routeLabels(r, 1);
+    if (!a || !b) throw new Error("expected two labels");
+    expect(a.position).not.toEqual(b.position);
+    expect(a.position).not.toEqual(meeting);
+    expect(b.position).not.toEqual(meeting);
+  });
+
+  it("falls back to the meeting point for an empty path", () => {
+    const r = result({ friends: [friend({ path: [] })] });
+    expect(routeLabels(r, 1)[0]?.position).toEqual([2, 0]);
   });
 
   it("returns no labels when reveal is 0 or less", () => {
