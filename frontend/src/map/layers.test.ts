@@ -103,3 +103,18 @@ describe("buildLayers tree opacity", () => {
     for (const l of layers(false).filter((l) => l.id.startsWith("tree-"))) expect(l.props.opacity).toBe(1);
   });
 });
+
+describe("buildLayers end label", () => {
+  const labelText = (endLabel?: string) => {
+    const label = buildLayers({ run, result, stepOf: () => 1, finished: true, endLabel }).find((l) => l.id === "meeting-label")!;
+    return (label.props as unknown as { getText: (d: unknown) => string }).getText(result.meeting);
+  };
+
+  it("labels the end point 集合點 by default", () => {
+    expect(labelText()).toBe("集合點");
+  });
+
+  it("labels the end point with the given endLabel", () => {
+    expect(labelText("終點")).toBe("終點");
+  });
+});
