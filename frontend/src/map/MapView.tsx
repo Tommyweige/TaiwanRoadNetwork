@@ -1,5 +1,6 @@
 import { MapLibreOverlay } from "@deck.gl/maplibre";
-import type { PickingInfo } from "@deck.gl/core";
+import type { Layer, PickingInfo } from "@deck.gl/core";
+import type { StyleSpecification } from "maplibre-gl";
 import { maplibregl } from "./maplibreSetup";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useRef } from "react";
@@ -8,7 +9,7 @@ import type { Friend } from "../components/friends";
 import { formatMeters } from "../components/format";
 import type { NearbyPlace, SolveOk } from "../types/api";
 import { FriendMarkers } from "./friendMarkers";
-import { buildLayers, type PreparedRun } from "./layers";
+import { buildLayers, type PreparedRun, type SceneInput } from "./layers";
 import { TAIWAN_CENTER, TAIWAN_ZOOM, osmStyle } from "./style";
 
 export interface MapRun {
@@ -25,13 +26,19 @@ interface Props {
   run: MapRun | null;
   onMapClick: (lng: number, lat: number) => void;
   onMoveMarker: (id: string, lng: number, lat: number) => void;
+  /** Basemap style used when the map is created; defaults to the plain OSM raster style. */
+  mapStyle?: StyleSpecification;
+  /** Replaces buildLayers; `animating: true` asks for another redraw on the next frame. */
+  layerBuilder?: LayerBuilder;
 }
+
+export type LayerBuilder = (input: SceneInput) => { layers: Layer[]; animating?: boolean };
 
 function placeText(p: NearbyPlace): string {
   return `${p.name}（${p.category}，${formatMeters(p.distance_m)}）`;
 }
 
-export default function MapView({ markers, run, onMapClick, onMoveMarker }: Props) {
+export default function MapView({ markers, run, onMapClick, onMoveMarker, mapStyle, layerBuilder }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const overlayRef = useRef<MapLibreOverlay | null>(null);
@@ -39,13 +46,15 @@ export default function MapView({ markers, run, onMapClick, onMoveMarker }: Prop
   const popupRef = useRef<maplibregl.Popup | null>(null);
   const clickRef = useRef(onMapClick);
   clickRef.current = onMapClick;
+  const builderRef = useRef(layerBuilder);
+  builderRef.current = layerBuilder;
 
   // Create the map once.
   useEffect(() => {
     if (!container.current) return;
     const map = new maplibregl.Map({
       container: container.current,
-      style: osmStyle,
+      style: mapStyle ?? osmStyle,
       center: TAIWAN_CENTER,
       zoom: TAIWAN_ZOOM,
       attributionControl: { compact: false },
@@ -102,16 +111,25 @@ export default function MapView({ markers, run, onMapClick, onMoveMarker }: Prop
       return;
     }
     const { player, prepared, result } = run;
-    const draw = () =>
-      overlay.setProps({
-        layers: buildLayers({
-          run: prepared,
-          result,
-          stepOf: (id) => player.currentStep(id),
-          finished: player.status === "finished",
-          endLabel: run.endLabel,
-        }),
-      });
+    let raf = 0;
+    const draw = () => {
+      raf = 0;
+      const input: SceneInput = {
+        run: prepared,
+        result,
+        stepOf: (id) => player.currentStep(id),
+        finished: player.status === "finished",
+        endLabel: run.endLabel,
+      };
+      const builder = builderRef.current;
+      if (!builder) {
+        overlay.setProps({ layers: buildLayers(input) });
+        return;
+      }
+      const out = builder(input);
+      overlay.setProps({ layers: out.layers });
+      if (out.animating) raf = requestAnimationFrame(draw);
+    };
     draw();
     const [minLon, minLat, maxLon, maxLat] = result.region_bbox;
     mapRef.current?.fitBounds(
@@ -121,7 +139,14 @@ export default function MapView({ markers, run, onMapClick, onMoveMarker }: Prop
       ],
       { padding: 40, maxZoom: 16, duration: 600 },
     );
-    return player.subscribe(draw);
+    const unsubscribe = player.subscribe(() => {
+      if (raf !== 0) cancelAnimationFrame(raf);
+      draw();
+    });
+    return () => {
+      unsubscribe();
+      if (raf !== 0) cancelAnimationFrame(raf);
+    };
   }, [run]);
 
   return <div ref={container} className="map" />;
