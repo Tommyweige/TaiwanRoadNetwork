@@ -10,7 +10,9 @@ Per-run node and edge indices (used by ``roads`` and ``playback``):
   + [overlay-added edges, by edge id].
 
 ``roads`` coordinates are rounded to ``COORD_DECIMALS`` (about 0.1 m) to keep the
-whole-Taiwan payload small; distances are never rounded.
+whole-Taiwan payload small; distances are never rounded. ``roads_bundle`` and
+``playback_bundle`` carry the same data as array bundles (``app.bundle``), built straight
+from the numpy arrays; there coordinates and distances are float32 of the unrounded values.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ from pathlib import Path
 import numpy as np
 import shapely
 
+from app.bundle import encode_bundle
 from app.graph.snap import SnapOverlay, snap_friends
 from app.graph.store import Region, RoadGraph
 from app.optimization.meeting_point import (
@@ -43,6 +46,17 @@ NOTES = ["未考慮轉彎限制", "結果只限分析區域內"]
 CACHE_FILES = ("nodes.parquet", "edges.parquet", "admin_areas.parquet", "places.parquet",
                "meta.json")
 PREPROCESS_HINT = "尚未載入道路資料，請先執行 python -u scripts/preprocess_osm.py 建立快取"
+
+# Playback per-friend fields: scalar meta, then arrays with their bundle dtype.
+_PLAYBACK_META = ("friendId", "color", "stepCount")
+_PLAYBACK_ARRAYS = {
+    "settleNode": np.int32,
+    "settleStep": np.int32,
+    "settleDist": np.float32,
+    "settlePredEdge": np.int32,
+    "discoverNode": np.int32,
+    "discoverStep": np.int32,
+}
 
 
 class CacheMissingError(FileNotFoundError):
@@ -294,10 +308,41 @@ class PlaygroundService:
     def roads(self, run_id: str) -> dict:
         run = self._run(run_id)
         if "roads" not in run._cache:
-            run._cache["roads"] = self._build_roads(run)
+            a = self._roads_arrays(run)
+
+            def rounded(x: np.ndarray) -> list[float]:
+                return np.round(x, COORD_DECIMALS).tolist()
+
+            run._cache["roads"] = {
+                "nodes": {"lon": rounded(a["lon"]), "lat": rounded(a["lat"])},
+                "edges": {
+                    "from_index": a["from_index"].tolist(),
+                    "to_index": a["to_index"].tolist(),
+                    "coord_offsets": a["coord_offsets"].tolist(),
+                    "coords": rounded(a["coords"]),
+                },
+            }
         return run._cache["roads"]
 
-    def _build_roads(self, run: _Run) -> dict:
+    def roads_bundle(self, run_id: str) -> bytes:
+        """``roads`` as an array bundle; coordinates are float32 of the unrounded values."""
+        run = self._run(run_id)
+        if "roads.bin" not in run._cache:
+            a = self._roads_arrays(run)
+            arrays = {
+                "nodeLon": a["lon"].astype(np.float32),
+                "nodeLat": a["lat"].astype(np.float32),
+                "edgeFrom": a["from_index"].astype(np.int32),
+                "edgeTo": a["to_index"].astype(np.int32),
+                "coordOffsets": a["coord_offsets"].astype(np.uint32),
+                "coords": a["coords"].astype(np.float32),
+            }
+            run._cache["roads.bin"] = encode_bundle(arrays, {"kind": "roads"})
+        return run._cache["roads.bin"]
+
+    def _roads_arrays(self, run: _Run) -> dict[str, np.ndarray]:
+        if "roads.arrays" in run._cache:
+            return run._cache["roads.arrays"]
         g = self.graph
         idx = run.index
         virt = [run.overlay.virtual_nodes[int(v)] for v in idx.virtual_ids]
@@ -319,34 +364,51 @@ class PlaygroundService:
                               np.array([e["from_node"] for e in added], dtype=np.int64)])
         to = np.concatenate([g.edge_to[kept],
                              np.array([e["to_node"] for e in added], dtype=np.int64)])
-        def rounded(a: np.ndarray) -> list[float]:
-            return np.round(a, COORD_DECIMALS).tolist()
-
-        return {
-            "nodes": {"lon": rounded(lon), "lat": rounded(lat)},
-            "edges": {
-                "from_index": idx.node_index(frm).tolist(),
-                "to_index": idx.node_index(to).tolist(),
-                "coord_offsets": offsets.tolist(),
-                "coords": rounded(coords),
-            },
+        arrays = {
+            "lon": lon,
+            "lat": lat,
+            "from_index": idx.node_index(frm),
+            "to_index": idx.node_index(to),
+            "coord_offsets": offsets,
+            "coords": coords,
         }
+        run._cache["roads.arrays"] = arrays
+        return arrays
 
     def playback(self, run_id: str) -> dict:
         run = self._run(run_id)
         if "playback" not in run._cache:
-            run._cache["playback"] = self._build_playback(run)
+            run._cache["playback"] = {"friends": [
+                {**{k: v for k, v in f.items() if k in _PLAYBACK_META},
+                 **{k: f[k].tolist() for k in _PLAYBACK_ARRAYS}}
+                for f in self._playback_arrays(run)
+            ]}
         return run._cache["playback"]
 
-    def _build_playback(self, run: _Run) -> dict:
+    def playback_bundle(self, run_id: str) -> bytes:
+        """``playback`` as an array bundle; friend ``i``'s arrays are named ``"{i}.<field>"``."""
+        run = self._run(run_id)
+        if "playback.bin" not in run._cache:
+            friends = self._playback_arrays(run)
+            arrays = {
+                f"{i}.{k}": f[k].astype(dtype)
+                for i, f in enumerate(friends)
+                for k, dtype in _PLAYBACK_ARRAYS.items()
+            }
+            meta = {"kind": "playback",
+                    "friends": [{k: f[k] for k in _PLAYBACK_META} for f in friends]}
+            run._cache["playback.bin"] = encode_bundle(arrays, meta)
+        return run._cache["playback.bin"]
+
+    def _playback_arrays(self, run: _Run) -> list[dict]:
+        if "playback.arrays" in run._cache:
+            return run._cache["playback.arrays"]
         idx = run.index
         out = []
         for fid, trace in run.meeting.traces.items():
             res = run.meeting.results[fid]
             settle_cols = trace.columns("NODE_SETTLED")
             settled = settle_cols["node_id"]
-            settle_step = settle_cols["step"]
-            settle_dist = settle_cols["final_distance"]
             pred = res.pred
             pred_edge = np.fromiter(
                 (pred[n][1] if n in pred else -1 for n in settled.tolist()),
@@ -365,14 +427,15 @@ class PlaygroundService:
                 "friendId": fid,
                 "color": run.friend_colors[fid],
                 "stepCount": trace.step_count,
-                "settleNode": idx.node_index(settled).tolist(),
-                "settleStep": settle_step.tolist(),
-                "settleDist": settle_dist.tolist(),
-                "settlePredEdge": pred_index.tolist(),
-                "discoverNode": idx.node_index(pushed[first]).tolist(),
-                "discoverStep": push_step[first].tolist(),
+                "settleNode": idx.node_index(settled),
+                "settleStep": np.asarray(settle_cols["step"]),
+                "settleDist": np.asarray(settle_cols["final_distance"]),
+                "settlePredEdge": pred_index,
+                "discoverNode": idx.node_index(pushed[first]),
+                "discoverStep": np.asarray(push_step[first]),
             })
-        return {"friends": out}
+        run._cache["playback.arrays"] = out
+        return out
 
     def events(self, run_id: str, friend_id: str, offset: int = 0, limit: int = 1000) -> dict:
         run = self._run(run_id)

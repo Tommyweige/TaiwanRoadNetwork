@@ -4,7 +4,9 @@ import itertools
 import json
 
 import geopandas as gpd
+import numpy as np
 import pytest
+from app.bundle import decode_bundle
 from app.graph.build import build_graph
 from app.graph.snap import snap_friends
 from app.graph.store import RoadGraph
@@ -358,3 +360,65 @@ def test_large_responses_are_gzipped(client):
     run = client.post("/api/meeting/solve", json=_request(THREE)).json()["run_id"]
     r = client.get(f"/api/runs/{run}/roads", headers={"Accept-Encoding": "gzip"})
     assert r.headers["content-encoding"] == "gzip"
+
+
+def _get_bin(client, url):
+    r = client.get(url, headers={"Accept-Encoding": "gzip"})
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "application/octet-stream"
+    assert "content-encoding" not in r.headers
+    return decode_bundle(r.content)
+
+
+def test_roads_bin_matches_roads_json_and_is_not_gzipped(client):
+    run = client.post("/api/meeting/solve", json=_request(THREE)).json()["run_id"]
+    roads = client.get(f"/api/runs/{run}/roads").json()
+    arrays, meta = _get_bin(client, f"/api/runs/{run}/roads.bin")
+
+    assert meta == {"kind": "roads"}
+    assert list(arrays) == ["nodeLon", "nodeLat", "edgeFrom", "edgeTo", "coordOffsets", "coords"]
+    dtypes = ["<f4", "<f4", "<i4", "<i4", "<u4", "<f4"]
+    assert [a.dtype.str for a in arrays.values()] == dtypes
+    close = {"rtol": 0, "atol": 1e-5}
+    assert np.allclose(arrays["nodeLon"], roads["nodes"]["lon"], **close)
+    assert np.allclose(arrays["nodeLat"], roads["nodes"]["lat"], **close)
+    assert np.allclose(arrays["coords"], roads["edges"]["coords"], **close)
+    edges = roads["edges"]
+    assert arrays["edgeFrom"].tolist() == edges["from_index"]
+    assert arrays["edgeTo"].tolist() == edges["to_index"]
+    assert arrays["coordOffsets"].tolist() == edges["coord_offsets"]
+
+
+def test_playback_bin_matches_playback_json_and_is_not_gzipped(client):
+    run = client.post("/api/meeting/solve", json=_request(THREE)).json()["run_id"]
+    playback = client.get(f"/api/runs/{run}/playback").json()
+    arrays, meta = _get_bin(client, f"/api/runs/{run}/playback.bin")
+
+    assert meta == {
+        "kind": "playback",
+        "friends": [
+            {"friendId": p["friendId"], "color": p["color"], "stepCount": p["stepCount"]}
+            for p in playback["friends"]
+        ],
+    }
+    fields = [("settleNode", "<i4"), ("settleStep", "<i4"), ("settleDist", "<f4"),
+              ("settlePredEdge", "<i4"), ("discoverNode", "<i4"), ("discoverStep", "<i4")]
+    assert list(arrays) == [
+        f"{i}.{name}" for i in range(len(playback["friends"])) for name, _ in fields
+    ]
+    for i, p in enumerate(playback["friends"]):
+        for name, dtype in fields:
+            arr = arrays[f"{i}.{name}"]
+            assert arr.dtype.str == dtype
+            if name == "settleDist":
+                assert np.allclose(arr, p[name], rtol=1e-6, atol=0)
+            else:
+                assert arr.tolist() == p[name]
+
+
+def test_json_stays_gzipped_and_bin_endpoints_404_for_unknown_run(client):
+    run = client.post("/api/meeting/solve", json=_request(THREE)).json()["run_id"]
+    for what in ("roads", "playback"):
+        r = client.get(f"/api/runs/{run}/{what}", headers={"Accept-Encoding": "gzip"})
+        assert r.headers["content-encoding"] == "gzip"
+        assert client.get(f"/api/runs/nope/{what}.bin").status_code == 404
