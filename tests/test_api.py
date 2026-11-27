@@ -1,0 +1,360 @@
+"""HTTP API: graph status, meeting solve, run result / roads / playback / events."""
+
+import itertools
+import json
+
+import geopandas as gpd
+import pytest
+from app.graph.build import build_graph
+from app.graph.snap import snap_friends
+from app.graph.store import RoadGraph
+from app.main import app
+from app.optimization.meeting_point import TIE_NOTE, solve_meeting
+from app.places.build import save_admin_areas, save_places
+from fastapi.testclient import TestClient
+from shapely.geometry import LineString, Point, box
+
+DATA_VERSION = "2026-01-01T00:00:00+00:00"
+
+# A 3x3 grid of two-way roads, about 500 m apart, plus a separate road (an "island")
+# about 2 km east that no road connects to the grid.
+GRID = {
+    (i, j): (121.000 + 0.005 * i, 25.000 + 0.005 * j) for i in range(3) for j in range(3)
+}
+ISLAND = [(121.030, 25.000), (121.032, 25.000)]
+
+
+def _rows():
+    rows = []
+    way = 1
+    node_id = {key: n for n, key in enumerate(sorted(GRID), start=1)}
+    for (i, j), p in sorted(GRID.items()):
+        for di, dj in ((1, 0), (0, 1)):
+            q_key = (i + di, j + dj)
+            if q_key not in GRID:
+                continue
+            rows.append(
+                {
+                    "u": node_id[(i, j)],
+                    "v": node_id[q_key],
+                    "id": way,
+                    "highway": "residential",
+                    "name": f"road {way}",
+                    "geometry": LineString([p, GRID[q_key]]),
+                }
+            )
+            way += 1
+    rows.append(
+        {
+            "u": 100,
+            "v": 101,
+            "id": way,
+            "highway": "residential",
+            "name": "island road",
+            "geometry": LineString(ISLAND),
+        }
+    )
+    # Two short roads joined only through an intersection about 9 km north (outside the
+    # 5 km buffer), and outside every admin area.
+    for k, (u, v) in enumerate(DETOUR, start=1):
+        rows.append(
+            {
+                "u": 200 + DETOUR_NODES.index(u),
+                "v": 200 + DETOUR_NODES.index(v),
+                "id": 500 + k,
+                "highway": "residential",
+                "name": f"detour {k}",
+                "geometry": LineString([u, v]),
+            }
+        )
+    return rows
+
+
+DETOUR_NODES = [
+    (121.200, 25.0), (121.201, 25.0), (121.202, 25.08), (121.203, 25.0), (121.204, 25.0),
+    (121.202, 25.09), (121.201, 24.999), (121.203, 24.999),
+]
+# The stubs (last three) make the joints real intersections, so nothing is merged away.
+DETOUR = [
+    (DETOUR_NODES[0], DETOUR_NODES[1]),
+    (DETOUR_NODES[1], DETOUR_NODES[2]),
+    (DETOUR_NODES[2], DETOUR_NODES[3]),
+    (DETOUR_NODES[3], DETOUR_NODES[4]),
+    (DETOUR_NODES[2], DETOUR_NODES[5]),
+    (DETOUR_NODES[1], DETOUR_NODES[6]),
+    (DETOUR_NODES[3], DETOUR_NODES[7]),
+]
+
+
+def _write_cache(path):
+    nodes, edges = build_graph(gpd.GeoDataFrame(_rows(), geometry="geometry", crs="EPSG:4326"))
+    path.mkdir(parents=True, exist_ok=True)
+    nodes.to_parquet(path / "nodes.parquet", index=False)
+    edges.to_parquet(path / "edges.parquet", index=False)
+    admin = gpd.GeoDataFrame(
+        {"county": ["臺北市"], "district": ["信義區"]},
+        geometry=[box(120.99, 24.99, 121.02, 25.02)],
+        crs="EPSG:4326",
+    )
+    save_admin_areas(admin, path / "admin_areas.parquet")
+    pts = [
+        ("node/1", "咖啡甲", "咖啡店", 121.0052, 25.0051),
+        ("node/2", "便利乙", "便利商店", 121.0060, 25.0040),
+        ("node/3", "公園丙", "公園", 121.0035, 25.0055),
+        ("node/4", "遠方餐廳", "餐廳", 121.0150, 25.0150),
+    ]
+    places = gpd.GeoDataFrame(
+        {
+            "place_id": [p[0] for p in pts],
+            "name": [p[1] for p in pts],
+            "category": [p[2] for p in pts],
+            "lon": [p[3] for p in pts],
+            "lat": [p[4] for p in pts],
+        },
+        geometry=[Point(p[3], p[4]) for p in pts],
+        crs="EPSG:4326",
+    )
+    save_places(places, path / "places.parquet")
+    meta = {
+        "pbf_mtime_iso": DATA_VERSION,
+        "node_count": len(nodes),
+        "edge_count": len(edges),
+    }
+    (path / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    return nodes, edges
+
+
+@pytest.fixture
+def cache(tmp_path):
+    path = tmp_path / "cache"
+    nodes, edges = _write_cache(path)
+    return path, nodes, edges
+
+
+@pytest.fixture
+def client(cache, monkeypatch):
+    monkeypatch.setenv("TRN_CACHE_DIR", str(cache[0]))
+    with TestClient(app) as c:
+        yield c
+
+
+def test_health(client):
+    assert client.get("/api/health").json() == {"ok": True}
+
+
+def test_status_reports_loaded_graph_counts(client, cache):
+    _, nodes, edges = cache
+    body = client.get("/api/graph/status").json()
+    assert body == {
+        "loaded": True,
+        "data_source": "OpenStreetMap 台灣",
+        "data_version": DATA_VERSION,
+        "node_count": len(nodes),
+        "edge_count": len(edges),
+    }
+
+
+def test_missing_cache_still_starts_and_graph_endpoints_return_503(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRN_CACHE_DIR", str(tmp_path / "nothing"))
+    with TestClient(app) as c:
+        status = c.get("/api/graph/status").json()
+        assert status["loaded"] is False
+        r = c.post("/api/meeting/solve", json=_request(THREE))
+        assert r.status_code == 503
+        assert "python -u scripts/preprocess_osm.py" in r.json()["detail"]
+        assert c.get("/api/runs/abc/result").status_code == 503
+
+
+def _friend(fid, name, lon, lat, color="#4285F4"):
+    return {"friend_id": fid, "name": name, "lat": lat, "lng": lon, "color": color}
+
+
+def _request(friends, objective="min_sum"):
+    return {"friends": friends, "objective": objective}
+
+
+THREE = [
+    _friend("f_1", "A", 121.0012, 25.0001, "#4285F4"),
+    _friend("f_2", "B", 121.0098, 25.0051, "#DB4437"),
+    _friend("f_3", "C", 121.0049, 25.0099, "#0F9D58"),
+]
+
+
+def _expected_meeting(cache_dir, friends, objective="min_sum"):
+    graph = RoadGraph.load(cache_dir)
+    pts = [(f["lng"], f["lat"]) for f in friends]
+    region = graph.region_for_points(pts, 5000)
+    overlay = snap_friends(graph, region, [(f["friend_id"], f["lng"], f["lat"]) for f in friends])
+    adjacency = overlay.apply(region.adjacency())
+    sources = {f["friend_id"]: overlay.results[f["friend_id"]].node_id for f in friends}
+    return graph, solve_meeting(adjacency, sources, objective=objective, trace=False)
+
+
+@pytest.mark.parametrize("objective", ["min_sum", "minimax"])
+def test_solve_three_friends(client, cache, objective):
+    body = client.post("/api/meeting/solve", json=_request(THREE, objective)).json()
+    graph, expected = _expected_meeting(cache[0], THREE, objective)
+
+    assert body["status"] == "ok"
+    assert body["objective"] == objective
+    m = body["meeting"]
+    assert m["node_id"] == expected.meeting_node
+    assert (m["lon"], m["lat"]) == pytest.approx(graph.node_lonlat(expected.meeting_node))
+    assert (m["county"], m["district"]) == ("臺北市", "信義區")
+    assert body["total_distance_m"] == pytest.approx(expected.total_distance_m)
+    assert body["max_distance_m"] == pytest.approx(expected.max_distance_m)
+    assert body["tie_note"] == TIE_NOTE
+    assert body["notes"] == ["未考慮轉彎限制", "結果只限分析區域內"]
+    lo_lon, lo_lat, hi_lon, hi_lat = body["region_bbox"]
+    assert lo_lon < 121.0 and hi_lon > 121.01 and lo_lat < 25.0 and hi_lat > 25.01
+
+    places = body["nearby_places"]
+    assert places, "the grid centre has places within 500 m"
+    dists = [p["distance_m"] for p in places]
+    assert dists == sorted(dists) and all(d <= 500 for d in dists)
+    assert "遠方餐廳" not in {p["name"] for p in places}
+
+    assert [f["friend_id"] for f in body["friends"]] == ["f_1", "f_2", "f_3"]
+    for f, sent in zip(body["friends"], THREE, strict=True):
+        assert f["name"] == sent["name"] and f["color"] == sent["color"]
+        assert f["distance_m"] == pytest.approx(expected.per_friend[f["friend_id"]].distance_m)
+        assert f["snap_distance_m"] < 20
+        path = f["path"]
+        assert path[0] == pytest.approx([f["snapped_lon"], f["snapped_lat"]], abs=1e-9)
+        assert path[-1] == pytest.approx([m["lon"], m["lat"]], abs=1e-9)
+        assert all(a != b for a, b in itertools.pairwise(path)), "no duplicate joints"
+        assert f["visited_nodes"] > 0 and f["explored_edges"] > 0
+        assert f["execution_time_ms"] >= 0
+
+    assert client.get(f"/api/runs/{body['run_id']}/result").json() == body
+
+
+def test_solve_rejects_bad_requests(client):
+    one = _request(THREE[:1])
+    dup = _request([THREE[0], THREE[0]])
+    eleven = _request([_friend(f"f_{i}", str(i), 121.0, 25.0) for i in range(11)])
+    bad_objective = _request(THREE, "fastest")
+    for req in (one, dup, eleven, bad_objective):
+        assert client.post("/api/meeting/solve", json=req).status_code == 422
+
+
+def test_friend_far_from_roads_is_named_in_snap_failed(client):
+    far = _friend("f_far", "阿遠", 121.005, 25.010 + 0.0037)  # about 410 m north of the grid
+    body = client.post("/api/meeting/solve", json=_request([THREE[0], far])).json()
+
+    assert body["status"] == "snap_failed"
+    assert [f["friend_id"] for f in body["friends"]] == ["f_far"]
+    failed = body["friends"][0]
+    assert failed["name"] == "阿遠" and failed["reason"] == "too_far"
+    assert 380 < failed["snap_distance_m"] < 440
+    d = round(failed["snap_distance_m"])
+    assert body["message"] == f"「阿遠」離最近的道路 {d} 公尺，超過 300 公尺，請把位置移近道路"
+
+
+def test_friend_on_island_is_unreachable(client):
+    island = _friend("f_isl", "島民", 121.031, 25.0001)
+    body = client.post("/api/meeting/solve", json=_request([*THREE[:2], island])).json()
+
+    assert body == {
+        "status": "unreachable",
+        "friend_ids": ["f_isl"],
+        "message": "「島民」所在位置無法開車到達其他人",
+    }
+
+
+def test_unreachable_in_5km_region_retries_with_a_larger_region(client):
+    friends = [_friend("f_a", "A", 121.2005, 25.0001), _friend("f_b", "B", 121.2035, 25.0001)]
+    body = client.post("/api/meeting/solve", json=_request(friends)).json()
+
+    assert body["status"] == "ok"
+    assert body["region_bbox"][3] > 25.08, "the region grew to include the detour"
+    assert (body["meeting"]["county"], body["meeting"]["district"]) == (None, None)
+    for f in body["friends"]:
+        assert f["distance_m"] > 8000
+
+
+def test_roads_and_playback_agree_with_the_result(client):
+    body = client.post("/api/meeting/solve", json=_request(THREE)).json()
+    run = body["run_id"]
+    roads = client.get(f"/api/runs/{run}/roads").json()
+    playback = client.get(f"/api/runs/{run}/playback").json()
+
+    lon, lat = roads["nodes"]["lon"], roads["nodes"]["lat"]
+    n_nodes = len(lon)
+    assert len(lat) == n_nodes
+    edges = roads["edges"]
+    n_edges = len(edges["from_index"])
+    assert len(edges["to_index"]) == n_edges
+    offsets = edges["coord_offsets"]
+    assert len(offsets) == n_edges + 1 and offsets[0] == 0
+    assert offsets[-1] * 2 == len(edges["coords"])
+    coords = edges["coords"]
+    for e in range(n_edges):
+        first = coords[2 * offsets[e] : 2 * offsets[e] + 2]
+        last = coords[2 * offsets[e + 1] - 2 : 2 * offsets[e + 1]]
+        assert first == pytest.approx([lon[edges["from_index"][e]], lat[edges["from_index"][e]]])
+        assert last == pytest.approx([lon[edges["to_index"][e]], lat[edges["to_index"][e]]])
+    # The three friends sit mid-edge: three virtual nodes, placed last.
+    # Roads coordinates are rounded to 1e-6 degrees.
+    snapped = {(round(f["snapped_lon"], 6), round(f["snapped_lat"], 6)) for f in body["friends"]}
+    assert set(zip(lon[-3:], lat[-3:])) == snapped
+
+    m = body["meeting"]
+    meeting_index = next(
+        i for i in range(n_nodes)
+        if abs(lon[i] - m["lon"]) < 1e-6 and abs(lat[i] - m["lat"]) < 1e-6
+    )
+    assert [p["friendId"] for p in playback["friends"]] == ["f_1", "f_2", "f_3"]
+    for p, f in zip(playback["friends"], body["friends"], strict=True):
+        assert p["color"] == f["color"]
+        settle, steps = p["settleNode"], p["settleStep"]
+        assert len(settle) == len(steps) == len(p["settleDist"]) == len(p["settlePredEdge"])
+        assert len(settle) == f["visited_nodes"]
+        assert all(0 <= i < n_nodes for i in settle)
+        assert steps == sorted(steps) and steps[-1] <= p["stepCount"]
+        assert p["settlePredEdge"][0] == -1
+        seen = {settle[0]}
+        for node, edge in zip(settle[1:], p["settlePredEdge"][1:]):
+            assert edges["to_index"][edge] == node
+            assert edges["from_index"][edge] in seen
+            seen.add(node)
+        dist = dict(zip(settle, p["settleDist"]))
+        assert dist[meeting_index] == pytest.approx(f["distance_m"])
+
+        assert p["discoverNode"][0] == settle[0] and p["discoverStep"][0] == 0
+        assert len(set(p["discoverNode"])) == len(p["discoverNode"])
+        assert set(p["discoverNode"]) >= set(settle)
+        assert p["discoverStep"] == sorted(p["discoverStep"])
+
+
+def test_same_request_reuses_run_and_events_page(client):
+    first = client.post("/api/meeting/solve", json=_request(THREE)).json()
+    again = client.post("/api/meeting/solve", json=_request(THREE)).json()
+    assert again["run_id"] == first["run_id"]
+    other = client.post("/api/meeting/solve", json=_request(THREE, "minimax")).json()
+    assert other["run_id"] != first["run_id"]
+
+    run = first["run_id"]
+    page = client.get(f"/api/runs/{run}/events", params={"friend_id": "f_2", "limit": 5}).json()
+    total = page["total"]
+    assert total > 10 and len(page["events"]) == 5
+    assert page["events"][0]["type"] == "INIT" and page["events"][0]["seq"] == 0
+    assert all(e["friend_id"] == "f_2" for e in page["events"])
+    tail = client.get(
+        f"/api/runs/{run}/events", params={"friend_id": "f_2", "offset": total - 2, "limit": 10}
+    ).json()
+    assert [e["seq"] for e in tail["events"]] == [total - 2, total - 1]
+    assert tail["events"][-1]["type"] == "FINISHED"
+
+    params = {"friend_id": "f_2", "limit": 10001}
+    assert client.get(f"/api/runs/{run}/events", params=params).status_code == 422
+    assert client.get(f"/api/runs/{run}/events", params={"friend_id": "nobody"}).status_code == 404
+    for what in ("result", "roads", "playback"):
+        assert client.get(f"/api/runs/nope/{what}").status_code == 404
+    assert client.get("/api/runs/nope/events", params={"friend_id": "f_1"}).status_code == 404
+
+
+def test_large_responses_are_gzipped(client):
+    run = client.post("/api/meeting/solve", json=_request(THREE)).json()["run_id"]
+    r = client.get(f"/api/runs/{run}/roads", headers={"Accept-Encoding": "gzip"})
+    assert r.headers["content-encoding"] == "gzip"
