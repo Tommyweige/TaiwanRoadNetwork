@@ -182,6 +182,10 @@ class PlaygroundService:
             failed = [f for f in friends if not overlay.results[f["friend_id"]].ok]
             if failed:
                 return self._snap_failed(failed, overlay)
+            cut_off = self._other_islands(overlay, [f["friend_id"] for f in friends])
+            if cut_off:
+                unreachable = cut_off
+                break
             adjacency = overlay.apply(region.adjacency())
             sources = {f["friend_id"]: overlay.results[f["friend_id"]].node_id for f in friends}
             try:
@@ -204,9 +208,31 @@ class PlaygroundService:
             return self._runs[run_id].result
         return None
 
-    def _regions(self, points: list[tuple[float, float]]):
-        """Region makers to try in turn: base buffer, larger buffer, the whole graph."""
+    def _other_islands(self, overlay: SnapOverlay, ids: list[str]) -> list[str]:
+        """Ids snapped onto a different road-network island than the largest group's.
+
+        Ties go to the island of the first id; empty when all share one island. A virtual
+        snap node takes the island of its split edge's from-node.
+        """
         g = self.graph
+        nodes = []
+        for fid in ids:
+            snap = overlay.results[fid]
+            nodes.append(snap.node_id if snap.node_id >= 0 else int(g.edge_from[snap.edge_id]))
+        comp = g.component_of(np.array(nodes, dtype=np.int64)).tolist()
+        main = max(dict.fromkeys(comp), key=comp.count)
+        return [fid for fid, c in zip(ids, comp) if c != main]
+
+    def _regions(self, points: list[tuple[float, float]]):
+        """Region makers to try in turn: base buffer, larger buffer, the whole graph.
+
+        Each region's bbox also covers both ends of every point's nearest edge (within
+        ``MAX_SNAP_M``), so a point near the middle of a long road keeps that road.
+        """
+        g = self.graph
+        points = list(points)
+        for lon, lat in list(points):
+            points.extend(g.nearest_edge_endpoints(lon, lat, MAX_SNAP_M))
         return [
             lambda: g.region_for_points(points, BASE_BUFFER_M),
             lambda: g.region_for_points(points, BASE_BUFFER_M * RETRY_FACTOR),
@@ -244,6 +270,8 @@ class PlaygroundService:
             failed = [e for e in ends if not overlay.results[e["friend_id"]].ok]
             if failed:
                 return self._snap_failed(failed, overlay)
+            if self._other_islands(overlay, list(ROUTE_NAMES)):
+                break
             adjacency = overlay.apply(region.adjacency())
             src_node = overlay.results["source"].node_id
             dst_node = overlay.results["target"].node_id

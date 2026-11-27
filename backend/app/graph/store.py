@@ -48,6 +48,28 @@ def expand_bbox(
     return (min_lon - dlon, lo_lat, max_lon + dlon, hi_lat)
 
 
+def _weak_components(n: int, u: np.ndarray, v: np.ndarray) -> np.ndarray:
+    """Weakly-connected component label per node position (the smallest position in it).
+
+    Vectorised union-find: hook each root onto the smaller root across every edge, then
+    compress paths fully; repeat until every edge joins two nodes with the same root.
+    """
+    parent = np.arange(n, dtype=np.int64)
+    u, v = np.asarray(u, dtype=np.int64), np.asarray(v, dtype=np.int64)
+    while True:
+        pu, pv = parent[u], parent[v]
+        split = pu != pv
+        if not split.any():
+            return parent
+        u, v, pu, pv = u[split], v[split], pu[split], pv[split]
+        np.minimum.at(parent, np.maximum(pu, pv), np.minimum(pu, pv))
+        while True:
+            grand = parent[parent]
+            if np.array_equal(grand, parent):
+                break
+            parent = grand
+
+
 class RoadGraph:
     """The whole cached graph: node/edge arrays, the edges frame and an STRtree."""
 
@@ -73,6 +95,9 @@ class RoadGraph:
         self.max_edge_id = int(edge_id[-1]) if len(edge_id) else -1
         # STRtree indices are positions in edge_geoms, which equal edge ids.
         self.tree = STRtree(self.edge_geoms)
+        self.node_component = _weak_components(
+            len(self.node_id), self.edge_from_pos, self.edge_to_pos
+        )
 
     @classmethod
     def load(cls, cache_dir: str | Path) -> RoadGraph:
@@ -97,6 +122,38 @@ class RoadGraph:
         if pos >= len(self.node_id) or self.node_id[pos] != node_id:
             raise KeyError(node_id)
         return float(self.lon[pos]), float(self.lat[pos])
+
+    def component_of(self, node_ids) -> np.ndarray:
+        """Weakly-connected component label of each real node id (equal label = same island)."""
+        return self.node_component[self._node_pos(np.asarray(node_ids, dtype=np.int64))]
+
+    def nearest_edge_endpoints(
+        self, lon: float, lat: float, max_m: float
+    ) -> list[tuple[float, float]]:
+        """From/to node coordinates of the edge(s) nearest to the point, within ``max_m``.
+
+        Distances are approximate (local equirectangular metres), so every edge within 1 %
+        + 2 m of the best is included. Empty when no edge lies within ``max_m``.
+        """
+        _, dlat = buffer_degrees(max_m, 0.0)
+        dlon, _ = buffer_degrees(max_m, min(abs(lat) + dlat, 89.0))
+        idx = self.tree.query(shapely.box(lon - dlon, lat - dlat, lon + dlon, lat + dlat))
+        if len(idx) == 0:
+            return []
+        kx = M_PER_DEG_LON_EQUATOR * max(math.cos(math.radians(lat)), 1e-9)
+        ky = M_PER_DEG_LAT_MIN
+
+        def scale(xy: np.ndarray) -> np.ndarray:
+            return (xy - (lon, lat)) * (kx, ky)
+
+        geoms = shapely.transform(self.edge_geoms[idx], scale)
+        d = shapely.distance(geoms, shapely.Point(0.0, 0.0))
+        best = float(d.min())
+        if best > max_m:
+            return []
+        near = idx[d <= best * 1.01 + 2.0]
+        pos = np.concatenate([self.edge_from_pos[near], self.edge_to_pos[near]])
+        return list(zip(self.lon[pos].tolist(), self.lat[pos].tolist()))
 
     def edge_geometry(self, edge_id: int) -> shapely.LineString:
         if not 0 <= edge_id <= self.max_edge_id:
