@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Player } from "./animation/player";
 import { usePlayer } from "./animation/usePlayer";
 import { getApi, type Api } from "./api/client";
-import { ApiError, NETWORK_MESSAGE, solveFailureMessage } from "./api/errors";
+import { ApiError, NETWORK_MESSAGE, runErrorMessage, solveFailureMessage } from "./api/errors";
 import FriendList from "./components/FriendList";
 import FriendStats from "./components/FriendStats";
 import PlaybackControls from "./components/PlaybackControls";
@@ -184,7 +184,8 @@ export default function App() {
 
   const onRunError = (token: number, e: unknown) => {
     if (token !== solveToken.current) return;
-    setError(e instanceof ApiError ? e.message : e instanceof Error ? `資料格式錯誤：${e.message}` : NETWORK_MESSAGE);
+    if (!(e instanceof ApiError)) console.error(e);
+    setError(runErrorMessage(e));
   };
 
   const onSolve = async () => {

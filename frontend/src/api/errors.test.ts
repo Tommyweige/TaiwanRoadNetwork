@@ -1,5 +1,35 @@
 import { describe, expect, it } from "vitest";
-import { NETWORK_MESSAGE, httpErrorMessage, solveFailureMessage } from "./errors";
+import {
+  ApiError,
+  NETWORK_MESSAGE,
+  UNEXPECTED_MESSAGE,
+  httpErrorMessage,
+  runErrorMessage,
+  solveFailureMessage,
+} from "./errors";
+
+describe("runErrorMessage", () => {
+  it("passes an ApiError's message through", () => {
+    expect(runErrorMessage(new ApiError("路網資料尚未載入"))).toBe("路網資料尚未載入");
+  });
+
+  it("hides a plain Error's text behind the fixed Chinese message", () => {
+    expect(runErrorMessage(new Error("bad magic"))).toBe(UNEXPECTED_MESSAGE);
+  });
+
+  it("hides a TypeError behind the fixed Chinese message", () => {
+    expect(runErrorMessage(new TypeError("x is undefined"))).toBe(UNEXPECTED_MESSAGE);
+  });
+
+  it("uses the fixed Chinese message for non-Error values", () => {
+    expect(runErrorMessage("oops")).toBe(UNEXPECTED_MESSAGE);
+    expect(runErrorMessage(undefined)).toBe(UNEXPECTED_MESSAGE);
+  });
+
+  it("has the fixed Chinese text", () => {
+    expect(UNEXPECTED_MESSAGE).toBe("資料讀取失敗，請重新整理頁面後再試一次");
+  });
+});
 
 describe("httpErrorMessage", () => {
   it("shows the server detail on 503", () => {
