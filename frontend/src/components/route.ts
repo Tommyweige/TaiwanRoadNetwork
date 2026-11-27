@@ -4,9 +4,9 @@ import type { RouteOk, RouteRequest, SolveOk } from "../types/api";
 export const SOURCE_ID = "route-source";
 export const TARGET_ID = "route-target";
 /** Start marker and route line (matches the backend route colour). */
-export const ROUTE_COLOR = "#7048e8";
+export const ROUTE_COLOR = "#00E5FF";
 /** End marker. */
-export const TARGET_COLOR = "#212529";
+export const TARGET_COLOR = "#F1F3F5";
 export const ENDPOINTS_FULL_MESSAGE = "起點和終點都放好了；要換位置請拖曳標記，或按「清除」";
 
 /** Must equal the backend playback friendId so the player can key by it. */
