@@ -3,7 +3,7 @@ import type { SolveOk } from "../types/api";
 import type { FriendPlayback } from "../types/playback";
 import type { Roads } from "../types/roads";
 import { buildLayers, prepareRun } from "./layers";
-import { meetingTitle } from "./routeGeometry";
+import { meetingTitle, trimPath } from "./routeGeometry";
 
 // 3 nodes, 2 edges: e0 = 0->1, e1 = 1->2
 const roads: Roads = {
@@ -161,7 +161,7 @@ describe("buildLayers search fade", () => {
   it("fades settled roads to near nothing once the routes are fully revealed", () => {
     const done = opacities(layers(true, 1), "tree-");
     expect(done).toHaveLength(2);
-    for (const o of done) expect(o).toBeLessThanOrEqual(0.08);
+    for (const o of done) expect(o).toBeLessThanOrEqual(0.12);
   });
 
   it("fades the trees steadily as the reveal grows", () => {
@@ -170,11 +170,14 @@ describe("buildLayers search fade", () => {
   });
 
   it("hides the frontiers once finished but not while playing", () => {
+    const visible = (all: Layers) => all.filter((l) => l.id.startsWith("frontier-")).map((l) => l.props.visible);
     for (const o of opacities(layers(false), "frontier-")) expect(o).toBeGreaterThan(0);
+    expect(visible(layers(false))).toEqual([true, true]);
     for (const reveal of [0, 0.5, 1]) {
       const done = opacities(layers(true, reveal), "frontier-");
       expect(done).toHaveLength(2);
       for (const o of done) expect(o).toBe(0);
+      expect(visible(layers(true, reveal))).toEqual([false, false]);
     }
   });
 });
@@ -200,5 +203,34 @@ describe("buildLayers labels", () => {
 
   it("keeps nearby places pickable under the id the tooltip relies on", () => {
     expect(props(layers(true, 0.5), "places").pickable).toBe(true);
+  });
+});
+
+describe("additive blending", () => {
+  // With source factor ONE, alpha and layer opacity are ignored: hidden or translucent glows still add full colour.
+  it("weights every additive layer by source alpha so opacity is respected", () => {
+    const all = layers(true, 1);
+    for (const id of ["frontier-a", "frontier-b", "route-glow", "meeting-glow"]) {
+      expect(props(all, id).parameters).toMatchObject({
+        blend: true,
+        blendColorOperation: "add",
+        blendColorSrcFactor: "src-alpha",
+        blendColorDstFactor: "one",
+        blendAlphaOperation: "add",
+        blendAlphaSrcFactor: "src-alpha",
+        blendAlphaDstFactor: "one",
+      });
+    }
+  });
+});
+
+describe("trimPath", () => {
+  it("treats a NaN fraction as 0 and returns only the start point", () => {
+    const path: [number, number][] = [
+      [0, 0],
+      [1, 0],
+      [2, 0],
+    ];
+    expect(trimPath(path, Number.NaN)).toEqual([[0, 0]]);
   });
 });

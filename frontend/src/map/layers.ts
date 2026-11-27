@@ -81,15 +81,18 @@ const filter2 = new DataFilterExtension({ filterSize: 2 });
 
 const FONT = '"Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif';
 
-/** Additive blending, so overlapping glows brighten instead of covering each other. */
+/**
+ * Additive blending, so overlapping glows brighten instead of covering each other.
+ * The source is weighted by its alpha (never ONE), so colour alpha and layer opacity still apply.
+ */
 const ADDITIVE = {
   blend: true,
   blendColorOperation: "add",
   blendColorSrcFactor: "src-alpha",
   blendColorDstFactor: "one",
   blendAlphaOperation: "add",
-  blendAlphaSrcFactor: "one",
-  blendAlphaDstFactor: "one-minus-src-alpha",
+  blendAlphaSrcFactor: "src-alpha",
+  blendAlphaDstFactor: "one",
   depthCompare: "always",
 } as const;
 
@@ -110,7 +113,7 @@ export interface SceneInput {
 /** Settled-tree opacity while the search plays. */
 export const TREE_OPACITY_PLAYING = 0.45;
 /** Settled-tree opacity once the routes are fully revealed: the city lit, then only the routes remain. */
-export const TREE_OPACITY_REVEALED = 0.06;
+export const TREE_OPACITY_REVEALED = 0.1;
 
 /** Tree opacity fades linearly with the route reveal once the run has finished. */
 export function treeOpacity(finished: boolean, reveal: number): number {
@@ -160,7 +163,8 @@ export function buildLayers({ run, result, stepOf, finished, reveal, endLabel }:
         parameters: ADDITIVE,
         extensions: [filter2],
         filterRange: frontierFilterRange(stepOf(f.friendId)),
-        // Empty once finished anyway; hidden so nothing flickers over the result.
+        // Hidden once finished so nothing glows over the result; the id stays so layer order is stable.
+        visible: !finished,
         opacity: finished ? 0 : 1,
       }),
     );
