@@ -9,6 +9,7 @@ import { formatMeters } from "../components/format";
 import type { NearbyPlace, SolveOk } from "../types/api";
 import { FriendMarkers } from "./friendMarkers";
 import { buildLayers, type PreparedRun } from "./layers";
+import { routeBounds } from "./routeGeometry";
 import { TAIWAN_CENTER, TAIWAN_ZOOM, osmStyle } from "./style";
 
 export interface MapRun {
@@ -157,20 +158,26 @@ export default function MapView({ markers, run, onMapClick, onMoveMarker, fitPad
       revealStart = null;
       reveal = 0;
     };
+    const fitTo = ([minLon, minLat, maxLon, maxLat]: [number, number, number, number], duration: number) =>
+      mapRef.current?.fitBounds(
+        [
+          [minLon, minLat],
+          [maxLon, maxLat],
+        ],
+        { padding: fitPaddingRef.current ?? DEFAULT_FIT_PADDING, maxZoom: 16, duration },
+      );
     const draw = () => {
       if (player.status !== "finished") cancelReveal();
-      else if (reveal < 1 && !frame) frame = requestAnimationFrame(tick);
+      else if (reveal < 1 && !frame) {
+        frame = requestAnimationFrame(tick);
+        // The search covered the whole region; the result is the routes, so frame those as they draw on.
+        if (reveal === 0) fitTo(routeBounds(result), 1200);
+      }
       render();
     };
+    // Region first, so a run that is already finished still ends framed on its routes.
+    fitTo(result.region_bbox, 600);
     draw();
-    const [minLon, minLat, maxLon, maxLat] = result.region_bbox;
-    mapRef.current?.fitBounds(
-      [
-        [minLon, minLat],
-        [maxLon, maxLat],
-      ],
-      { padding: fitPaddingRef.current ?? DEFAULT_FIT_PADDING, maxZoom: 16, duration: 600 },
-    );
     const unsubscribe = player.subscribe(draw);
     drawRef.current = draw;
     return () => {

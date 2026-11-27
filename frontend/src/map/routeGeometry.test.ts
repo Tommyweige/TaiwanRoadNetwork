@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { formatKm } from "../components/format";
 import type { FriendResult, SolveOk } from "../types/api";
-import { LABEL_AT, meetingTitle, routeLabels, trimPath, type LonLat } from "./routeGeometry";
+import { LABEL_AT, meetingTitle, routeBounds, routeLabels, trimPath, type LonLat } from "./routeGeometry";
 
 const straight: LonLat[] = [
   [0, 0],
@@ -108,8 +108,8 @@ function result(over: Partial<SolveOk> = {}): SolveOk {
 }
 
 describe("routeLabels", () => {
-  it("exports LABEL_AT = 0.7", () => {
-    expect(LABEL_AT).toBe(0.7);
+  it("exports LABEL_AT = 0.5", () => {
+    expect(LABEL_AT).toBe(0.5);
   });
 
   it("places one label per friend at LABEL_AT of the revealed route with name and distance", () => {
@@ -119,24 +119,24 @@ describe("routeLabels", () => {
     expect(a.friendId).toBe("a");
     expect(a.color).toBe("#ff0000");
     expect(a.text).toBe(`阿明 · ${formatKm(1234)}`);
-    // 0.7 * 0.5 = 0.35 of a length-2 path
-    expectPoint(a.position, [0.7, 0]);
+    // 0.5 * 0.5 = 0.25 of a length-2 path
+    expectPoint(a.position, [0.5, 0]);
     expect(b.friendId).toBe("b");
     expect(b.color).toBe("#00ff00");
     expect(b.text).toBe(`小華 · ${formatKm(500)}`);
-    expectPoint(b.position, [3.3, 0]);
+    expectPoint(b.position, [3.5, 0]);
   });
 
-  it("puts labels 70% along each route when fully revealed", () => {
+  it("puts labels halfway along each route when fully revealed (clear of the end pin on short routes)", () => {
     const labels = routeLabels(result(), 1);
-    expectPoint(labels[0]?.position, [1.4, 0]);
-    expectPoint(labels[1]?.position, [2.6, 0]);
+    expectPoint(labels[0]?.position, [1, 0]);
+    expectPoint(labels[1]?.position, [3, 0]);
   });
 
   it("clamps reveal above 1", () => {
     const labels = routeLabels(result(), 2);
-    expectPoint(labels[0]?.position, [1.4, 0]);
-    expectPoint(labels[1]?.position, [2.6, 0]);
+    expectPoint(labels[0]?.position, [1, 0]);
+    expectPoint(labels[1]?.position, [3, 0]);
   });
 
   it("spreads labels of routes sharing a meeting point apart from it and each other", () => {
@@ -188,5 +188,21 @@ describe("meetingTitle", () => {
     const r = result();
     r.meeting = { ...r.meeting, county: null, district: null };
     expect(meetingTitle(r)).toBe("集合點");
+  });
+});
+
+describe("routeBounds", () => {
+  it("covers every friend's whole route and the meeting point", () => {
+    const r = result({
+      friends: [
+        friend({ path: [[0, 1], [2, 0]] }),
+        friend({ friend_id: "b", path: [[4, -1], [2, 0]] }),
+      ],
+    });
+    expect(routeBounds(r)).toEqual([0, -1, 4, 1]);
+  });
+
+  it("is just the meeting point when no friend has a path", () => {
+    expect(routeBounds(result({ friends: [] }))).toEqual([2, 0, 2, 0]);
   });
 });

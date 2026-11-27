@@ -57,8 +57,8 @@ export function trimPath(path: LonLat[], fraction: number): LonLat[] {
   return out;
 }
 
-/** Fraction of the revealed route at which a friend's label sits (keeps labels off the meeting point). */
-export const LABEL_AT = 0.7;
+/** Fraction of the revealed route at which a friend's label sits: halfway keeps it clear of the end pin's label even on short routes. */
+export const LABEL_AT = 0.5;
 
 /** One label per friend, at LABEL_AT of its revealed route. Empty when reveal <= 0. */
 export function routeLabels(result: SolveOk, reveal: number): RouteLabel[] {
@@ -82,4 +82,19 @@ export function meetingTitle(result: SolveOk): string {
   if (place?.name) return place.name;
   const location = `${result.meeting.county ?? ""}${result.meeting.district ?? ""}`;
   return location !== "" ? location : "集合點";
+}
+
+/** [minLon, minLat, maxLon, maxLat] around every friend's full route and the meeting point. */
+export function routeBounds(result: SolveOk): [number, number, number, number] {
+  const { lon, lat } = result.meeting;
+  const box: [number, number, number, number] = [lon, lat, lon, lat];
+  for (const friend of result.friends) {
+    for (const [x, y] of friend.path) {
+      box[0] = Math.min(box[0], x);
+      box[1] = Math.min(box[1], y);
+      box[2] = Math.max(box[2], x);
+      box[3] = Math.max(box[3], y);
+    }
+  }
+  return box;
 }

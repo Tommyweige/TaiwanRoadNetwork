@@ -129,7 +129,7 @@ export function buildLayers({ run, result, stepOf, finished, reveal, endLabel }:
       id: "roads",
       data: run.roads,
       _pathType: "open",
-      getColor: [90, 110, 140, 90],
+      getColor: [90, 110, 140, 40],
       getWidth: 1,
       widthUnits: "pixels",
       widthMinPixels: 1,
