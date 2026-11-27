@@ -112,8 +112,8 @@ export interface SceneInput {
 
 /** Settled-tree opacity while the search plays. */
 export const TREE_OPACITY_PLAYING = 0.45;
-/** Settled-tree opacity once the routes are fully revealed. Several friends' trees cover the same streets, so even 0.1 stacks into a bright mesh on real data; 0.02 leaves a faint trace. */
-export const TREE_OPACITY_REVEALED = 0.02;
+/** Settled-tree opacity once the routes are fully revealed: none. Several friends' trees stack on the same streets and, at country zoom, hundreds of thousands of segments share each pixel, so any faint opacity still saturates into a solid sheet. */
+export const TREE_OPACITY_REVEALED = 0;
 
 /** Tree opacity fades linearly with the route reveal once the run has finished. */
 export function treeOpacity(finished: boolean, reveal: number): number {
@@ -149,6 +149,7 @@ export function buildLayers({ run, result, stepOf, finished, reveal, endLabel }:
         extensions: [filter1],
         filterRange: treeFilterRange(stepOf(f.friendId)),
         opacity: treeOpacity(finished, reveal),
+        visible: treeOpacity(finished, reveal) > 0,
       }),
     );
   }

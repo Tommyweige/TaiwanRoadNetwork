@@ -158,10 +158,20 @@ describe("buildLayers search fade", () => {
     expect(opacities(layers(true, 0), "tree-")).toEqual(playing);
   });
 
-  it("fades settled roads to near nothing once the routes are fully revealed", () => {
-    const done = opacities(layers(true, 1), "tree-");
-    expect(done).toHaveLength(2);
-    for (const o of done) expect(o).toBeLessThanOrEqual(0.03);
+  it("removes settled roads once the routes are fully revealed (stacked trees saturate at low zoom)", () => {
+    const trees = layers(true, 1).filter((l) => l.id.startsWith("tree-"));
+    expect(trees).toHaveLength(2);
+    for (const t of trees) {
+      expect(t.props.opacity).toBe(0);
+      expect(t.props.visible).toBe(false);
+    }
+  });
+
+  it("keeps the trees visible while they fade", () => {
+    for (const reveal of [0, 0.5]) {
+      const trees = layers(true, reveal).filter((l) => l.id.startsWith("tree-"));
+      for (const t of trees) expect(t.props.visible).toBe(true);
+    }
   });
 
   it("fades the trees steadily as the reveal grows", () => {
