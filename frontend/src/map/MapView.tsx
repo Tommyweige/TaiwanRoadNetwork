@@ -15,27 +15,30 @@ export interface MapRun {
   result: SolveOk;
   prepared: PreparedRun;
   player: Player;
+  /** Label on the end marker; undefined shows 「集合點」. */
+  endLabel?: string;
 }
 
 interface Props {
-  friends: Friend[];
+  /** Draggable markers to show (friends, or route endpoints). */
+  markers: Friend[];
   run: MapRun | null;
-  onAddFriend: (lng: number, lat: number) => void;
-  onMoveFriend: (id: string, lng: number, lat: number) => void;
+  onMapClick: (lng: number, lat: number) => void;
+  onMoveMarker: (id: string, lng: number, lat: number) => void;
 }
 
 function placeText(p: NearbyPlace): string {
   return `${p.name}（${p.category}，${formatMeters(p.distance_m)}）`;
 }
 
-export default function MapView({ friends, run, onAddFriend, onMoveFriend }: Props) {
+export default function MapView({ markers, run, onMapClick, onMoveMarker }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const overlayRef = useRef<MapLibreOverlay | null>(null);
   const markersRef = useRef<FriendMarkers | null>(null);
   const popupRef = useRef<maplibregl.Popup | null>(null);
-  const addRef = useRef(onAddFriend);
-  addRef.current = onAddFriend;
+  const clickRef = useRef(onMapClick);
+  clickRef.current = onMapClick;
 
   // Create the map once.
   useEffect(() => {
@@ -65,12 +68,12 @@ export default function MapView({ friends, run, onAddFriend, onMoveFriend }: Pro
     map.on("click", (e: maplibregl.MapMouseEvent) => {
       const picked = overlay.pickObject({ x: e.point.x, y: e.point.y, radius: 4 });
       if (picked?.layer?.id === "places") return;
-      addRef.current(e.lngLat.lng, e.lngLat.lat);
+      clickRef.current(e.lngLat.lng, e.lngLat.lat);
     });
     mapRef.current = map;
     overlayRef.current = overlay;
     popupRef.current = popup;
-    markersRef.current = new FriendMarkers(map, onMoveFriend);
+    markersRef.current = new FriendMarkers(map, onMoveMarker);
     return () => {
       markersRef.current?.destroy();
       markersRef.current = null;
@@ -78,16 +81,16 @@ export default function MapView({ friends, run, onAddFriend, onMoveFriend }: Pro
       mapRef.current = null;
       map.remove();
     };
-    // Created once; onMoveFriend is kept current by the effect below.
+    // Created once; onMoveMarker is kept current by the effect below.
   }, []);
 
   useEffect(() => {
-    markersRef.current?.setMoveHandler(onMoveFriend);
-  }, [onMoveFriend]);
+    markersRef.current?.setMoveHandler(onMoveMarker);
+  }, [onMoveMarker]);
 
   useEffect(() => {
-    markersRef.current?.sync(friends);
-  }, [friends]);
+    markersRef.current?.sync(markers);
+  }, [markers]);
 
   // Redraw deck layers on every player change (each frame while playing).
   useEffect(() => {
@@ -106,6 +109,7 @@ export default function MapView({ friends, run, onAddFriend, onMoveFriend }: Pro
           result,
           stepOf: (id) => player.currentStep(id),
           finished: player.status === "finished",
+          endLabel: run.endLabel,
         }),
       });
     draw();
