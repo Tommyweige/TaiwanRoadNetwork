@@ -161,7 +161,7 @@ describe("buildLayers search fade", () => {
   it("fades settled roads to near nothing once the routes are fully revealed", () => {
     const done = opacities(layers(true, 1), "tree-");
     expect(done).toHaveLength(2);
-    for (const o of done) expect(o).toBeLessThanOrEqual(0.12);
+    for (const o of done) expect(o).toBeLessThanOrEqual(0.03);
   });
 
   it("fades the trees steadily as the reveal grows", () => {

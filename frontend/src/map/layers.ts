@@ -112,8 +112,8 @@ export interface SceneInput {
 
 /** Settled-tree opacity while the search plays. */
 export const TREE_OPACITY_PLAYING = 0.45;
-/** Settled-tree opacity once the routes are fully revealed: the city lit, then only the routes remain. */
-export const TREE_OPACITY_REVEALED = 0.1;
+/** Settled-tree opacity once the routes are fully revealed. Several friends' trees cover the same streets, so even 0.1 stacks into a bright mesh on real data; 0.02 leaves a faint trace. */
+export const TREE_OPACITY_REVEALED = 0.02;
 
 /** Tree opacity fades linearly with the route reveal once the run has finished. */
 export function treeOpacity(finished: boolean, reveal: number): number {
