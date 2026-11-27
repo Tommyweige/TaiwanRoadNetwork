@@ -5,6 +5,7 @@
  * - A friend whose name contains 「孤島」 makes the solve unreachable.
  */
 import type { Api } from "../api/client";
+import { toPlayback, toRoads } from "../api/convert";
 import type {
   FriendPlaybackJson,
   GraphStatus,
@@ -269,13 +270,13 @@ export const mockApi: Api = {
   solve,
   async roads() {
     await delay(100);
-    return roadsJson();
+    return toRoads(roadsJson());
   },
   async playback(runId) {
     await delay(100);
     const pb = runs.get(runId);
     if (!pb) throw new Error(`unknown run ${runId}`);
-    return pb;
+    return toPlayback(pb);
   },
   async graphStatus(): Promise<GraphStatus> {
     return {

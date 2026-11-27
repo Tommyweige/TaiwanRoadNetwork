@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Player } from "./animation/player";
 import { usePlayer } from "./animation/usePlayer";
 import { getApi } from "./api/client";
-import { toPlayback, toRoads } from "./api/convert";
 import { ApiError, NETWORK_MESSAGE, solveFailureMessage } from "./api/errors";
 import FriendList from "./components/FriendList";
 import FriendStats from "./components/FriendStats";
@@ -109,10 +108,8 @@ export default function App() {
         setError(solveFailureMessage(res));
         return;
       }
-      const [roadsJson, playbackJson] = await Promise.all([api.roads(res.run_id), api.playback(res.run_id)]);
+      const [roads, playback] = await Promise.all([api.roads(res.run_id), api.playback(res.run_id)]);
       if (token !== solveToken.current) return;
-      const roads = toRoads(roadsJson);
-      const playback = toPlayback(playbackJson);
       const player = new Player(playback, durationS * 1000);
       setRun({ result: res, prepared: prepareRun(roads, playback), player });
       player.play(performance.now());

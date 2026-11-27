@@ -1,25 +1,47 @@
-import type { GraphStatus, PlaybackJson, RoadsJson, SolveRequest, SolveResponse } from "../types/api";
+import type { GraphStatus, SolveRequest, SolveResponse } from "../types/api";
+import type { FriendPlayback } from "../types/playback";
+import type { Roads } from "../types/roads";
+import { playbackFromBundle, roadsFromBundle } from "./bundle";
 import { ApiError, NETWORK_MESSAGE, httpErrorMessage } from "./errors";
 
 export interface Api {
   solve(req: SolveRequest): Promise<SolveResponse>;
-  roads(runId: string): Promise<RoadsJson>;
-  playback(runId: string): Promise<PlaybackJson>;
+  roads(runId: string): Promise<Roads>;
+  playback(runId: string): Promise<FriendPlayback[]>;
   graphStatus(): Promise<GraphStatus>;
 }
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  let res: Response;
+async function send(url: string, init?: RequestInit): Promise<Response> {
   try {
-    res = await fetch(url, init);
+    return await fetch(url, init);
   } catch {
     throw new ApiError(NETWORK_MESSAGE);
   }
+}
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await send(url, init);
   const body: unknown = await res.json().catch(() => null);
   if (!res.ok) throw new ApiError(httpErrorMessage(res.status, body));
   if (body === null) throw new ApiError(NETWORK_MESSAGE);
   return body as T;
 }
+
+/** Fetches an array bundle (`.bin`); error responses are still JSON. */
+async function requestBinary(url: string): Promise<ArrayBuffer> {
+  const res = await send(url);
+  if (!res.ok) {
+    const body: unknown = await res.json().catch(() => null);
+    throw new ApiError(httpErrorMessage(res.status, body));
+  }
+  try {
+    return await res.arrayBuffer();
+  } catch {
+    throw new ApiError(NETWORK_MESSAGE);
+  }
+}
+
+const runUrl = (runId: string, file: string) => `/api/runs/${encodeURIComponent(runId)}/${file}`;
 
 export const httpApi: Api = {
   solve: (req) =>
@@ -28,8 +50,8 @@ export const httpApi: Api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(req),
     }),
-  roads: (runId) => request<RoadsJson>(`/api/runs/${encodeURIComponent(runId)}/roads`),
-  playback: (runId) => request<PlaybackJson>(`/api/runs/${encodeURIComponent(runId)}/playback`),
+  roads: async (runId) => roadsFromBundle(await requestBinary(runUrl(runId, "roads.bin"))),
+  playback: async (runId) => playbackFromBundle(await requestBinary(runUrl(runId, "playback.bin"))),
   graphStatus: () => request<GraphStatus>("/api/graph/status"),
 };
 
