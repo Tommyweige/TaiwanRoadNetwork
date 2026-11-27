@@ -565,7 +565,7 @@ def test_route_run_serves_result_roads_playback_and_events(client):
     arrays, meta = _get_bin(client, f"/api/runs/{run}/playback.bin")
     assert meta == {
         "kind": "playback",
-        "friends": [{"friendId": "source", "color": "#7048e8", "stepCount": p["stepCount"]}],
+        "friends": [{"friendId": "source", "color": "#00E5FF", "stepCount": p["stepCount"]}],
     }
     assert arrays["0.settleNode"].tolist() == p["settleNode"]
 

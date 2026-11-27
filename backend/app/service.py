@@ -57,7 +57,7 @@ DATA_SOURCE = "OpenStreetMap 台灣"
 NOTES = ["未考慮轉彎限制", "結果只限分析區域內"]
 CACHE_FILES = ("nodes.parquet", "edges.parquet", "admin_areas.parquet", "places.parquet",
                "meta.json")
-ROUTE_COLOR = "#7048e8"
+ROUTE_COLOR = "#00E5FF"
 ROUTE_NAMES = {"source": "起點", "target": "終點"}
 PREPROCESS_HINT = "尚未載入道路資料，請先執行 python -u scripts/preprocess_osm.py 建立快取"
 

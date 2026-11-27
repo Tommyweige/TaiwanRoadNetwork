@@ -311,7 +311,7 @@ async function route(req: RouteRequest): Promise<RouteResponse> {
 
   runCounter++;
   const runId = `mock-${runCounter}`;
-  runs.set(runId, { friends: [{ friendId: "source", color: "#7048e8", ...search.playback }] });
+  runs.set(runId, { friends: [{ friendId: "source", color: "#00E5FF", ...search.playback }] });
 
   const endpoint = (e: (typeof ends)[0]) => ({
     snapped_lon: grid.lon[e.node]!,
