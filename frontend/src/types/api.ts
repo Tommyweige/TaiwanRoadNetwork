@@ -75,6 +75,46 @@ export interface SolveUnreachable {
 
 export type SolveResponse = SolveOk | SolveSnapFailed | SolveUnreachable;
 
+export interface LatLng {
+  lat: number;
+  lng: number;
+}
+
+export interface RouteRequest {
+  source: LatLng;
+  target: LatLng;
+}
+
+export interface RouteEndpoint {
+  snapped_lon: number;
+  snapped_lat: number;
+  snap_distance_m: number;
+}
+
+export interface RouteOk {
+  status: "ok";
+  run_id: string;
+  kind: "route";
+  region_bbox: [number, number, number, number];
+  source: RouteEndpoint;
+  target: RouteEndpoint;
+  distance_m: number;
+  path: [number, number][];
+  visited_nodes: number;
+  explored_edges: number;
+  execution_time_ms: number;
+  notes: string[];
+}
+
+export interface RouteUnreachable {
+  status: "unreachable";
+  friend_ids: string[];
+  message: string;
+}
+
+/** snap_failed reuses SolveSnapFailed with friend_id "source"/"target" (「起點」/「終點」). */
+export type RouteResponse = RouteOk | SolveSnapFailed | RouteUnreachable;
+
 export interface RoadsJson {
   nodes: { lon: number[]; lat: number[] };
   edges: {
