@@ -1,0 +1,43 @@
+import type { Player } from "../animation/player";
+
+const TOGGLE_LABEL = { idle: "播放", playing: "暫停", paused: "繼續", finished: "播放" } as const;
+
+export default function PlaybackControls({ player }: { player: Player }) {
+  const toggle = () => {
+    const now = performance.now();
+    if (player.status === "playing") player.pause(now);
+    else player.play(now);
+  };
+  const pct = Math.round(player.progress * 1000) / 10;
+  return (
+    <div className="playback">
+      <div className="buttons">
+        <button type="button" className="primary" onClick={toggle}>
+          {TOGGLE_LABEL[player.status]}
+        </button>
+        <button type="button" onClick={() => player.stepBackward()}>
+          上一步
+        </button>
+        <button type="button" onClick={() => player.stepForward()}>
+          下一步
+        </button>
+        <button type="button" onClick={() => player.restart()}>
+          重播
+        </button>
+        <button type="button" onClick={() => player.skipToEnd()}>
+          跳到結果
+        </button>
+      </div>
+      <div
+        className="progress"
+        role="progressbar"
+        aria-label="播放進度"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={pct}
+      >
+        <div className="bar" style={{ width: `${pct}%` }} />
+      </div>
+    </div>
+  );
+}

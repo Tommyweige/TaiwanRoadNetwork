@@ -1,0 +1,112 @@
+/** Wire types for the backend HTTP API (JSON as received). */
+
+export type Objective = "min_sum" | "minimax";
+
+export interface FriendInput {
+  friend_id: string;
+  name: string;
+  lat: number;
+  lng: number;
+  color: string;
+}
+
+export interface SolveRequest {
+  friends: FriendInput[];
+  objective: Objective;
+}
+
+export interface MeetingPoint {
+  node_id: number;
+  lon: number;
+  lat: number;
+  county: string | null;
+  district: string | null;
+}
+
+export interface FriendResult {
+  friend_id: string;
+  name: string;
+  color: string;
+  snapped_lon: number;
+  snapped_lat: number;
+  snap_distance_m: number;
+  distance_m: number;
+  path: [number, number][];
+  visited_nodes: number;
+  explored_edges: number;
+  execution_time_ms: number;
+}
+
+export interface NearbyPlace {
+  place_id: string | number;
+  name: string;
+  /** Already Traditional Chinese (餐廳, 咖啡店, ...). */
+  category: string;
+  lon: number;
+  lat: number;
+  distance_m: number;
+}
+
+export interface SolveOk {
+  status: "ok";
+  run_id: string;
+  objective: Objective;
+  region_bbox: [number, number, number, number];
+  meeting: MeetingPoint;
+  total_distance_m: number;
+  max_distance_m: number;
+  tie_note: string;
+  friends: FriendResult[];
+  nearby_places: NearbyPlace[];
+  notes: string[];
+}
+
+export interface SolveSnapFailed {
+  status: "snap_failed";
+  friends: { friend_id: string; name: string; reason: string; snap_distance_m: number | null }[];
+  message: string;
+}
+
+export interface SolveUnreachable {
+  status: "unreachable";
+  friend_ids: string[];
+  message: string;
+}
+
+export type SolveResponse = SolveOk | SolveSnapFailed | SolveUnreachable;
+
+export interface RoadsJson {
+  nodes: { lon: number[]; lat: number[] };
+  edges: {
+    from_index: number[];
+    to_index: number[];
+    /** n_edges + 1 cumulative offsets, counted in [lon, lat] pairs. */
+    coord_offsets: number[];
+    /** Flat lon, lat, lon, lat, ... */
+    coords: number[];
+  };
+}
+
+export interface FriendPlaybackJson {
+  friendId: string;
+  color: string;
+  stepCount: number;
+  settleNode: number[];
+  settleStep: number[];
+  settleDist: number[];
+  settlePredEdge: number[];
+  discoverNode: number[];
+  discoverStep: number[];
+}
+
+export interface PlaybackJson {
+  friends: FriendPlaybackJson[];
+}
+
+export interface GraphStatus {
+  loaded: boolean;
+  data_source: string | null;
+  data_version: string | null;
+  node_count: number;
+  edge_count: number;
+}
