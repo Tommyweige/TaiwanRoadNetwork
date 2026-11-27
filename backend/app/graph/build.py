@@ -26,6 +26,7 @@ ONEWAY_FORWARD = frozenset({"yes", "true", "1"})
 ONEWAY_DROP = frozenset({"reversible", "alternating"})
 IMPLIED_ONEWAY_JUNCTION = frozenset({"roundabout", "circular"})
 IMPLIED_ONEWAY_HIGHWAY = frozenset({"motorway", "motorway_link"})
+EXCLUDED_SERVICE = frozenset({"parking_aisle", "drive-through"})
 
 _GEOD = Geod(ellps="WGS84")
 
@@ -53,6 +54,7 @@ def _filter_and_orient(edges: gpd.GeoDataFrame) -> pd.DataFrame:
     keep &= ~_tag(edges, "access").isin(BLOCKED_ACCESS)
     keep &= ~_tag(edges, "motor_vehicle").isin(BLOCKED_MOTOR)
     keep &= ~_tag(edges, "motorcar").isin(BLOCKED_MOTOR)
+    keep &= ~((highway == "service") & _tag(edges, "service").isin(EXCLUDED_SERVICE))
 
     oneway_tag = _tag(edges, "oneway")
     keep &= ~oneway_tag.isin(ONEWAY_DROP)
@@ -201,6 +203,15 @@ def build_graph(edges: gpd.GeoDataFrame) -> tuple[pd.DataFrame, gpd.GeoDataFrame
     return _assemble(chains, segs, coords, starts, stops, seg_len)
 
 
+def _number_edges(edges: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    """Sort edges deterministically and assign edge_id 0..n-1 (needs a first_way column)."""
+    out = edges.sort_values(
+        ["from_node", "to_node", "length_m", "first_way"], kind="stable"
+    ).reset_index(drop=True)
+    out.insert(0, "edge_id", np.arange(len(out), dtype=np.int64))
+    return out[EDGE_COLUMNS]
+
+
 def _assemble(chains, segs, coords, starts, stops, seg_len):
     oneway_arr = segs["oneway"].to_numpy()
     highway_arr = segs["highway"].to_numpy()
@@ -270,11 +281,7 @@ def _assemble(chains, segs, coords, starts, stops, seg_len):
         geometry=geoms,
         crs="EPSG:4326",
     )
-    out = out.sort_values(
-        ["from_node", "to_node", "length_m", "first_way"], kind="stable"
-    ).reset_index(drop=True)
-    out.insert(0, "edge_id", np.arange(len(out), dtype=np.int64))
-    out = out[EDGE_COLUMNS]
+    out = _number_edges(out)
 
     # Node coordinates come from edge endpoints (start for sources, end for sink-only nodes).
     line_geoms = out.geometry.to_numpy()
@@ -294,3 +301,43 @@ def _assemble(chains, segs, coords, starts, stops, seg_len):
     )
     nodes["node_id"] = nodes["node_id"].astype(np.int64)
     return nodes, out
+
+
+def prune_to_strong_cores(
+    nodes: pd.DataFrame, edges: gpd.GeoDataFrame
+) -> tuple[pd.DataFrame, gpd.GeoDataFrame]:
+    """Keep only the largest strongly connected component of each weak component.
+
+    Weak components are islands (本島、澎湖、金門 ...); none is dropped. Inside each, nodes
+    that cannot both reach and be reached from the core (one-way dead ends, sources, sinks)
+    are removed with every edge touching them. Ties go to the core holding the smallest
+    node id. Edge ids are renumbered with build_graph's sort rule.
+    """
+    import networkx as nx
+
+    if len(edges) == 0:
+        return nodes.copy(), edges.copy()
+
+    g = nx.DiGraph()
+    g.add_nodes_from(nodes["node_id"].tolist())
+    g.add_edges_from(zip(edges["from_node"].tolist(), edges["to_node"].tolist()))
+
+    weak_of: dict[int, int] = {}
+    for i, comp in enumerate(nx.weakly_connected_components(g)):
+        for n in comp:
+            weak_of[n] = i
+    best: dict[int, tuple[int, int, set]] = {}
+    for comp in nx.strongly_connected_components(g):
+        any_node = next(iter(comp))
+        w = weak_of[any_node]
+        key = (len(comp), -min(comp))
+        if w not in best or key > best[w][:2]:
+            best[w] = (*key, comp)
+    keep = set().union(*(c for _, _, c in best.values()))
+
+    node_mask = nodes["node_id"].isin(keep)
+    edge_mask = edges["from_node"].isin(keep) & edges["to_node"].isin(keep)
+    kept_nodes = nodes[node_mask].sort_values("node_id").reset_index(drop=True)
+    kept_edges = edges[edge_mask].drop(columns="edge_id")
+    kept_edges["first_way"] = [int(w[0]) for w in kept_edges["way_ids"]]
+    return kept_nodes, _number_edges(kept_edges)
