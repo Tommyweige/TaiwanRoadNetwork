@@ -14,8 +14,8 @@
   --line-soft: rgba(255, 255, 255, 0.08);
   --text: #e8eaf2;
   --muted: #9aa0b4;
-  --accent: #00e5ff;
-  --accent-text: #041016;
+  --accent: #0a84ff;
+  --accent-text: #ffffff;
   --warn: #ffc857;
   --error: #ff8a9b;
   --error-bg: rgba(255, 77, 109, 0.14);
@@ -31,8 +31,8 @@ body,
 }
 
 body {
-  font-family: "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", system-ui, sans-serif;
-  font-size: 14px;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif;
+  font-size: 0.875rem;
   color: var(--text);
   background: #07090f;
 }
@@ -67,15 +67,15 @@ body {
 }
 
 h1 {
-  font-size: 18px;
+  font-size: 1.125rem;
   margin: 0 0 4px;
 }
 h2 {
-  font-size: 15px;
+  font-size: 0.9375rem;
   margin: 14px 0 6px;
 }
 h3 {
-  font-size: 14px;
+  font-size: 0.875rem;
   margin: 12px 0 4px;
 }
 p {
@@ -87,11 +87,11 @@ p {
   color: var(--muted);
 }
 .small {
-  font-size: 14px;
+  font-size: 0.875rem;
   margin-top: 16px;
 }
 .hint {
-  font-size: 14px;
+  font-size: 0.875rem;
   color: var(--muted);
 }
 .warn {
@@ -105,7 +105,7 @@ p {
   padding: 6px 8px;
 }
 .note {
-  font-size: 14px;
+  font-size: 0.875rem;
   color: var(--muted);
 }
 
@@ -144,7 +144,7 @@ button.primary {
   font-weight: 700;
 }
 button.primary:hover:not(:disabled) {
-  background: #5ff0ff;
+  background: #409cff;
 }
 button.primary:disabled {
   background: transparent;
@@ -269,7 +269,7 @@ input {
 }
 .speed-label {
   flex: 0 0 auto;
-  font-size: 12px;
+  font-size: 0.8125rem;
   color: var(--muted);
 }
 .speed .toggle {
@@ -323,7 +323,7 @@ input {
   overflow-wrap: anywhere;
 }
 .search-results__hint {
-  font-size: 12px;
+  font-size: 0.8125rem;
   color: var(--muted);
 }
 
@@ -346,7 +346,7 @@ input {
   flex: 0 0 auto;
   min-width: 36px;
   padding: 6px 4px;
-  font-size: 18px;
+  font-size: 1.125rem;
   line-height: 1;
 }
 .progress {
@@ -372,7 +372,7 @@ input {
 }
 
 .result .place {
-  font-size: 16px;
+  font-size: 1rem;
   font-weight: 600;
 }
 .result dl {
@@ -421,7 +421,7 @@ input {
 .maplibregl-ctrl.maplibregl-ctrl-attrib {
   background: rgba(7, 9, 15, 0.7);
   color: var(--muted);
-  font-size: 11px;
+  font-size: 0.8125rem;
 }
 .maplibregl-ctrl-attrib a {
   color: #c8ccda;
@@ -553,7 +553,7 @@ input {
   margin: 4px 0;
 }
 .result-card .ranked .tag {
-  font-size: 12px;
+  font-size: 0.8125rem;
   line-height: 1.4;
   padding: 1px 6px;
   border-radius: 999px;

@@ -26,6 +26,7 @@ const mapState = vi.hoisted(() => ({
     onConfirmPending?: () => void;
     markerWarnings?: Record<string, string>;
     camera?: { event: "search-pick" | "tab-switched"; seq: number } | null;
+    fitPadding?: { top: number; right: number; bottom: number; left: number };
   },
 }));
 
@@ -430,22 +431,22 @@ describe("App", () => {
     expect(mapState.props?.markerWarnings?.[DESTINATION_ID]).toBe(warning);
   });
 
-  it("shows the plain-language subtitle under the title", () => {
+  it("does not show the page title or subtitle on desktop", () => {
     render(<App />);
 
-    const header = screen.getByRole("heading", { name: "台灣道路演算法遊樂場" }).closest("header");
-    expect(header?.querySelector("p.muted")?.textContent).toBe("找出大家最好會合的地方，或看兩點之間怎麼走。");
+    expect(screen.queryByRole("heading", { name: "台灣道路演算法遊樂場" })).toBeNull();
+    expect(screen.queryByText("找出大家最好會合的地方，或看兩點之間怎麼走。")).toBeNull();
   });
 
-  it("puts the loaded road count at the end of the panel, not in the header", async () => {
+  it("puts the loaded road count in the inspector footnote", async () => {
     render(<App />);
 
     const note = await screen.findByText("道路資料：1 個路口");
     expect(note.className).toBe("note");
     expect(note.parentElement?.lastElementChild).toBe(note);
-    const header = screen.getByRole("heading", { name: "台灣道路演算法遊樂場" }).closest("header");
-    expect(header?.textContent ?? "").not.toContain("個路口");
+    expect(screen.queryByRole("heading", { name: "台灣道路演算法遊樂場" })).toBeNull();
     expect(screen.getAllByText("道路資料：1 個路口")).toHaveLength(1);
+    expect(screen.getByRole("complementary", { name: "控制面板" }).contains(note)).toBe(true);
   });
 
   it("sets the camera request to search-pick with a higher seq when a place is picked", async () => {
@@ -487,6 +488,25 @@ describe("App", () => {
     const seq = mapState.props?.camera?.seq;
     await user.click(screen.getByRole("tab", { name: "A→B 路線" }));
     expect(mapState.props?.camera?.seq).toBe(seq);
+  });
+
+  it("puts modes and search in a toolbar and the rest in the inspector", async () => {
+    render(<App />);
+
+    const toolbar = screen.getByRole("toolbar", { name: "工具列" });
+    expect(toolbar.contains(screen.getByRole("tab", { name: "找集合點" }))).toBe(true);
+    expect(toolbar.contains(screen.getByRole("searchbox", { name: "搜尋地點或地址" }))).toBe(true);
+
+    const inspector = screen.getByRole("complementary", { name: "控制面板" });
+    expect(inspector.contains(screen.getByRole("heading", { name: /^朋友（/ }))).toBe(true);
+    expect(inspector.contains(await screen.findByText("道路資料：1 個路口"))).toBe(true);
+    expect(toolbar.contains(screen.getByRole("heading", { name: /^朋友（/ }))).toBe(false);
+    expect(screen.queryByRole("heading", { name: "台灣道路演算法遊樂場" })).toBeNull();
+  });
+
+  it("pads a fitted run clear of the toolbar and the inspector", () => {
+    render(<App />);
+    expect(mapState.props?.fitPadding).toEqual({ top: 96, bottom: 48, left: 48, right: 392 });
   });
 
   it("shows the network message when the backend is unreachable", async () => {

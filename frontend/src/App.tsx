@@ -20,7 +20,7 @@ import {
   toChecks,
   warningSummary,
 } from "./components/checks";
-import { sheetReducer, type SheetSize } from "./components/sheet";
+import { sheetReducer } from "./components/sheet";
 import SpeedPicker from "./components/SpeedPicker";
 import {
   DESTINATION_COLOR,
@@ -41,8 +41,11 @@ import {
   toRouteRequest,
 } from "./components/route";
 import { initialSession, sessionReducer, type Mode } from "./components/session";
+import DesktopChrome from "./chrome/DesktopChrome";
+import { fitPadding } from "./chrome/fitPadding";
+import { graphStatusText, type ChromeModel } from "./chrome/model";
 import { prepareRun } from "./map/layers";
-import MapView, { type CameraRequest, type FitPadding, type MapRun } from "./map/MapView";
+import MapView, { type CameraRequest, type MapRun } from "./map/MapView";
 import { meetingTitle } from "./map/routeGeometry";
 import type { GraphStatus, Objective, RouteOk, SnapCheckResult, SolveOk, ViewBox } from "./types/api";
 import "./styles.css";
@@ -58,14 +61,6 @@ function objectiveLabel(objective: Objective): string {
 }
 
 const PHONE_QUERY = "(max-width: 767px)";
-
-/** Fit padding clearing the bottom sheet at its current size (phone); read when a run is fitted. */
-function phoneFitPadding(size: SheetSize): FitPadding {
-  const bottom = size === "collapsed" ? 100 : Math.round(window.innerHeight * 0.45) + 16;
-  return { top: 72, bottom, left: 56, right: 56 };
-}
-/** Fit padding clearing the floating card (desktop). */
-const DESKTOP_FIT_PADDING: FitPadding = { top: 40, bottom: 40, left: 384, right: 40 };
 
 function matchesPhone(): boolean {
   return typeof window !== "undefined" && window.matchMedia(PHONE_QUERY).matches;
@@ -469,6 +464,68 @@ export default function App() {
               ? `到指定地點 · ${friends.length} 人`
               : `找集合點 · ${friends.length} 位朋友`;
 
+  const compareText = session.meeting.previous
+    ? `改用「${objectiveLabel(session.meeting.previous.objective)}」時：總距離 ${formatKm(session.meeting.previous.total_distance_m)}，最遠那位 ${formatKm(session.meeting.previous.max_distance_m)}`
+    : null;
+
+  const model: ChromeModel = {
+    mode,
+    onMode,
+    graphText: graphStatusText(graph),
+    searchNote,
+    onSearchPick,
+    getViewbox: () => viewboxRef.current?.() ?? null,
+    points: {
+      hasDestination: destination !== null,
+      hasSource: endpoints.source !== null,
+      hasTarget: endpoints.target !== null,
+      friendCount: friends.length,
+    },
+    stale: active.stale,
+    solving,
+    canRecalculate,
+    onRecalculate,
+    run,
+    shownResult,
+    routeResult,
+    finished,
+    isRoute,
+    isFixed,
+    objective,
+    onObjective,
+    compareText,
+    resultRef,
+    friends,
+    onRename,
+    onRemove,
+    warnings,
+    notice,
+    undo:
+      lastRemoved !== null && (mode === "meeting" || mode === "fixed")
+        ? { name: lastRemoved.friend.name || "這位", onUndo: () => dispatch({ type: "undoRemove", tab: mode }) }
+        : null,
+    summaryLine,
+    error,
+    destination,
+    onResetDestination,
+    endpoints,
+    onClearEndpoints,
+    onSwap: () => dispatch({ type: "swapEndpoints" }),
+    speed,
+    onSpeed,
+    canSolve: !tooFew,
+    onSolve: () => void onSolve(),
+    canFixed: toFixedSolveRequest(friends, destination) !== null,
+    onFixedSolve: () => void onFixedSolve(),
+    canRoute: toRouteRequest(endpoints) !== null,
+    onRoute: () => void onRoute(),
+    showOneMoreHint: mode === "meeting" && friends.length === 1,
+    onSkipToEnd: () => resultRef.current?.scrollIntoView({ block: "start", behavior: "smooth" }),
+    summary,
+    sheetSize,
+    onSheet: dispatchSheet,
+  };
+
   const panel = (
     <>
       <header>
@@ -689,7 +746,7 @@ export default function App() {
         run={run}
         onMapClick={isRoute ? onPlaceEndpoint : isFixed ? onFixedMapClick : onAddFriend}
         onMoveMarker={isRoute ? onMoveEndpoint : isFixed ? onFixedMove : onMoveFriend}
-        fitPadding={isPhone ? phoneFitPadding(sheetSize) : DESKTOP_FIT_PADDING}
+        fitPadding={fitPadding(isPhone, sheetSize, window.innerHeight)}
         labelResult={shownResult ?? undefined}
         camera={camera}
         viewboxRef={viewboxRef}
@@ -704,7 +761,7 @@ export default function App() {
           {panel}
         </BottomSheet>
       ) : (
-        <aside className="panel">{panel}</aside>
+        <DesktopChrome model={model} />
       )}
     </div>
   );
