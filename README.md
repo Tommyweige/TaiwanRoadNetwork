@@ -111,6 +111,8 @@ npm 10.9.9 在需要重新解析相依套件時會當掉。
 
 ## 跑測試
 
+推上 GitHub 後 CI 會自動跑後端 ruff、pytest 與前端 lint、測試、build；本機可用相同指令。
+
 後端測試和 lint（在專案根目錄）：
 
 ```powershell

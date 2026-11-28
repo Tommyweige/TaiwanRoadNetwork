@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field, field_validator, model_validator
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
 
+from app import coverage
 from app.geocode import Geocoder, GeocodeUnavailable
 from app.service import (
     DATA_SOURCE,
@@ -108,8 +109,8 @@ class RouteRequest(BaseModel):
 
 class SnapCheckPoint(BaseModel):
     id: str = Field(min_length=1, max_length=40)
-    lng: float = Field(ge=117.5, le=122.5)  # 117.5 keeps Kinmen (~118.3°E) checkable
-    lat: float = Field(ge=21.5, le=26.5)
+    lng: float = Field(ge=coverage.MIN_LNG, le=coverage.MAX_LNG)
+    lat: float = Field(ge=coverage.MIN_LAT, le=coverage.MAX_LAT)
 
 
 class SnapCheckRequest(BaseModel):
