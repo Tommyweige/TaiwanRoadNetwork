@@ -1,8 +1,9 @@
 import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { getApi } from "../api/client";
 import { ApiError, runErrorMessage } from "../api/errors";
-import type { GeocodeResult } from "../types/api";
+import type { GeocodeResult, ViewBox } from "../types/api";
 import {
+  enterAction,
   MAX_QUERY_LENGTH,
   nextPointHint,
   normalizeQuery,
@@ -16,6 +17,8 @@ interface Props {
   points: PointState;
   /** Same effect as a map click at (lng, lat) in the current mode; `name` is the picked place's name. */
   onPick: (lng: number, lat: number, name: string) => void;
+  /** Bounds of the visible map, read when a search runs. */
+  getViewbox?: () => ViewBox | null;
 }
 
 type SearchState =
@@ -27,19 +30,33 @@ type SearchState =
 
 const IDLE: SearchState = { kind: "idle" };
 
-export default function PlaceSearch({ mode, points, onPick }: Props) {
+export default function PlaceSearch({ mode, points, onPick, getViewbox }: Props) {
   const [text, setText] = useState("");
   const [state, setState] = useState<SearchState>(IDLE);
   /** Bumped per search (and when the list is closed) so a late response is ignored. */
   const requestId = useRef(0);
+  /** Normalized query that produced the current results, if a response has arrived. */
+  const lastQuery = useRef<string | null>(null);
 
   const close = () => {
     requestId.current++;
     setState(IDLE);
   };
 
+  const pick = (r: GeocodeResult) => {
+    close();
+    setText("");
+    lastQuery.current = null;
+    onPick(r.lng, r.lat, r.name);
+  };
+
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (enterAction(state.kind === "results", text, lastQuery.current) === "pickFirst" && state.kind === "results") {
+      const first = state.results[0];
+      if (first) pick(first);
+      return;
+    }
     const q = normalizeQuery(text);
     if (q === null) {
       close();
@@ -49,8 +66,14 @@ export default function PlaceSearch({ mode, points, onPick }: Props) {
     setState({ kind: "loading" });
     try {
       const api = await getApi();
-      const results = await api.geocode(q);
+      const results = await api.geocode(q, getViewbox?.() ?? null);
       if (id !== requestId.current) return;
+      lastQuery.current = q;
+      const only = results[0];
+      if (results.length === 1 && only) {
+        pick(only);
+        return;
+      }
       setState(results.length ? { kind: "results", results } : { kind: "empty", q });
     } catch (err) {
       if (id !== requestId.current) return;
@@ -64,11 +87,6 @@ export default function PlaceSearch({ mode, points, onPick }: Props) {
       e.preventDefault();
       close();
     }
-  };
-
-  const pick = (r: GeocodeResult) => {
-    close();
-    onPick(r.lng, r.lat, r.name);
   };
 
   const loading = state.kind === "loading";
