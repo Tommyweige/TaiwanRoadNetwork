@@ -474,7 +474,6 @@ input {
 
 /* Warning markers and the panel bits that explain a point that cannot be used. */
 .friend-marker--warn {
-  position: relative;
   box-shadow: 0 0 0 3px var(--warn), 0 0 12px 2px var(--friend-color);
 }
 .friend-marker--warn::after {
