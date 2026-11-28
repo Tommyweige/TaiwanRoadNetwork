@@ -1,7 +1,7 @@
 import type { Objective, RouteOk } from "../types/api";
 import { isDestinationId, type Destination } from "./destination";
 import { addFriend, moveFriend, removeFriend, renameFriend, type Friend } from "./friends";
-import { EMPTY_ENDPOINTS, moveEndpoint, placeEndpoint, type Endpoints } from "./route";
+import { EMPTY_ENDPOINTS, moveEndpoint, placeEndpoint, replaceTarget, swapEndpoints, type Endpoints } from "./route";
 import { placeFriendName } from "./search";
 
 export type Mode = "meeting" | "route" | "fixed";
@@ -63,8 +63,9 @@ export type SessionAction<R> =
   | { type: "dismissUndo"; tab: "meeting" | "fixed" }
   | { type: "renameFriend"; tab: "meeting" | "fixed"; id: string; name: string }
   | { type: "setObjective"; objective: Objective; summary?: { total_distance_m: number; max_distance_m: number } }
-  | { type: "placeEndpoint"; lng: number; lat: number; direct?: boolean }
+  | { type: "placeEndpoint"; lng: number; lat: number; name?: string; direct?: boolean }
   | { type: "moveEndpoint"; id: string; lng: number; lat: number }
+  | { type: "swapEndpoints" }
   | { type: "clearEndpoints" }
   | { type: "fixedClick"; lng: number; lat: number; name?: string; direct?: boolean }
   | { type: "moveFixed"; id: string; lng: number; lat: number }
@@ -244,7 +245,17 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
         const held = holdClick(s, "route", a.lng, a.lat);
         if (held) return held;
       }
-      const placed = placeEndpoint(s.route.endpoints, a.lng, a.lat);
+      const endpoints = s.route.endpoints;
+      if (a.direct === true && endpoints.source !== null && endpoints.target !== null) {
+        return {
+          ...s,
+          route: editRoute(s.route, {
+            endpoints: replaceTarget(endpoints, a.lng, a.lat, a.name),
+            notice: null,
+          }),
+        };
+      }
+      const placed = placeEndpoint(endpoints, a.lng, a.lat, a.name);
       if (!placed.ok) return { ...s, route: { ...s.route, notice: placed.message } };
       return { ...s, route: editRoute(s.route, { endpoints: placed.endpoints, notice: null }) };
     }
@@ -255,6 +266,12 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
         route: editRoute(s.route, { endpoints: moveEndpoint(s.route.endpoints, a.id, a.lng, a.lat) }),
       };
 
+    case "swapEndpoints": {
+      const { source, target } = s.route.endpoints;
+      if (source === null || target === null) return s;
+      return { ...s, route: editRoute(s.route, { endpoints: swapEndpoints(s.route.endpoints) }) };
+    }
+
     case "clearEndpoints":
       return { ...s, route: editRoute(s.route, { endpoints: EMPTY_ENDPOINTS, notice: null }) };
 
@@ -264,9 +281,11 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
         if (held) return held;
       }
       if (s.fixed.destination === null) {
+        const destination =
+          a.name === undefined ? { lng: a.lng, lat: a.lat } : { lng: a.lng, lat: a.lat, name: a.name };
         return {
           ...s,
-          fixed: editFixed(s.fixed, { destination: { lng: a.lng, lat: a.lat }, notice: null }),
+          fixed: editFixed(s.fixed, { destination, notice: null }),
         };
       }
       const added = friendsAfterAdd(s.fixed.friends, a.lng, a.lat, a.name);
@@ -279,7 +298,9 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
 
     case "moveFixed": {
       if (isDestinationId(a.id)) {
-        return { ...s, fixed: editFixed(s.fixed, { destination: { lng: a.lng, lat: a.lat } }) };
+        const name = s.fixed.destination?.name;
+        const destination = name === undefined ? { lng: a.lng, lat: a.lat } : { lng: a.lng, lat: a.lat, name };
+        return { ...s, fixed: editFixed(s.fixed, { destination }) };
       }
       return {
         ...s,
