@@ -108,7 +108,7 @@ class RouteRequest(BaseModel):
 
 class SnapCheckPoint(BaseModel):
     id: str = Field(min_length=1, max_length=40)
-    lng: float = Field(ge=119.0, le=122.5)
+    lng: float = Field(ge=117.5, le=122.5)  # 117.5 keeps Kinmen (~118.3°E) checkable
     lat: float = Field(ge=21.5, le=26.5)
 
 

@@ -189,7 +189,7 @@ def test_bad_requests_are_422(client):
     blank_id = _check(client, [{"id": "", "lng": ON_GRID[0], "lat": ON_GRID[1]}])
     long_id = _check(client, [{"id": "x" * 41, "lng": ON_GRID[0], "lat": ON_GRID[1]}])
     out_of_range = [
-        _check(client, [_point("a", 118.9, 25.0)]),
+        _check(client, [_point("a", 117.4, 25.0)]),
         _check(client, [_point("a", 122.6, 25.0)]),
         _check(client, [_point("a", 121.0, 21.4)]),
         _check(client, [_point("a", 121.0, 26.6)]),
@@ -209,3 +209,9 @@ def test_graph_not_loaded_is_503(tmp_path, monkeypatch):
         response = _check(c, [_point("a", *ON_GRID)])
         assert response.status_code == 503
         assert "python -u scripts/preprocess_osm.py" in response.json()["detail"]
+
+
+def test_kinmen_longitude_is_accepted(client):
+    # Kinmen sits around 118.3°E; it must reach the check (and get a far / island answer), not a 422.
+    r = _check(client, [_point("kinmen", 118.32, 24.44)])
+    assert r.status_code == 200
