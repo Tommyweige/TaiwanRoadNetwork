@@ -1,0 +1,86 @@
+/* Wrapper takes the place .app > .map used to have: full viewport behind the card / sheet. */
+.app > .map-wrap,
+.map-wrap {
+  position: fixed;
+  inset: 0;
+  background: var(--bg, #07090f);
+}
+/* The map fills the wrapper (beats maplibre-gl.css's position: relative). */
+.map-wrap .map {
+  position: absolute;
+  inset: 0;
+}
+
+/* 「地圖」 layer control. Desktop: top-left of the map, just right of the floating card
+   (12px + 360px + 12px). Below the card (z 10) and the bottom sheet (z 20),
+   above the map canvas and the deck.gl overlay (z 2). */
+.map-layers {
+  position: absolute;
+  top: 12px;
+  left: 384px;
+  z-index: 5;
+  font-size: 13px;
+  color: #e8eaf2;
+}
+.map-layers__button {
+  min-height: 44px;
+  padding: 6px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 8px;
+  background: rgba(12, 14, 24, 0.85);
+  color: #e8eaf2;
+  font-size: 13px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
+}
+.map-layers__button[aria-expanded="true"] {
+  border-color: var(--accent, #00e5ff);
+}
+.map-layers__panel {
+  margin-top: 6px;
+  min-width: 140px;
+  padding: 4px 0;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 8px;
+  background: rgba(12, 14, 24, 0.85);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+}
+.map-layers__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 12px;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+.map-layers__item:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+.map-layers__item input {
+  margin: 0;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent, #00e5ff);
+}
+
+/* Phones: the card becomes a bottom sheet, the zoom buttons sit top-right and the
+   attribution is moved to the top-left, so the control goes top-left just under it
+   (room for two attribution lines). The fixed .map-wrap is its own stacking context, so
+   the control can't rise above the bottom sheet; the checklist goes two columns to stay
+   short and end above the sheet's peek height. */
+@media (max-width: 767px) {
+  .map-layers {
+    top: calc(env(safe-area-inset-top, 0px) + 60px);
+    left: 10px;
+  }
+  .map-layers__panel {
+    display: grid;
+    grid-template-columns: auto auto;
+  }
+  .map-layers__item {
+    min-height: 40px;
+  }
+}
