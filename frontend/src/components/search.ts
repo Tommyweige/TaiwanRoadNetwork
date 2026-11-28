@@ -15,7 +15,7 @@ export function nextPointHint(mode: SearchMode, s: PointState): string {
   if (mode === "route") {
     if (!s.hasSource) return "設為起點";
     if (!s.hasTarget) return "設為終點";
-    return "已有起點和終點";
+    return "換成終點";
   }
   if (mode === "fixed" && !s.hasDestination) return "放為目的地";
   if (s.friendCount >= MAX_FRIENDS) return `人數已滿（${MAX_FRIENDS} 位）`;
@@ -42,4 +42,12 @@ export function normalizeQuery(text: string): string | null {
   const q = text.trim().replace(/\s+/g, " ");
   if (q === "" || [...q].length > MAX_QUERY_LENGTH) return null;
   return q;
+}
+
+export type EnterAction = "search" | "pickFirst";
+
+/** Enter in the search box: pick the first shown result when the list is showing and the (normalized) text is the query that produced it; otherwise run a new search. */
+export function enterAction(listShowing: boolean, text: string, lastQuery: string | null): EnterAction {
+  if (listShowing && lastQuery !== null && normalizeQuery(text) === lastQuery) return "pickFirst";
+  return "search";
 }
