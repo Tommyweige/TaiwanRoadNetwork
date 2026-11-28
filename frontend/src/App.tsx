@@ -205,6 +205,7 @@ export default function App() {
       })();
     }, 300);
     return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on checkKey instead of checkPoints on purpose
   }, [mode, checkKey]);
 
   const warnings = useMemo(

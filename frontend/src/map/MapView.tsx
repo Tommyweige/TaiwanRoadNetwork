@@ -223,6 +223,7 @@ export default function MapView({
       map.remove();
     };
     // Created once; onMoveMarker is kept current by the effect below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- map is created once; onMoveMarker is updated below and viewboxRef is written only at mount
   }, []);
 
   // Confirmation popup for a click that is waiting. A close from confirm or from `pending` clearing does not cancel.

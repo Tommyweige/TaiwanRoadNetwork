@@ -1,0 +1,431 @@
+// @vitest-environment jsdom
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, render, screen } from "@testing-library/react";
+import userEvent, { type UserEvent } from "@testing-library/user-event";
+import type {
+  GraphStatus,
+  RouteOk,
+  RouteRequest,
+  SnapCheckPoint,
+  SnapCheckResult,
+  SolveOk,
+  SolveRequest,
+} from "./types/api";
+import { DESTINATION_ID } from "./components/destination";
+import type { FriendPlayback } from "./types/playback";
+import type { Roads } from "./types/roads";
+
+const mapState = vi.hoisted(() => ({
+  lng: 121.5,
+  lat: 25.03,
+  props: null as null | {
+    onMapClick: (lng: number, lat: number) => void;
+    pending?: { lng: number; lat: number } | null;
+    pendingLabel?: string;
+    onConfirmPending?: () => void;
+    markerWarnings?: Record<string, string>;
+  },
+}));
+
+const fakeApi = vi.hoisted(() => ({
+  solve: vi.fn(),
+  route: vi.fn(),
+  roads: vi.fn(),
+  playback: vi.fn(),
+  graphStatus: vi.fn(),
+  geocode: vi.fn(),
+  snapCheck: vi.fn(),
+}));
+
+vi.mock("./map/MapView", () => ({
+  default: function MapViewStub(props: NonNullable<(typeof mapState)["props"]>) {
+    mapState.props = props;
+    return (
+      <div>
+        <button type="button" data-testid="map-click" onClick={() => props.onMapClick(mapState.lng, mapState.lat)}>
+          地圖
+        </button>
+        {props.pending != null && (
+          <button type="button" onClick={() => props.onConfirmPending?.()}>
+            {props.pendingLabel}
+          </button>
+        )}
+      </div>
+    );
+  },
+}));
+
+// App imports prepareRun from here; the real module pulls in deck.gl.
+vi.mock("./map/layers", () => ({
+  prepareRun: () => ({
+    roads: { length: 0, startIndices: new Uint32Array(), attributes: {} },
+    friends: [],
+  }),
+}));
+
+vi.mock("@deck.gl/core", () => {
+  throw new Error("deck.gl must not load");
+});
+vi.mock("@deck.gl/extensions", () => {
+  throw new Error("deck.gl must not load");
+});
+vi.mock("@deck.gl/layers", () => {
+  throw new Error("deck.gl must not load");
+});
+vi.mock("@deck.gl/mapbox", () => {
+  throw new Error("deck.gl must not load");
+});
+vi.mock("@deck.gl/maplibre", () => {
+  throw new Error("deck.gl must not load");
+});
+vi.mock("maplibre-gl", () => {
+  throw new Error("maplibre must not load");
+});
+
+vi.mock("./api/client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./api/client")>();
+  return { ...actual, getApi: () => Promise.resolve(fakeApi) };
+});
+
+import App from "./App";
+
+const GRAPH: GraphStatus = {
+  loaded: true,
+  data_source: "test",
+  data_version: "test",
+  node_count: 1,
+  edge_count: 0,
+};
+
+function emptyRoads(): Roads {
+  return {
+    nodeLon: Float64Array.of(121.55),
+    nodeLat: Float64Array.of(25.04),
+    edgeFrom: new Int32Array(),
+    edgeTo: new Int32Array(),
+    coordOffsets: Uint32Array.of(0),
+    coords: new Float64Array(),
+  };
+}
+
+function playbackFor(friends: { friendId: string; color: string }[]): FriendPlayback[] {
+  return friends.map((friend) => ({
+    friendId: friend.friendId,
+    color: friend.color,
+    stepCount: 1,
+    settleNode: Int32Array.of(0),
+    settleStep: Int32Array.of(1),
+    settleDist: Float64Array.of(500),
+    settlePredEdge: Int32Array.of(-1),
+    discoverNode: Int32Array.of(0),
+    discoverStep: Int32Array.of(0),
+  }));
+}
+
+function solveOk(req: SolveRequest): SolveOk {
+  return {
+    status: "ok",
+    run_id: "run-1",
+    objective: req.destination ? "fixed" : req.objective,
+    region_bbox: [121.5, 25.0, 121.6, 25.1],
+    meeting: { node_id: 1, lon: 121.55, lat: 25.04, county: "臺北市", district: "信義區" },
+    total_distance_m: 1000,
+    max_distance_m: 800,
+    tie_note: req.destination ? "" : "這是依上述規則選出的路口，可能有其他同樣好的路口。",
+    friends: req.friends.map((friend) => ({
+      friend_id: friend.friend_id,
+      name: friend.name,
+      color: friend.color,
+      snapped_lon: friend.lng,
+      snapped_lat: friend.lat,
+      snap_distance_m: 12,
+      distance_m: 500,
+      path: [
+        [friend.lng, friend.lat],
+        [121.55, 25.04],
+      ],
+      visited_nodes: 3,
+      explored_edges: 4,
+      execution_time_ms: 2,
+    })),
+    nearby_places: [
+      { place_id: 1, name: "台北101", category: "景點", lon: 121.551, lat: 25.041, distance_m: 80 },
+    ],
+    notes: ["這是模擬資料，不是真的道路。"],
+  };
+}
+
+function routeOk(req: RouteRequest): RouteOk {
+  return {
+    status: "ok",
+    run_id: "route-1",
+    kind: "route",
+    region_bbox: [121.5, 25.0, 121.6, 25.1],
+    source: { snapped_lon: req.source.lng, snapped_lat: req.source.lat, snap_distance_m: 5 },
+    target: { snapped_lon: req.target.lng, snapped_lat: req.target.lat, snap_distance_m: 5 },
+    distance_m: 1500,
+    path: [
+      [req.source.lng, req.source.lat],
+      [req.target.lng, req.target.lat],
+    ],
+    visited_nodes: 4,
+    explored_edges: 6,
+    execution_time_ms: 3,
+    notes: ["結果只限分析區域內"],
+  };
+}
+
+function okSnap(points: SnapCheckPoint[]): SnapCheckResult[] {
+  return points.map((point) => ({
+    id: point.id,
+    ok: true,
+    snap_distance_m: 0,
+    snapped_lng: point.lng,
+    snapped_lat: point.lat,
+    island: 0,
+  }));
+}
+
+function installDomStubs(): void {
+  Element.prototype.scrollIntoView = vi.fn();
+  Object.defineProperty(window, "matchMedia", {
+    writable: true,
+    configurable: true,
+    value: (query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }),
+  });
+  window.requestAnimationFrame = vi.fn(() => 1);
+  window.cancelAnimationFrame = vi.fn();
+}
+
+async function clickMap(user: UserEvent, lng: number, lat: number): Promise<void> {
+  mapState.lng = lng;
+  mapState.lat = lat;
+  await user.click(screen.getByTestId("map-click"));
+}
+
+async function addTwoFriends(user: UserEvent): Promise<void> {
+  await clickMap(user, 121.5, 25.03);
+  await screen.findByRole("textbox", { name: "朋友名字" });
+  await clickMap(user, 121.51, 25.04);
+  expect(screen.getAllByRole("textbox", { name: "朋友名字" })).toHaveLength(2);
+}
+
+/** Meeting tab, two friends, solve, then 看結果 so the result card is showing. */
+async function finishMeeting(user: UserEvent): Promise<void> {
+  await addTwoFriends(user);
+  await user.click(screen.getByRole("button", { name: "找集合點" }));
+  await user.click(await screen.findByRole("button", { name: "看結果" }));
+}
+
+describe("App", () => {
+  beforeEach(() => {
+    installDomStubs();
+    mapState.lng = 121.5;
+    mapState.lat = 25.03;
+    mapState.props = null;
+    fakeApi.solve.mockImplementation((req: SolveRequest) => {
+      fakeApi.playback.mockResolvedValue(
+        playbackFor(req.friends.map((friend) => ({ friendId: friend.friend_id, color: friend.color }))),
+      );
+      return Promise.resolve(solveOk(req));
+    });
+    fakeApi.route.mockImplementation((req: RouteRequest) => {
+      fakeApi.playback.mockResolvedValue(playbackFor([{ friendId: "source", color: "#00E5FF" }]));
+      return Promise.resolve(routeOk(req));
+    });
+    fakeApi.roads.mockResolvedValue(emptyRoads());
+    fakeApi.playback.mockResolvedValue(playbackFor([]));
+    fakeApi.graphStatus.mockResolvedValue(GRAPH);
+    fakeApi.geocode.mockResolvedValue([]);
+    fakeApi.snapCheck.mockImplementation((points: SnapCheckPoint[]) => Promise.resolve(okSnap(points)));
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  it("puts the result card above the friend list", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await finishMeeting(user);
+
+    const heading = screen.getByRole("heading", { name: /^集合點：/ });
+    const friendsHeading = screen.getByRole("heading", { name: /^朋友（/ });
+    expect(heading.compareDocumentPosition(friendsHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(heading.closest("section")?.textContent ?? "").toContain("開車時間以平均時速 40 公里粗估");
+  });
+
+  it("scrolls to the result every time 看結果 is pressed", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await finishMeeting(user);
+
+    const scroll = Element.prototype.scrollIntoView as ReturnType<typeof vi.fn>;
+    const afterFirst = scroll.mock.calls.length;
+    expect(afterFirst).toBeGreaterThan(0);
+
+    await user.click(screen.getByRole("button", { name: "重播" }));
+    await user.click(screen.getByRole("button", { name: "看結果" }));
+
+    expect(scroll.mock.calls.length).toBeGreaterThan(afterFirst);
+  });
+
+  it("asks before adding a friend when a result is already showing", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await finishMeeting(user);
+
+    const friendsHeading = () => screen.getByRole("heading", { name: /^朋友（/ });
+    expect(friendsHeading().textContent).toBe("朋友（2/10）");
+
+    await clickMap(user, 121.52, 25.05);
+
+    expect(friendsHeading().textContent).toBe("朋友（2/10）");
+    await user.click(screen.getByRole("button", { name: "在這裡加人" }));
+
+    expect(friendsHeading().textContent).toBe("朋友（3/10）");
+    expect(screen.getByText(/位置改了，結果是舊的/)).toBeTruthy();
+  });
+
+  it("puts a removed friend back in the same place", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await addTwoFriends(user);
+
+    const names = () =>
+      screen.getAllByRole("textbox", { name: "朋友名字" }).map((el) => (el as HTMLInputElement).value);
+    expect(names()).toEqual(["朋友A", "朋友B"]);
+
+    await user.click(screen.getByRole("button", { name: "移除 朋友A" }));
+    expect(names()).toEqual(["朋友B"]);
+
+    await user.click(screen.getByRole("button", { name: "復原" }));
+    expect(names()).toEqual(["朋友A", "朋友B"]);
+  });
+
+  it("replaces the route end when a third place is picked", async () => {
+    const places: Record<string, { name: string; address: string; lat: number; lng: number }> = {
+      台北車站: { name: "台北車站", address: "臺北市中正區", lat: 25.0478, lng: 121.517 },
+      台北101: { name: "台北101", address: "臺北市信義區", lat: 25.034, lng: 121.5645 },
+      高雄駁二: { name: "高雄駁二", address: "高雄市鹽埕區", lat: 22.6195, lng: 120.2816 },
+    };
+    fakeApi.geocode.mockImplementation((q: string) => {
+      const place = places[q];
+      return Promise.resolve(place ? [place] : []);
+    });
+
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByRole("tab", { name: "A→B 路線" }));
+
+    const pick = async (query: string) => {
+      const input = screen.getByRole("searchbox", { name: "搜尋地點或地址" });
+      await user.clear(input);
+      await user.type(input, query);
+      await user.click(screen.getByRole("button", { name: "搜尋" }));
+    };
+
+    await pick("台北車站");
+    expect(await screen.findByText("起點：台北車站")).toBeTruthy();
+    await pick("台北101");
+    expect(await screen.findByText("終點：台北101")).toBeTruthy();
+    await pick("高雄駁二");
+    expect(await screen.findByText("終點：高雄駁二")).toBeTruthy();
+    expect(screen.getByText("起點：台北車站")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "對調" }));
+    expect(screen.getByText("起點：高雄駁二")).toBeTruthy();
+    expect(screen.getByText("終點：台北車站")).toBeTruthy();
+  });
+
+  it("drops a search pick that finishes after the tab changed", async () => {
+    let resolveSnap: (results: SnapCheckResult[]) => void = () => {};
+    fakeApi.snapCheck.mockImplementation(
+      () =>
+        new Promise<SnapCheckResult[]>((resolve) => {
+          resolveSnap = resolve;
+        }),
+    );
+    fakeApi.geocode.mockResolvedValue([
+      { name: "台北車站", address: "臺北市中正區", lat: 25.0478, lng: 121.517 },
+    ]);
+
+    const user = userEvent.setup();
+    render(<App />);
+    await user.type(screen.getByRole("searchbox", { name: "搜尋地點或地址" }), "台北車站");
+    const submitted = user.click(screen.getByRole("button", { name: "搜尋" }));
+    await vi.waitFor(() => expect(fakeApi.snapCheck).toHaveBeenCalled());
+
+    await user.click(screen.getByRole("tab", { name: "到指定地點" }));
+    await act(async () => {
+      resolveSnap([
+        {
+          id: "search",
+          ok: true,
+          snap_distance_m: 12,
+          snapped_lng: 121.5171,
+          snapped_lat: 25.0479,
+          island: 0,
+        },
+      ]);
+    });
+    await submitted;
+
+    expect(screen.queryByText(/已移到最近的道路/)).toBeNull();
+    await user.click(screen.getByRole("tab", { name: "找集合點" }));
+    expect(screen.queryByRole("textbox", { name: "朋友名字" })).toBeNull();
+    expect(screen.queryByText(/已移到最近的道路/)).toBeNull();
+  });
+
+  it("shows a placement warning on the destination row", async () => {
+    const warning = "離道路太遠（超過 2 公里），請移近道路";
+    fakeApi.snapCheck.mockImplementation((points: SnapCheckPoint[]) =>
+      Promise.resolve(
+        points.map((point) =>
+          point.id === DESTINATION_ID
+            ? {
+                id: point.id,
+                ok: false,
+                snap_distance_m: null,
+                snapped_lng: null,
+                snapped_lat: null,
+                island: null,
+              }
+            : {
+                id: point.id,
+                ok: true,
+                snap_distance_m: 0,
+                snapped_lng: point.lng,
+                snapped_lat: point.lat,
+                island: 0,
+              },
+        ),
+      ),
+    );
+
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByRole("tab", { name: "到指定地點" }));
+    await clickMap(user, 120.2, 23.0);
+
+    expect(await screen.findByText(warning)).toBeTruthy();
+    const row = screen.getByText("目的地").closest("li");
+    expect(row?.classList.contains("has-warning")).toBe(true);
+    expect(row?.textContent ?? "").toContain(warning);
+    expect(mapState.props?.markerWarnings?.[DESTINATION_ID]).toBe(warning);
+  });
+});
