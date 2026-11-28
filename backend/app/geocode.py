@@ -19,9 +19,10 @@ from typing import Any
 
 import requests
 
+from app import coverage
+
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
 PHOTON_URL = "https://photon.komoot.io/api/"
-TAIWAN_BBOX = "119.3,21.8,122.1,25.4"
 USER_AGENT = "TaiwanRoadNetwork-playground/0.1"
 MAX_RESULTS = 5
 UPSTREAM_LIMIT = 10
@@ -241,7 +242,7 @@ class Geocoder:
         return [_from_nominatim(item) for item in data or []]
 
     def _photon(self, q: str, viewbox: Viewbox | None) -> list[dict]:
-        params: dict[str, Any] = {"q": q, "limit": UPSTREAM_LIMIT, "bbox": TAIWAN_BBOX}
+        params: dict[str, Any] = {"q": q, "limit": UPSTREAM_LIMIT, "bbox": coverage.bbox_string()}
         if viewbox is not None:
             min_lng, min_lat, max_lng, max_lat = viewbox
             params["lat"] = (min_lat + max_lat) / 2

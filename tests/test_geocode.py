@@ -155,7 +155,7 @@ def test_falls_back_to_photon_on_error_or_empty(nominatim_answer):
         },
     ]
     assert fetch.urls() == [NOMINATIM_URL, PHOTON_URL]
-    assert fetch.calls[1][1] == {"q": "逢甲夜市", "limit": 10, "bbox": "119.3,21.8,122.1,25.4"}
+    assert fetch.calls[1][1] == {"q": "逢甲夜市", "limit": 10, "bbox": "117.5,21.5,122.5,26.5"}
 
 
 @pytest.mark.parametrize(
