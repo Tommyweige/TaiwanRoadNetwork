@@ -122,9 +122,6 @@ button {
 button:hover:not(:disabled) {
   background: var(--field-hover);
 }
-.bottom-sheet .bottom-sheet__handle:hover {
-  background: transparent;
-}
 button:focus-visible,
 input:focus-visible {
   outline: 2px solid #ffffff;
