@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { CollisionFilterExtension } from "@deck.gl/extensions";
 import type { SolveOk } from "../types/api";
 import type { FriendPlayback } from "../types/playback";
 import type { Roads } from "../types/roads";
@@ -221,6 +222,40 @@ describe("buildLayers labels", () => {
 
   it("keeps nearby places pickable under the id the tooltip relies on", () => {
     expect(props(layers(true, 0.5), "places").pickable).toBe(true);
+  });
+
+  it("keeps meeting, route and place labels in one collision group", () => {
+    const all = layers(true, 1);
+    const groups = ["meeting-label", "route-labels", "place-labels"].map((id) => {
+      const p = props(all, id);
+      expect(p.extensions).toEqual(expect.arrayContaining([expect.any(CollisionFilterExtension)]));
+      return p.collisionGroup;
+    });
+    expect(groups).toEqual(["labels", "labels", "labels"]);
+  });
+
+  it("prefers the meeting label over route labels, and route labels over place labels", () => {
+    const all = layers(true, 1);
+    const priority = (id: string) => {
+      const raw = props(all, id).getCollisionPriority;
+      return typeof raw === "function" ? (raw as () => number)() : (raw as number);
+    };
+    expect(priority("meeting-label")).toBeGreaterThan(priority("route-labels"));
+    expect(priority("route-labels")).toBeGreaterThan(priority("place-labels"));
+  });
+
+  it("draws route labels at 15px and the meeting label at 17px", () => {
+    const all = layers(true, 1);
+    expect(props(all, "route-labels")).toMatchObject({ getSize: 15, backgroundPadding: [7, 4] });
+    expect(props(all, "meeting-label")).toMatchObject({ getSize: 17, backgroundPadding: [8, 4] });
+  });
+
+  it("hangs each route label below its midpoint, clear of the end markers", () => {
+    const p = props(layers(true, 1), "route-labels");
+    expect(p.getAlignmentBaseline).toBe("top");
+    const raw = p.getPixelOffset;
+    const offset = (typeof raw === "function" ? (raw as () => number[])() : raw) as number[];
+    expect(offset[1]).toBeGreaterThanOrEqual(20);
   });
 });
 
