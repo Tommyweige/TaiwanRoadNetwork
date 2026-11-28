@@ -1,7 +1,7 @@
 import type { RouteOk } from "../types/api";
 import { formatMeters, formatMs, type Speed } from "./format";
 import { routeView } from "./resultView";
-import { endpointName, type Endpoints } from "./route";
+import { SOURCE_ID, TARGET_ID, endpointName, type Endpoints } from "./route";
 import SpeedPicker from "./SpeedPicker";
 
 interface Props {
@@ -14,6 +14,8 @@ interface Props {
   canRoute: boolean;
   solving: boolean;
   onRoute: () => void;
+  /** Warning text keyed by endpoint id. */
+  warnings?: Record<string, string>;
 }
 
 function hintFor(e: Endpoints): string {
@@ -32,7 +34,9 @@ export default function RoutePanel(p: Props) {
         <h2>起點與終點</h2>
         <p className="hint">{hintFor(p.endpoints)}</p>
         {source && <p>起點：{endpointName(source, "起點")}</p>}
+        {p.warnings?.[SOURCE_ID] && <p className="warn small">{p.warnings[SOURCE_ID]}</p>}
         {target && <p>終點：{endpointName(target, "終點")}</p>}
+        {p.warnings?.[TARGET_ID] && <p className="warn small">{p.warnings[TARGET_ID]}</p>}
         {p.notice && <p className="warn">{p.notice}</p>}
         <button type="button" disabled={empty} onClick={p.onClear}>
           清除
