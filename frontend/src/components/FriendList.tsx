@@ -28,7 +28,12 @@ export default function FriendList({
         <li key={f.id}>
           <span className="swatch" style={{ background: f.color }} aria-hidden />
           <input aria-label={nameLabel} value={f.name} maxLength={20} onChange={(e) => onRename(f.id, e.target.value)} />
-          <button type="button" className="link" onClick={() => onRemove(f.id)}>
+          <button
+            type="button"
+            className="link"
+            aria-label={`移除 ${f.name.trim() || "這位"}`}
+            onClick={() => onRemove(f.id)}
+          >
             移除
           </button>
         </li>
