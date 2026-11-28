@@ -1,14 +1,17 @@
 import { MapLibreOverlay } from "@deck.gl/maplibre";
 import type { PickingInfo } from "@deck.gl/core";
+import { Layers, Locate, Minus, Plus } from "lucide-react";
 import { maplibregl } from "./maplibreSetup";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import { createPortal } from "react-dom";
 import type { Player } from "../animation/player";
 import type { Friend } from "../components/friends";
 import { formatMeters } from "../components/format";
 import type { NearbyPlace, SolveOk, ViewBox } from "../types/api";
 import {
   INITIAL_CAMERA_MEMORY,
+  boundsOf,
   planCamera,
   type CameraEvent,
   type CameraMemory,
@@ -17,6 +20,7 @@ import {
 } from "./camera";
 import { FriendMarkers } from "./friendMarkers";
 import { buildLayers, type PreparedRun } from "./layers";
+import { motionDuration } from "./motion";
 import { routeBounds } from "./routeGeometry";
 import {
   BASE_GROUPS,
@@ -59,6 +63,11 @@ interface Props {
   viewboxRef?: MutableRefObject<(() => ViewBox | null) | null>;
   /** Reasons a marker cannot be used, keyed by friend id. */
   markerWarnings?: Record<string, string>;
+  /**
+   * When set, the layers button and its menu render into this element.
+   * Otherwise they sit inline in the map capsule.
+   */
+  layersHost?: HTMLElement | null;
 }
 
 export interface CameraRequest {
@@ -86,13 +95,13 @@ function executeMove(map: maplibregl.Map, move: CameraMove, base: FitPadding): v
     // Offset (not padding, which MapLibre keeps and adds to later fits) centres the point in the
     // part of the map the panel or sheet does not cover.
     const offset: [number, number] = [(base.left - base.right) / 2, (base.top - base.bottom) / 2];
-    map.easeTo({ center: move.center, zoom: move.zoom, duration: move.duration, offset });
+    map.easeTo({ center: move.center, zoom: move.zoom, duration: motionDuration(move.duration), offset });
     return;
   }
   map.fitBounds(move.bounds, {
     padding: { ...base, top: base.top + move.extraTop },
     maxZoom: move.maxZoom,
-    duration: move.duration,
+    duration: motionDuration(move.duration),
   });
 }
 
@@ -117,6 +126,10 @@ function paddingKey(padding: FitPadding | undefined): string {
 
 /** Duration of the route draw-on once the search finishes. */
 const REVEAL_MS = 1500;
+/** Zoom-button ease, matching MapLibre's default ease. */
+const ZOOM_MS = 500;
+/** Locate re-fit. Shorter than a search-pick frame. */
+const LOCATE_MS = 600;
 
 function easeOutCubic(t: number): number {
   return 1 - (1 - t) ** 3;
@@ -175,6 +188,7 @@ export default function MapView({
   onCancelPending,
   viewboxRef,
   markerWarnings,
+  layersHost = null,
 }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -211,6 +225,9 @@ export default function MapView({
   const drawRef = useRef<(() => void) | null>(null);
   const [choice, setChoice] = useState<BaseLayerChoice>(() => loadChoice());
   const [mapLoaded, setMapLoaded] = useState(false);
+  const [attribOpen, setAttribOpen] = useState(false);
+  const [zoomStop, setZoomStop] = useState({ min: false, max: false });
+  const attribBodyRef = useRef<HTMLDivElement>(null);
   const choiceRef = useRef(choice);
   choiceRef.current = choice;
   /** Set once the style's layers exist. Not isStyleLoaded(): that stays false while tiles load, which would drop toggles. */
@@ -235,11 +252,19 @@ export default function MapView({
     });
     map.on("load", () => {
       if (alive) setMapLoaded(true);
-      // MapLibre opens the compact attribution until the first drag; start it folded (the ⓘ button opens it).
-      map.getContainer().querySelector(".maplibregl-compact-show")?.classList.remove("maplibregl-compact-show");
     });
-    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
-    map.addControl(new maplibregl.AttributionControl({ compact: true }), "top-right");
+    const syncZoom = () => {
+      setZoomStop({ min: map.getZoom() <= map.getMinZoom(), max: map.getZoom() >= map.getMaxZoom() });
+    };
+    map.on("zoom", syncZoom);
+    syncZoom();
+    // Text links only. The capsule's own button folds and opens them.
+    map.addControl(new maplibregl.AttributionControl({ compact: false }));
+    const attrib = map.getContainer().querySelector(".maplibregl-ctrl-attrib");
+    const attribToggle = attrib?.querySelector(".maplibregl-ctrl-attrib-button");
+    attribToggle?.setAttribute("hidden", "");
+    attribToggle?.setAttribute("aria-hidden", "true");
+    if (attrib && attribBodyRef.current) attribBodyRef.current.appendChild(attrib);
     const popup = new maplibregl.Popup({ closeButton: true, closeOnClick: false, offset: 12 });
     const pendingPopup = new maplibregl.Popup({ closeButton: true, closeOnClick: false, offset: 12 });
     pendingPopup.on("close", () => {
@@ -296,6 +321,7 @@ export default function MapView({
       popupRef.current = null;
       pendingPopupRef.current = null;
       mapRef.current = null;
+      map.off("zoom", syncZoom);
       map.remove();
     };
     // Created once; onMoveMarker is kept current by the effect below.
@@ -455,7 +481,7 @@ export default function MapView({
           [minLon, minLat],
           [maxLon, maxLat],
         ],
-        { padding: fitPaddingRef.current ?? DEFAULT_FIT_PADDING, maxZoom: 16, duration },
+        { padding: fitPaddingRef.current ?? DEFAULT_FIT_PADDING, maxZoom: 16, duration: motionDuration(duration) },
       );
     const draw = () => {
       if (player.status !== "finished") cancelReveal();
@@ -496,6 +522,23 @@ export default function MapView({
     drawRef.current?.();
   }, [labelResult]);
 
+  const layers = (
+    <BaseLayerControl
+      choice={choice}
+      hosted={layersHost != null}
+      onToggle={(key, on) => setChoice((c) => ({ ...c, [key]: on }))}
+    />
+  );
+  const locate = () => {
+    const map = mapRef.current;
+    if (!map || markers.length === 0) return;
+    map.fitBounds(boundsOf(markerPoints(markers)), {
+      padding: fitPaddingRef.current ?? DEFAULT_FIT_PADDING,
+      maxZoom: 15,
+      duration: motionDuration(LOCATE_MS),
+    });
+  };
+
   return (
     <div className="map-wrap">
       <div ref={container} className="map" />
@@ -504,17 +547,54 @@ export default function MapView({
           地圖載入中…
         </p>
       )}
-      <BaseLayerControl choice={choice} onToggle={(key, on) => setChoice((c) => ({ ...c, [key]: on }))} />
+      <div className="map-capsule">
+        <button
+          type="button"
+          aria-label="放大"
+          title="放大"
+          disabled={zoomStop.max}
+          onClick={() => mapRef.current?.zoomIn({ duration: motionDuration(ZOOM_MS) })}
+        >
+          <Plus aria-hidden />
+        </button>
+        <button
+          type="button"
+          aria-label="縮小"
+          title="縮小"
+          disabled={zoomStop.min}
+          onClick={() => mapRef.current?.zoomOut({ duration: motionDuration(ZOOM_MS) })}
+        >
+          <Minus aria-hidden />
+        </button>
+        {layersHost ? createPortal(layers, layersHost) : layers}
+        <button type="button" aria-label="對準標記" title="對準標記" disabled={markers.length === 0} onClick={locate}>
+          <Locate aria-hidden />
+        </button>
+        <div className="map-attrib">
+          <button
+            type="button"
+            className="map-capsule__info"
+            aria-label="地圖出處"
+            title="地圖出處"
+            aria-expanded={attribOpen}
+            aria-controls="map-attribution"
+            onClick={() => setAttribOpen((open) => !open)}
+          />
+          <div id="map-attribution" className="map-attrib__body" hidden={!attribOpen} ref={attribBodyRef} />
+        </div>
+      </div>
     </div>
   );
 }
 
-/** 「地圖」 button with a checklist of base-map layer groups. */
+/** Layers button with a checklist of base-map layer groups. */
 function BaseLayerControl({
   choice,
+  hosted,
   onToggle,
 }: {
   choice: BaseLayerChoice;
+  hosted: boolean;
   onToggle: (key: BaseGroup, on: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -531,15 +611,17 @@ function BaseLayerControl({
   }, [open]);
 
   return (
-    <div ref={root} className="map-layers">
+    <div ref={root} className={hosted ? "map-layers map-layers--hosted" : "map-layers"}>
       <button
         type="button"
         className="map-layers__button"
         aria-expanded={open}
         aria-controls="map-layers-panel"
+        aria-label="地圖圖層"
+        title="地圖圖層"
         onClick={() => setOpen((o) => !o)}
       >
-        地圖
+        <Layers aria-hidden />
       </button>
       {open && (
         <div id="map-layers-panel" className="map-layers__panel" role="group" aria-label="底圖圖層">
