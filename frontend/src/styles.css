@@ -464,25 +464,6 @@ input {
   border-left-color: #141826;
 }
 
-@media (max-width: 767px) {
-  /* The bottom sheet (z-index 20, up to 85vh) covers the bottom corners, so move the
-     OSM/ODbL attribution to the top left at every sheet size, leaving room on the
-     right for the zoom control (44px + 10px margin). */
-  .maplibregl-ctrl-bottom-right {
-    top: env(safe-area-inset-top, 0px);
-    bottom: auto;
-    left: 0;
-    right: auto;
-  }
-  .maplibregl-ctrl-bottom-right .maplibregl-ctrl {
-    float: left;
-    margin: 10px 0 0 10px;
-  }
-  .maplibregl-ctrl-bottom-right .maplibregl-ctrl-attrib {
-    max-width: calc(100vw - 84px);
-  }
-}
-
 .friend-marker {
   --friend-color: #333;
   box-sizing: border-box;
