@@ -33,10 +33,10 @@ describe("sheetReducer", () => {
     }
   });
 
-  it("resultShown collapses from any size", () => {
-    expect(sheetReducer("collapsed", { type: "resultShown" })).toBe("collapsed");
-    expect(sheetReducer("half", { type: "resultShown" })).toBe("collapsed");
-    expect(sheetReducer("expanded", { type: "resultShown" })).toBe("collapsed");
+  it("resultShown stops at half from any size", () => {
+    expect(sheetReducer("collapsed", { type: "resultShown" })).toBe("half");
+    expect(sheetReducer("half", { type: "resultShown" })).toBe("half");
+    expect(sheetReducer("expanded", { type: "resultShown" })).toBe("half");
   });
 
   it("set jumps to the given size", () => {
