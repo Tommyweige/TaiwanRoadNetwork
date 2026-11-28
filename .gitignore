@@ -15,3 +15,6 @@ backend/data/
 node_modules/
 frontend/dist/
 .claude/worktrees/
+
+docs/screenshots-local/
+docs/usability-local/

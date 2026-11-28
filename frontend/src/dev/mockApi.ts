@@ -3,21 +3,29 @@
  * Runs a real Dijkstra on the grid so the playback data is consistent.
  * - A friend more than 30 km away gets snap_failed.
  * - A friend whose name contains 「孤島」 makes the solve unreachable.
+ * - With `destination` (fixed mode), the meeting point is the grid node nearest to it.
  * - route(): an endpoint more than 30 km from the nearest grid node gets snap_failed.
+ * - geocode(): three fixed places; a query containing 「故障」 throws the service-unavailable error.
+ * - snapCheck(): nearest grid node; farther than 2 km is off the network, within 300 m is ok.
  */
 import type { Api } from "../api/client";
 import { toPlayback, toRoads } from "../api/convert";
+import { ApiError } from "../api/errors";
 import type {
   FriendPlaybackJson,
+  GeocodeResult,
   GraphStatus,
   PlaybackJson,
   RoadsJson,
   RouteOk,
   RouteRequest,
   RouteResponse,
+  SnapCheckPoint,
+  SnapCheckResult,
   SolveOk,
   SolveRequest,
   SolveResponse,
+  ViewBox,
 } from "../types/api";
 
 const SIZE = 6;
@@ -203,6 +211,14 @@ async function solve(req: SolveRequest): Promise<SolveResponse> {
       message: `${far.map((f) => f.name).join("、")} 附近找不到可開車的道路（模擬資料只有台北 101 附近）`,
     };
   }
+  const dest = req.destination ? nearestNode(req.destination.lng, req.destination.lat) : null;
+  if (dest && dest.dist > 30000) {
+    return {
+      status: "snap_failed",
+      friends: [{ friend_id: "destination", name: "目的地", reason: "too_far", snap_distance_m: dest.dist }],
+      message: "目的地 附近找不到可開車的道路（模擬資料只有台北 101 附近）",
+    };
+  }
   const island = req.friends.filter((f) => f.name.includes("孤島"));
   if (island.length) {
     return {
@@ -215,13 +231,13 @@ async function solve(req: SolveRequest): Promise<SolveResponse> {
   const snapped = req.friends.map((f) => {
     const { node: best, dist: bestD } = nearestNode(f.lng, f.lat);
     const t0 = performance.now();
-    const search = dijkstra(best);
+    const search = dijkstra(best, dest?.node);
     return { f, node: best, snapDist: bestD, search, ms: performance.now() - t0 };
   });
 
-  let meeting = 0;
+  let meeting = dest?.node ?? 0;
   let bestKey: [number, number] = [Infinity, Infinity];
-  for (let v = 0; v < grid.lon.length; v++) {
+  for (let v = 0; v < grid.lon.length && !dest; v++) {
     const ds = snapped.map((s) => s.search.dist[v]!);
     const sum = ds.reduce((a, b) => a + b, 0);
     const max = Math.max(...ds);
@@ -250,12 +266,12 @@ async function solve(req: SolveRequest): Promise<SolveResponse> {
   const result: SolveOk = {
     status: "ok",
     run_id: runId,
-    objective: req.objective,
+    objective: dest ? "fixed" : req.objective,
     region_bbox: REGION_BBOX,
     meeting: { node_id: 1000 + meeting, lon: mLon, lat: mLat, county: "臺北市", district: "信義區" },
     total_distance_m: distances.reduce((a, b) => a + b, 0),
     max_distance_m: Math.max(...distances),
-    tie_note: "這是依上述規則選出的路口，可能有其他同樣好的路口。",
+    tie_note: dest ? "" : "這是依上述規則選出的路口，可能有其他同樣好的路口。",
     friends: snapped.map((s, i) => ({
       friend_id: s.f.friend_id,
       name: s.f.name,
@@ -311,7 +327,7 @@ async function route(req: RouteRequest): Promise<RouteResponse> {
 
   runCounter++;
   const runId = `mock-${runCounter}`;
-  runs.set(runId, { friends: [{ friendId: "source", color: "#7048e8", ...search.playback }] });
+  runs.set(runId, { friends: [{ friendId: "source", color: "#00E5FF", ...search.playback }] });
 
   const endpoint = (e: (typeof ends)[0]) => ({
     snapped_lon: grid.lon[e.node]!,
@@ -335,9 +351,65 @@ async function route(req: RouteRequest): Promise<RouteResponse> {
   return result;
 }
 
+const PLACES: GeocodeResult[] = [
+  { name: "台北車站", address: "臺北市中正區", lat: 25.0478, lng: 121.517 },
+  { name: "台北101", address: "臺北市信義區", lat: 25.034, lng: 121.5645 },
+  { name: "高雄駁二", address: "高雄市鹽埕區", lat: 22.6195, lng: 120.2816 },
+];
+
+/** Substring match on name or address; a query containing 「故障」 fails like an unavailable service. */
+async function geocode(q: string, _viewbox?: ViewBox | null): Promise<GeocodeResult[]> {
+  void _viewbox;
+  await delay(250);
+  if (q.includes("故障")) throw new ApiError("搜尋服務暫時無法使用，請直接在地圖上點選。");
+  return PLACES.filter((p) => p.name.includes(q) || p.address.includes(q) || q.includes(p.name));
+}
+
+/** Equirectangular metres. `lat` is the query latitude in degrees. */
+function metresBetween(lng: number, lat: number, nodeLng: number, nodeLat: number): number {
+  const dx = (nodeLng - lng) * Math.cos((lat * Math.PI) / 180) * 111320;
+  const dy = (nodeLat - lat) * 110540;
+  return Math.hypot(dx, dy);
+}
+
+async function snapCheck(points: SnapCheckPoint[]): Promise<SnapCheckResult[]> {
+  await delay(80);
+  return points.map((p) => {
+    let best = 0;
+    let bestD = Infinity;
+    for (let i = 0; i < grid.lon.length; i++) {
+      const d = metresBetween(p.lng, p.lat, grid.lon[i]!, grid.lat[i]!);
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    }
+    if (bestD > 2000) {
+      return {
+        id: p.id,
+        ok: false,
+        snap_distance_m: null,
+        snapped_lng: null,
+        snapped_lat: null,
+        island: null,
+      };
+    }
+    return {
+      id: p.id,
+      ok: bestD <= 300,
+      snap_distance_m: Math.round(bestD * 10) / 10,
+      snapped_lng: grid.lon[best]!,
+      snapped_lat: grid.lat[best]!,
+      island: 0,
+    };
+  });
+}
+
 export const mockApi: Api = {
   solve,
   route,
+  geocode,
+  snapCheck,
   async roads() {
     await delay(100);
     return toRoads(roadsJson());

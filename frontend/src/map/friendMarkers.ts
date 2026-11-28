@@ -3,6 +3,21 @@ import type { Friend } from "../components/friends";
 
 type MoveHandler = (id: string, lng: number, lat: number) => void;
 
+/** Default names are 朋友A, 朋友B, ...; their initial is the suffix, not the shared 「朋」. */
+const DEFAULT_NAME = /^朋友(.+)$/u;
+
+/** First user-perceived character of a name (code-point aware, so CJK and emoji work). */
+export function avatarInitial(name: string): string {
+  const trimmed = name.trim();
+  const suffix = DEFAULT_NAME.exec(trimmed)?.[1];
+  return Array.from(suffix ?? trimmed)[0] ?? "?";
+}
+
+/** Tooltip: drag hint, or the reason the point cannot be used. */
+export function markerTitle(name: string, warning?: string): string {
+  return warning ? `${name}：${warning}` : `${name}（可拖曳）`;
+}
+
 function markerElement(): HTMLDivElement {
   const el = document.createElement("div");
   el.className = "friend-marker";
@@ -27,17 +42,19 @@ export class FriendMarkers {
     this.onMove = onMove;
   }
 
-  sync(friends: Friend[]): void {
+  sync(friends: Friend[], warnings: Record<string, string> = {}): void {
     const seen = new Set<string>();
     for (const f of friends) {
       seen.add(f.id);
       let marker = this.markers.get(f.id);
       if (!marker) {
-        marker = new maplibregl.Marker({ element: markerElement(), draggable: true, anchor: "bottom" })
+        marker = new maplibregl.Marker({ element: markerElement(), draggable: true, anchor: "center" })
           .setLngLat([f.lng, f.lat])
           .addTo(this.map);
         const m = marker;
+        m.on("dragstart", () => m.getElement().classList.add("friend-marker--dragging"));
         m.on("dragend", () => {
+          m.getElement().classList.remove("friend-marker--dragging");
           const p = m.getLngLat();
           this.onMove(f.id, p.lng, p.lat);
         });
@@ -46,9 +63,11 @@ export class FriendMarkers {
       const cur = marker.getLngLat();
       if (cur.lng !== f.lng || cur.lat !== f.lat) marker.setLngLat([f.lng, f.lat]);
       const el = marker.getElement();
+      const warning = warnings[f.id];
+      el.classList.toggle("friend-marker--warn", Boolean(warning));
       el.style.setProperty("--friend-color", f.color);
-      el.textContent = f.name;
-      el.title = `${f.name}（可拖曳）`;
+      el.textContent = avatarInitial(f.name);
+      el.title = markerTitle(f.name, warning);
     }
     for (const [id, marker] of this.markers) {
       if (!seen.has(id)) {

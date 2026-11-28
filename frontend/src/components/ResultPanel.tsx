@@ -1,30 +1,38 @@
+import { Fragment } from "react";
 import type { SolveOk } from "../types/api";
-import { formatCoord, formatKm, formatLocation, formatMeters } from "./format";
+import { formatCoord, formatKm, formatLocation, formatMeters, formatMs } from "./format";
+import { cleanNotes, rankFriends } from "./resultView";
 
-export default function ResultPanel({ result }: { result: SolveOk }) {
+export default function ResultPanel({
+  result,
+  title = "集合點",
+}: {
+  result: SolveOk;
+  title?: string;
+  /** Accepted for a later card variant; not shown yet. */
+  objective?: "min_sum" | "minimax";
+}) {
   const m = result.meeting;
+  const ranked = rankFriends(result);
   return (
-    <section className="result">
-      <h2>集合點</h2>
-      <p className="place">{formatLocation(m.county, m.district)}</p>
-      <p className="muted">座標 {formatCoord(m.lon, m.lat)}</p>
-      <dl>
-        <dt>總距離</dt>
-        <dd>{formatKm(result.total_distance_m)}</dd>
-        <dt>最遠那位</dt>
-        <dd>{formatKm(result.max_distance_m)}</dd>
-      </dl>
-      <ul className="friend-distances">
-        {result.friends.map((f) => (
+    <section className="result result-card">
+      <h2>
+        {title}：{formatLocation(m.county, m.district)}
+      </h2>
+      <ol className="ranked">
+        {ranked.map((f) => (
           <li key={f.friend_id}>
             <span className="swatch" style={{ background: f.color }} aria-hidden />
-            {f.name}：{formatKm(f.distance_m)}
-            <span className="muted">（離道路 {formatMeters(f.snap_distance_m)}）</span>
+            <strong>{f.name}</strong> {f.distanceText} · 開車{f.driveText}
+            {f.farthest && <span className="tag">最遠</span>}
+            {f.snapNote && <span className="muted small">（{f.snapNote}）</span>}
           </li>
         ))}
-      </ul>
+      </ol>
+      {ranked.length > 0 && <p className="hint">開車時間以平均時速 40 公里粗估，不是導航時間</p>}
+      {result.friends.length >= 2 && <p className="muted">總距離 {formatKm(result.total_distance_m)}</p>}
       {result.tie_note && <p className="note">{result.tie_note}</p>}
-      {result.notes.map((n, i) => (
+      {cleanNotes(result.notes).map((n, i) => (
         <p key={i} className="note">
           {n}
         </p>
@@ -45,5 +53,26 @@ export default function ResultPanel({ result }: { result: SolveOk }) {
         </ul>
       )}
     </section>
+  );
+}
+
+export function MeetingDetails({ result }: { result: SolveOk }): JSX.Element {
+  return (
+    <dl>
+      <dt>座標</dt>
+      <dd>{formatCoord(result.meeting.lon, result.meeting.lat)}</dd>
+      {result.friends.map((f) => (
+        <Fragment key={f.friend_id}>
+          <dt>{f.name} · 已確定路口</dt>
+          <dd>{f.visited_nodes.toLocaleString()}</dd>
+          <dt>{f.name} · 已檢查道路</dt>
+          <dd>{f.explored_edges.toLocaleString()}</dd>
+          <dt>{f.name} · 計算耗時</dt>
+          <dd>{formatMs(f.execution_time_ms)}</dd>
+          <dt>{f.name} · 離道路</dt>
+          <dd>{formatMeters(f.snap_distance_m)}</dd>
+        </Fragment>
+      ))}
+    </dl>
   );
 }

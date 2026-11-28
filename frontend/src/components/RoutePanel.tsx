@@ -1,16 +1,21 @@
 import type { RouteOk } from "../types/api";
-import { MAX_DURATION_S, MIN_DURATION_S, formatKm, formatMeters, formatMs } from "./format";
-import type { Endpoints } from "./route";
+import { formatMeters, formatMs, type Speed } from "./format";
+import { routeView } from "./resultView";
+import { SOURCE_ID, TARGET_ID, endpointName, type Endpoints } from "./route";
+import SpeedPicker from "./SpeedPicker";
 
 interface Props {
   endpoints: Endpoints;
   notice: string | null;
   onClear: () => void;
-  durationText: string;
-  onDurationText: (text: string) => void;
+  onSwap: () => void;
+  speed: Speed;
+  onSpeed: (s: Speed) => void;
   canRoute: boolean;
   solving: boolean;
   onRoute: () => void;
+  /** Warning text keyed by endpoint id. */
+  warnings?: Record<string, string>;
 }
 
 function hintFor(e: Endpoints): string {
@@ -20,29 +25,28 @@ function hintFor(e: Endpoints): string {
 }
 
 export default function RoutePanel(p: Props) {
-  const empty = !p.endpoints.source && !p.endpoints.target;
+  const source = p.endpoints.source;
+  const target = p.endpoints.target;
+  const empty = !source && !target;
   return (
     <>
       <section>
         <h2>起點與終點</h2>
         <p className="hint">{hintFor(p.endpoints)}</p>
+        {source && <p>起點：{endpointName(source, "起點")}</p>}
+        {p.warnings?.[SOURCE_ID] && <p className="warn small">{p.warnings[SOURCE_ID]}</p>}
+        {target && <p>終點：{endpointName(target, "終點")}</p>}
+        {p.warnings?.[TARGET_ID] && <p className="warn small">{p.warnings[TARGET_ID]}</p>}
         {p.notice && <p className="warn">{p.notice}</p>}
         <button type="button" disabled={empty} onClick={p.onClear}>
           清除
         </button>
+        <button type="button" disabled={!source || !target} onClick={p.onSwap}>
+          對調
+        </button>
       </section>
       <div className="controls">
-        <label className="duration">
-          動畫總長（秒）
-          <input
-            type="number"
-            min={MIN_DURATION_S}
-            max={MAX_DURATION_S}
-            step={1}
-            value={p.durationText}
-            onChange={(e) => p.onDurationText(e.target.value)}
-          />
-        </label>
+        <SpeedPicker speed={p.speed} onSpeed={p.onSpeed} />
         <button type="button" className="primary" disabled={!p.canRoute || p.solving} onClick={p.onRoute}>
           {p.solving ? "計算中…" : "找路線"}
         </button>
@@ -52,28 +56,36 @@ export default function RoutePanel(p: Props) {
 }
 
 export function RouteResult({ result }: { result: RouteOk }) {
+  const view = routeView(result);
   return (
-    <section className="result">
-      <h2>路線</h2>
-      <dl>
-        <dt>道路距離</dt>
-        <dd>{formatKm(result.distance_m)}</dd>
-        <dt>已確定路口</dt>
-        <dd>{result.visited_nodes.toLocaleString()}</dd>
-        <dt>已檢查道路</dt>
-        <dd>{result.explored_edges.toLocaleString()}</dd>
-        <dt>計算耗時</dt>
-        <dd>{formatMs(result.execution_time_ms)}</dd>
-        <dt>起點離道路</dt>
-        <dd>{formatMeters(result.source.snap_distance_m)}</dd>
-        <dt>終點離道路</dt>
-        <dd>{formatMeters(result.target.snap_distance_m)}</dd>
-      </dl>
-      {result.notes.map((n, i) => (
+    <section className="result result-card">
+      <h2>路線：{view.distanceText}</h2>
+      <p>開車{view.driveText}</p>
+      <p className="hint">開車時間以平均時速 40 公里粗估，不是導航時間</p>
+      {view.sourceSnapNote && <p className="muted small">起點{view.sourceSnapNote}</p>}
+      {view.targetSnapNote && <p className="muted small">終點{view.targetSnapNote}</p>}
+      {view.notes.map((n, i) => (
         <p key={i} className="note">
           {n}
         </p>
       ))}
     </section>
+  );
+}
+
+export function RouteDetails({ result }: { result: RouteOk }): JSX.Element {
+  return (
+    <dl>
+      <dt>已確定路口</dt>
+      <dd>{result.visited_nodes.toLocaleString()}</dd>
+      <dt>已檢查道路</dt>
+      <dd>{result.explored_edges.toLocaleString()}</dd>
+      <dt>計算耗時</dt>
+      <dd>{formatMs(result.execution_time_ms)}</dd>
+      <dt>起點離道路</dt>
+      <dd>{formatMeters(result.source.snap_distance_m)}</dd>
+      <dt>終點離道路</dt>
+      <dd>{formatMeters(result.target.snap_distance_m)}</dd>
+    </dl>
   );
 }

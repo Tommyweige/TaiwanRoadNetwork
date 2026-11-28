@@ -565,7 +565,7 @@ def test_route_run_serves_result_roads_playback_and_events(client):
     arrays, meta = _get_bin(client, f"/api/runs/{run}/playback.bin")
     assert meta == {
         "kind": "playback",
-        "friends": [{"friendId": "source", "color": "#7048e8", "stepCount": p["stepCount"]}],
+        "friends": [{"friendId": "source", "color": "#00E5FF", "stepCount": p["stepCount"]}],
     }
     assert arrays["0.settleNode"].tolist() == p["settleNode"]
 
@@ -812,3 +812,126 @@ def test_service_bundle_for_an_evicted_run_raises_run_not_found(cache):
     for fn in (svc.roads_bundle, svc.playback_bundle, svc.roads, svc.playback, svc.result):
         with pytest.raises(RunNotFoundError):
             fn(first)
+
+
+# --- fixed destination (#43) --------------------------------------------------------
+
+DEST = (121.0050, 25.0049)  # near the grid centre, next to the middle roads
+
+
+def _fixed(friends, dest=DEST, **extra):
+    return {"friends": friends, "destination": _pt(*dest), **extra}
+
+
+def test_fixed_destination_distances_match_single_routes(client):
+    body = client.post("/api/meeting/solve", json=_fixed(THREE, objective="minimax")).json()
+
+    assert body["status"] == "ok", body
+    assert body["objective"] == "fixed"
+    assert body["tie_note"] == ""
+    m = body["meeting"]
+    assert (m["county"], m["district"]) == ("臺北市", "信義區")
+    assert body["nearby_places"], "places within 500 m of the destination"
+    assert [f["friend_id"] for f in body["friends"]] == ["f_1", "f_2", "f_3"]
+
+    dists = []
+    for f, sent in zip(body["friends"], THREE, strict=True):
+        route = _route(client, (sent["lng"], sent["lat"]), DEST).json()
+        assert route["status"] == "ok"
+        assert f["distance_m"] == pytest.approx(route["distance_m"])
+        assert (m["lon"], m["lat"]) == pytest.approx(
+            (route["target"]["snapped_lon"], route["target"]["snapped_lat"]))
+        assert f["name"] == sent["name"] and f["color"] == sent["color"]
+        assert f["path"][0] == pytest.approx([f["snapped_lon"], f["snapped_lat"]], abs=1e-9)
+        assert f["path"][-1] == pytest.approx([m["lon"], m["lat"]], abs=1e-9)
+        assert f["visited_nodes"] > 0
+        dists.append(f["distance_m"])
+    assert body["total_distance_m"] == pytest.approx(sum(dists))
+    assert body["max_distance_m"] == pytest.approx(max(dists))
+    assert client.get(f"/api/runs/{body['run_id']}/result").json() == body
+
+
+def test_fixed_destination_allows_one_friend_but_not_zero_or_eleven(client):
+    body = client.post("/api/meeting/solve", json=_fixed(THREE[:1])).json()
+    assert body["status"] == "ok" and len(body["friends"]) == 1
+    assert body["total_distance_m"] == body["max_distance_m"] == body["friends"][0]["distance_m"]
+
+    eleven = [_friend(f"f_{i}", str(i), 121.0, 25.0) for i in range(11)]
+    reserved = [dict(THREE[0], friend_id="destination")]
+    for friends in ([], eleven, [THREE[0], THREE[0]], reserved):
+        assert client.post("/api/meeting/solve", json=_fixed(friends)).status_code == 422
+    assert client.post("/api/meeting/solve", json=_request(THREE[:1])).status_code == 422
+    bad = _fixed(THREE[:1])
+    bad["destination"]["lat"] = 91
+    assert client.post("/api/meeting/solve", json=bad).status_code == 422
+
+
+def test_fixed_destination_far_from_roads_is_snap_failed(client):
+    body = client.post("/api/meeting/solve", json=_fixed(THREE, (121.005, 25.0137))).json()
+    assert body["status"] == "snap_failed"
+    assert [f["friend_id"] for f in body["friends"]] == ["destination"]
+    assert body["friends"][0]["name"] == "目的地"
+    assert body["message"].startswith("「目的地」離最近的道路")
+
+
+def test_fixed_destination_friend_on_island_is_unreachable(client):
+    island = _friend("f_isl", "島民", 121.031, 25.0001)
+    body = client.post("/api/meeting/solve", json=_fixed([*THREE[:2], island])).json()
+    assert body == {
+        "status": "unreachable",
+        "friend_ids": ["f_isl"],
+        "message": "「島民」所在位置無法開車到達目的地",
+    }
+
+    on_island = client.post("/api/meeting/solve", json=_fixed(THREE[:2], (121.031, 25.0001)))
+    assert on_island.json() == {
+        "status": "unreachable",
+        "friend_ids": ["f_1", "f_2"],
+        "message": "「A、B」所在位置無法開車到達目的地",
+    }
+
+
+def test_fixed_destination_retries_with_a_larger_region(client):
+    friends = [_friend("f_a", "A", 121.2005, 25.0001)]
+    body = client.post("/api/meeting/solve", json=_fixed(friends, (121.2035, 25.0001))).json()
+    assert body["status"] == "ok", body
+    assert body["region_bbox"][3] > 25.08
+    assert body["friends"][0]["distance_m"] > 8000
+
+
+def test_fixed_destination_cache_key_and_rename(client):
+    first = client.post("/api/meeting/solve", json=_fixed(THREE)).json()
+    meeting = client.post("/api/meeting/solve", json=_request(THREE)).json()
+    other = client.post("/api/meeting/solve", json=_fixed(THREE, (121.0050, 25.0001))).json()
+    assert len({first["run_id"], meeting["run_id"], other["run_id"]}) == 3
+    assert other["status"] == "ok" and other["meeting"] != first["meeting"]
+
+    renamed = [dict(THREE[0], name="阿明", color="#123456"), *THREE[1:]]
+    again = client.post("/api/meeting/solve", json=_fixed(renamed)).json()
+    assert again["run_id"] == first["run_id"]
+    assert again["objective"] == "fixed"
+    assert (again["friends"][0]["name"], again["friends"][0]["color"]) == ("阿明", "#123456")
+    assert client.get(f"/api/runs/{first['run_id']}/result").json() == again
+    _, meta = _get_bin(client, f"/api/runs/{first['run_id']}/playback.bin")
+    assert [f["color"] for f in meta["friends"]] == ["#123456", "#DB4437", "#0F9D58"]
+
+
+def test_fixed_destination_cache_hit_does_not_resolve(counting_service):
+    svc, calls = counting_service
+    dest = {"lat": DEST[1], "lng": DEST[0]}
+    first = svc.solve_fixed(THREE, dest)
+    assert calls["trace"] == 3, "one early-stopping Dijkstra per friend"
+    assert calls["solve"] == 0
+    again = svc.solve_fixed(THREE, dest)
+    assert again["run_id"] == first["run_id"] and calls["trace"] == 3
+
+
+def test_fixed_destination_run_serves_roads_and_playback_bins(client):
+    body = client.post("/api/meeting/solve", json=_fixed(THREE)).json()
+    run = body["run_id"]
+    roads, _ = _get_bin(client, f"/api/runs/{run}/roads.bin")
+    assert len(roads["nodeLon"]) > 0
+    arrays, meta = _get_bin(client, f"/api/runs/{run}/playback.bin")
+    assert [f["friendId"] for f in meta["friends"]] == ["f_1", "f_2", "f_3"]
+    for i, f in enumerate(body["friends"]):
+        assert len(arrays[f"{i}.settleNode"]) == f["visited_nodes"]

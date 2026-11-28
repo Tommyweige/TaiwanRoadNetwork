@@ -2,7 +2,7 @@ import type { Layer } from "@deck.gl/core";
 import { DataFilterExtension } from "@deck.gl/extensions";
 import { PathLayer, ScatterplotLayer, TextLayer } from "@deck.gl/layers";
 import { lighten } from "../components/format";
-import type { NearbyPlace, SolveOk } from "../types/api";
+import type { FriendResult, NearbyPlace, SolveOk } from "../types/api";
 import type { FriendPlayback } from "../types/playback";
 import type { Roads } from "../types/roads";
 import {
@@ -12,6 +12,7 @@ import {
   frontierFilterRange,
   treeFilterRange,
 } from "./binary";
+import { meetingTitle, routeLabels, trimPath, type LonLat, type RouteLabel } from "./routeGeometry";
 
 type RGB = [number, number, number];
 
@@ -80,23 +81,55 @@ const filter2 = new DataFilterExtension({ filterSize: 2 });
 
 const FONT = '"Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif';
 
+/**
+ * Additive blending, so overlapping glows brighten instead of covering each other.
+ * The source is weighted by its alpha (never ONE), so colour alpha and layer opacity still apply.
+ */
+const ADDITIVE = {
+  blend: true,
+  blendColorOperation: "add",
+  blendColorSrcFactor: "src-alpha",
+  blendColorDstFactor: "one",
+  blendAlphaOperation: "add",
+  blendAlphaSrcFactor: "src-alpha",
+  blendAlphaDstFactor: "one",
+  depthCompare: "always",
+} as const;
+
+/** Dark translucent chip behind labels on the dark map. */
+const CHIP: [number, number, number, number] = [12, 14, 24, 215];
+
 export interface SceneInput {
   run: PreparedRun;
   result: SolveOk;
   stepOf: (friendId: string) => number;
   finished: boolean;
-  /** Text on the end-point marker once finished. */
+  /** Route draw-on progress once finished, 0..1. */
+  reveal: number;
+  /** Title on the meeting pin; defaults to meetingTitle(result). */
   endLabel?: string;
 }
 
-/** Called every frame while playing; only filterRange values change between calls. */
-export function buildLayers({ run, result, stepOf, finished, endLabel = "集合點" }: SceneInput): Layer[] {
+/** Settled-tree opacity while the search plays. */
+export const TREE_OPACITY_PLAYING = 0.45;
+/** Settled-tree opacity once the routes are fully revealed: none. Several friends' trees stack on the same streets and, at country zoom, hundreds of thousands of segments share each pixel, so any faint opacity still saturates into a solid sheet. */
+export const TREE_OPACITY_REVEALED = 0;
+
+/** Tree opacity fades linearly with the route reveal once the run has finished. */
+export function treeOpacity(finished: boolean, reveal: number): number {
+  if (!finished) return TREE_OPACITY_PLAYING;
+  const t = Math.min(1, Math.max(0, reveal));
+  return TREE_OPACITY_PLAYING + (TREE_OPACITY_REVEALED - TREE_OPACITY_PLAYING) * t;
+}
+
+/** Called every frame while playing or revealing; pure. */
+export function buildLayers({ run, result, stepOf, finished, reveal, endLabel }: SceneInput): Layer[] {
   const layers: Layer[] = [
     new PathLayer({
       id: "roads",
       data: run.roads,
       _pathType: "open",
-      getColor: [110, 110, 110, 150],
+      getColor: [90, 110, 140, 40],
       getWidth: 1,
       widthUnits: "pixels",
       widthMinPixels: 1,
@@ -110,13 +143,13 @@ export function buildLayers({ run, result, stepOf, finished, endLabel = "集合�
         id: `tree-${f.friendId}`,
         data: f.tree,
         _pathType: "open",
-        getColor: [...f.color, 220],
-        getWidth: 2.5,
+        getColor: [...f.color, 255],
+        getWidth: 1.5,
         widthUnits: "pixels",
         extensions: [filter1],
         filterRange: treeFilterRange(stepOf(f.friendId)),
-        // Dimmed once finished so the result paths stand out over overlapping searches.
-        opacity: finished ? 0.35 : 1,
+        opacity: treeOpacity(finished, reveal),
+        visible: treeOpacity(finished, reveal) > 0,
       }),
     );
   }
@@ -125,98 +158,165 @@ export function buildLayers({ run, result, stepOf, finished, endLabel = "集合�
       new ScatterplotLayer({
         id: `frontier-${f.friendId}`,
         data: f.frontier,
-        getFillColor: [...f.light, 230],
-        getRadius: 3.5,
+        getFillColor: [...f.light, 220],
+        getRadius: 2.5,
         radiusUnits: "pixels",
+        parameters: ADDITIVE,
         extensions: [filter2],
         filterRange: frontierFilterRange(stepOf(f.friendId)),
+        // Hidden once finished so nothing glows over the result; the id stays so layer order is stable.
+        visible: !finished,
+        opacity: finished ? 0 : 1,
       }),
     );
   }
 
-  if (finished) layers.push(...resultLayers(result, endLabel));
+  if (!finished) return layers;
+
+  const revealed = reveal >= 1;
+  const pinTitle = endLabel ?? meetingTitle(result);
+  // Once the pin shows a place's name, that place's own small label would just repeat it.
+  const placeLabelHidden = revealed ? pinTitle : undefined;
+  layers.push(...routeLayers(result, reveal), ...placeLayers(result.nearby_places, placeLabelHidden));
+  if (revealed) {
+    layers.push(...meetingPinLayers(result), routeLabelLayer(result), meetingLabelLayer(result, pinTitle));
+  }
   return layers;
 }
 
-function resultLayers(result: SolveOk, endLabel: string): Layer[] {
-  const m = result.meeting;
+interface DrawnRoute {
+  friendId: string;
+  color: RGB;
+  path: LonLat[];
+}
+
+function routeLayers(result: SolveOk, reveal: number): Layer[] {
+  const drawn: DrawnRoute[] = result.friends.map((f: FriendResult) => ({
+    friendId: f.friend_id,
+    color: lighten(f.color, 0),
+    path: trimPath(f.path, reveal),
+  }));
+  const common = {
+    data: drawn,
+    getPath: (d: DrawnRoute) => d.path,
+    widthUnits: "pixels" as const,
+    capRounded: true,
+    jointRounded: true,
+    updateTriggers: { getPath: reveal },
+  };
   return [
-    // White casing so each path stays visible over a search area of its own colour.
-    new PathLayer({
-      id: "final-paths-outline",
-      data: result.friends,
-      getPath: (d: SolveOk["friends"][number]) => d.path,
-      getColor: [255, 255, 255, 255],
-      getWidth: 11,
-      widthUnits: "pixels",
-      capRounded: true,
-      jointRounded: true,
+    new PathLayer<DrawnRoute>({
+      ...common,
+      id: "route-glow",
+      getColor: (d) => [...d.color, 90],
+      getWidth: 14,
+      parameters: ADDITIVE,
     }),
-    new PathLayer({
-      id: "final-paths",
-      data: result.friends,
-      getPath: (d: SolveOk["friends"][number]) => d.path,
-      getColor: (d: SolveOk["friends"][number]) => [...lighten(d.color, 0), 255],
-      getWidth: 7,
-      widthUnits: "pixels",
-      capRounded: true,
-      jointRounded: true,
+    new PathLayer<DrawnRoute>({
+      ...common,
+      id: "route-core",
+      getColor: (d) => [...d.color, 255],
+      getWidth: 4,
     }),
+  ];
+}
+
+function placeLayers(places: NearbyPlace[], hiddenLabel?: string): Layer[] {
+  const labelOf = (d: NearbyPlace) => d.name || d.category;
+  return [
+    // Id "places" and pickable: MapView's tooltip and popup depend on both.
     new ScatterplotLayer<NearbyPlace>({
       id: "places",
-      data: result.nearby_places,
+      data: places,
       getPosition: (d) => [d.lon, d.lat],
-      getFillColor: [255, 255, 255, 255],
-      getLineColor: [30, 30, 30, 255],
+      getFillColor: [24, 28, 40, 255],
+      getLineColor: [220, 228, 240, 255],
       stroked: true,
       lineWidthUnits: "pixels",
-      getLineWidth: 2,
-      getRadius: 7,
+      getLineWidth: 1.5,
+      getRadius: 6,
       radiusUnits: "pixels",
       pickable: true,
       autoHighlight: true,
-      highlightColor: [255, 200, 0, 255],
+      highlightColor: [255, 255, 255, 120],
     }),
     new TextLayer<NearbyPlace>({
       id: "place-labels",
-      data: result.nearby_places,
+      data: hiddenLabel === undefined ? places : places.filter((d) => labelOf(d) !== hiddenLabel),
       getPosition: (d) => [d.lon, d.lat],
-      getText: (d) => d.category,
+      getText: labelOf,
       characterSet: "auto",
       fontFamily: FONT,
-      getSize: 12,
-      getPixelOffset: [0, -16],
-      getColor: [20, 20, 20, 255],
+      getSize: 11,
+      getPixelOffset: [0, -14],
+      getColor: [215, 222, 235, 255],
       background: true,
-      getBackgroundColor: [255, 255, 255, 220],
+      getBackgroundColor: CHIP,
       backgroundPadding: [3, 1],
+    }),
+  ];
+}
+
+function meetingPinLayers(result: SolveOk): Layer[] {
+  const m = result.meeting;
+  const at = (d: typeof m): LonLat => [d.lon, d.lat];
+  return [
+    new ScatterplotLayer({
+      id: "meeting-glow",
+      data: [m],
+      getPosition: at,
+      getFillColor: [255, 255, 255, 60],
+      getRadius: 18,
+      radiusUnits: "pixels",
+      parameters: ADDITIVE,
     }),
     new ScatterplotLayer({
       id: "meeting",
       data: [m],
-      getPosition: (d: typeof m) => [d.lon, d.lat],
-      getFillColor: [255, 215, 0, 255],
-      getLineColor: [0, 0, 0, 255],
+      getPosition: at,
+      getFillColor: [255, 255, 255, 255],
+      getLineColor: [255, 255, 255, 140],
       stroked: true,
-      getRadius: 13,
+      getRadius: 7,
       radiusUnits: "pixels",
       lineWidthUnits: "pixels",
-      getLineWidth: 4,
-    }),
-    new TextLayer({
-      id: "meeting-label",
-      data: [m],
-      getPosition: (d: typeof m) => [d.lon, d.lat],
-      getText: () => endLabel,
-      characterSet: "auto",
-      fontFamily: FONT,
-      fontWeight: "bold",
-      getSize: 15,
-      getPixelOffset: [0, -26],
-      getColor: [0, 0, 0, 255],
-      background: true,
-      getBackgroundColor: [255, 215, 0, 235],
-      backgroundPadding: [5, 2],
+      getLineWidth: 3,
     }),
   ];
+}
+
+function routeLabelLayer(result: SolveOk): Layer {
+  return new TextLayer<RouteLabel>({
+    id: "route-labels",
+    data: routeLabels(result, 1),
+    getPosition: (d) => d.position,
+    getText: (d) => d.text,
+    getColor: (d) => [...lighten(d.color, 0), 255],
+    characterSet: "auto",
+    fontFamily: FONT,
+    fontWeight: "bold",
+    getSize: 13,
+    background: true,
+    getBackgroundColor: CHIP,
+    backgroundPadding: [6, 3],
+  });
+}
+
+function meetingLabelLayer(result: SolveOk, title: string): Layer {
+  const m = result.meeting;
+  return new TextLayer({
+    id: "meeting-label",
+    data: [m],
+    getPosition: (d: typeof m) => [d.lon, d.lat],
+    getText: () => title,
+    characterSet: "auto",
+    fontFamily: FONT,
+    fontWeight: "bold",
+    getSize: 15,
+    getPixelOffset: [0, -24],
+    getColor: [255, 255, 255, 255],
+    background: true,
+    getBackgroundColor: CHIP,
+    backgroundPadding: [7, 3],
+  });
 }

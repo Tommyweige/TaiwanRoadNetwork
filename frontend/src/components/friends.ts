@@ -7,16 +7,16 @@ const LETTERS = "ABCDEFGHIJ";
 
 /** One fixed colour per slot (slot = letter index). */
 export const FRIEND_COLORS: readonly string[] = [
-  "#e6194b",
-  "#3cb44b",
-  "#4363d8",
-  "#f58231",
-  "#911eb4",
-  "#0b9e9e",
-  "#f032e6",
-  "#8a6d00",
-  "#800000",
-  "#000075",
+  "#00E5FF",
+  "#FF2BD6",
+  "#A6FF00",
+  "#FF9F1C",
+  "#9D4EDD",
+  "#FFE600",
+  "#FF4D6D",
+  "#3DDC97",
+  "#4D96FF",
+  "#FF7AC6",
 ];
 
 export interface Friend {

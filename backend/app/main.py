@@ -13,12 +13,15 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
 
+from app.geocode import Geocoder, GeocodeUnavailable
 from app.service import (
     DATA_SOURCE,
+    DESTINATION_ID,
     PREPROCESS_HINT,
     PlaygroundService,
     RunNotFoundError,
@@ -29,6 +32,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CACHE_DIR = REPO_ROOT / "backend" / "data" / "cache"
 MAX_EVENTS_LIMIT = 10_000
 BUNDLE_MEDIA_TYPE = "application/octet-stream"
+GEOCODE_EMPTY_QUERY = "請輸入要搜尋的地點"
+GEOCODE_UNAVAILABLE = "搜尋服務暫時無法使用，請直接在地圖上點選。"
 
 
 @asynccontextmanager
@@ -49,6 +54,8 @@ app.add_middleware(
     compresslevel=6,
     exclude_content_types=(*DEFAULT_EXCLUDED_CONTENT_TYPES, BUNDLE_MEDIA_TYPE),
 )
+# One process-wide geocoder so its throttle and cache are shared; tests replace it.
+app.state.geocoder = Geocoder()
 
 
 # --- models -----------------------------------------------------------------------
@@ -62,9 +69,18 @@ class Friend(BaseModel):
     color: str
 
 
+class LatLng(BaseModel):
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
+
+
 class SolveRequest(BaseModel):
-    friends: list[Friend] = Field(min_length=2, max_length=10)
+    """Without ``destination``: 2–10 friends and a 集合點 search. With it: 1–10 friends,
+    each routed to the fixed destination; ``objective`` is then ignored."""
+
+    friends: list[Friend] = Field(min_length=1, max_length=10)
     objective: Literal["min_sum", "minimax"] = "min_sum"
+    destination: LatLng | None = None
 
     @field_validator("friends")
     @classmethod
@@ -74,15 +90,43 @@ class SolveRequest(BaseModel):
             raise ValueError("friend_id must be unique")
         return friends
 
-
-class LatLng(BaseModel):
-    lat: float = Field(ge=-90, le=90)
-    lng: float = Field(ge=-180, le=180)
+    @model_validator(mode="after")
+    def two_friends_without_destination(self) -> SolveRequest:
+        if self.destination is None and len(self.friends) < 2:
+            raise ValueError("at least 2 friends are needed without a destination")
+        if self.destination is not None and any(
+            f.friend_id == DESTINATION_ID for f in self.friends
+        ):
+            raise ValueError(f"friend_id {DESTINATION_ID!r} is reserved for the destination")
+        return self
 
 
 class RouteRequest(BaseModel):
     source: LatLng
     target: LatLng
+
+
+class SnapCheckPoint(BaseModel):
+    id: str = Field(min_length=1, max_length=40)
+    lng: float = Field(ge=117.5, le=122.5)  # 117.5 keeps Kinmen (~118.3°E) checkable
+    lat: float = Field(ge=21.5, le=26.5)
+
+
+class SnapCheckRequest(BaseModel):
+    points: list[SnapCheckPoint] = Field(min_length=1, max_length=11)
+
+
+class SnapCheckResult(BaseModel):
+    id: str
+    ok: bool
+    snap_distance_m: float | None
+    snapped_lng: float | None
+    snapped_lat: float | None
+    island: int | None
+
+
+class SnapCheckResponse(BaseModel):
+    points: list[SnapCheckResult]
 
 
 class Health(BaseModel):
@@ -193,6 +237,18 @@ class EventsPage(BaseModel):
     events: list[dict]
 
 
+class GeocodeResult(BaseModel):
+    name: str
+    address: str
+    lat: float
+    lng: float
+    kind: str | None = None
+
+
+class GeocodeResponse(BaseModel):
+    results: list[GeocodeResult]
+
+
 # --- dependencies -------------------------------------------------------------------
 
 
@@ -204,6 +260,13 @@ def get_service(request: Request) -> PlaygroundService:
 
 
 Service = Annotated[PlaygroundService, Depends(get_service)]
+
+
+def get_geocoder(request: Request) -> Geocoder:
+    return request.app.state.geocoder
+
+
+GeocoderDep = Annotated[Geocoder, Depends(get_geocoder)]
 
 
 def _not_found(exc: RunNotFoundError) -> HTTPException:
@@ -228,14 +291,61 @@ def graph_status(request: Request) -> GraphStatus:
     return GraphStatus(**service.status())
 
 
+@app.get("/api/geocode", response_model=GeocodeResponse)
+async def geocode(
+    geocoder: GeocoderDep,
+    q: Annotated[str, Query(min_length=1, max_length=100)],
+    viewbox: str | None = None,
+) -> GeocodeResponse:
+    query = q.strip()
+    if not query:
+        raise HTTPException(status_code=422, detail=GEOCODE_EMPTY_QUERY)
+    box = _parse_viewbox(viewbox)
+    try:
+        results = await run_in_threadpool(geocoder.search, query, box)
+    except GeocodeUnavailable:
+        raise HTTPException(status_code=502, detail=GEOCODE_UNAVAILABLE) from None
+    return GeocodeResponse(results=[GeocodeResult(**r) for r in results])
+
+
+def _parse_viewbox(viewbox: str | None) -> tuple[float, float, float, float] | None:
+    if viewbox is None:
+        return None
+    detail = "viewbox 格式應為 minLng,minLat,maxLng,maxLat"
+    parts = viewbox.split(",")
+    if len(parts) != 4:
+        raise HTTPException(status_code=422, detail=detail)
+    try:
+        min_lng, min_lat, max_lng, max_lat = (float(part) for part in parts)
+    except ValueError:
+        raise HTTPException(status_code=422, detail=detail) from None
+    in_range = (
+        100 <= min_lng <= 140
+        and 100 <= max_lng <= 140
+        and 10 <= min_lat <= 35
+        and 10 <= max_lat <= 35
+    )
+    if not in_range or min_lng >= max_lng or min_lat >= max_lat:
+        raise HTTPException(status_code=422, detail=detail)
+    return (min_lng, min_lat, max_lng, max_lat)
+
+
 @app.post("/api/meeting/solve", response_model=SolveResponse)
 def meeting_solve(body: SolveRequest, service: Service):
-    return service.solve([f.model_dump() for f in body.friends], body.objective)
+    friends = [f.model_dump() for f in body.friends]
+    if body.destination is not None:
+        return service.solve_fixed(friends, body.destination.model_dump())
+    return service.solve(friends, body.objective)
 
 
 @app.post("/api/algorithm/dijkstra", response_model=RouteResponse)
 def algorithm_dijkstra(body: RouteRequest, service: Service):
     return service.route(body.source.model_dump(), body.target.model_dump())
+
+
+@app.post("/api/snap/check", response_model=SnapCheckResponse)
+def snap_check(body: SnapCheckRequest, service: Service):
+    return {"points": service.check_points([p.model_dump() for p in body.points])}
 
 
 @app.get("/api/runs/{run_id}/result", response_model=SolveOk | RouteOk)
