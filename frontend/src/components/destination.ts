@@ -7,7 +7,7 @@ import type { SolveOk, SolveRequest } from "../types/api";
 export const DESTINATION_ID = "destination";
 export const DESTINATION_COLOR = "#F1F3F5";
 export const DESTINATION_NAME = "目的地";
-export const DESTINATION_FIRST_HINT = "先在地圖上點一下放目的地，再點其他位置加入使用者。";
+export const DESTINATION_FIRST_HINT = "先在地圖上點一下放目的地，再點其他位置加入出發的人。";
 
 export type Destination = { lng: number; lat: number } | null;
 
@@ -29,5 +29,5 @@ export function toFixedSolveRequest(friends: Friend[], d: Destination): SolveReq
 
 /** The user picked the destination themself, so no nearby-place name is put on it (it could be a different shop). */
 export function fixedSummary(result: SolveOk): string {
-  return `目的地 · ${result.friends.length} 位使用者 · 總距離 ${formatKm(result.total_distance_m)}`;
+  return `目的地 · ${result.friends.length} 人 · 總距離 ${formatKm(result.total_distance_m)}`;
 }

@@ -1,6 +1,6 @@
 import type { Player } from "../animation/player";
 
-const TOGGLE_LABEL = { idle: "播放", playing: "暫停", paused: "繼續", finished: "播放" } as const;
+const TOGGLE_LABEL = { idle: "▶ 播放", playing: "❚❚ 暫停", paused: "▶ 繼續", finished: "▶ 播放" } as const;
 
 export default function PlaybackControls({ player }: { player: Player }) {
   const toggle = () => {
@@ -15,17 +15,17 @@ export default function PlaybackControls({ player }: { player: Player }) {
         <button type="button" className="primary" onClick={toggle}>
           {TOGGLE_LABEL[player.status]}
         </button>
-        <button type="button" onClick={() => player.stepBackward()}>
-          上一步
+        <button type="button" className="icon" aria-label="上一步" title="上一步" onClick={() => player.stepBackward()}>
+          ‹
         </button>
-        <button type="button" onClick={() => player.stepForward()}>
-          下一步
+        <button type="button" className="icon" aria-label="下一步" title="下一步" onClick={() => player.stepForward()}>
+          ›
         </button>
         <button type="button" onClick={() => player.restart(performance.now())}>
           重播
         </button>
-        <button type="button" onClick={() => player.skipToEnd()}>
-          跳到結果
+        <button type="button" disabled={player.status === "finished"} onClick={() => player.skipToEnd()}>
+          看結果
         </button>
       </div>
       <div
