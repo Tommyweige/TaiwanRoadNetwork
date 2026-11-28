@@ -2,7 +2,7 @@ import { MapLibreOverlay } from "@deck.gl/maplibre";
 import type { PickingInfo } from "@deck.gl/core";
 import { maplibregl } from "./maplibreSetup";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Player } from "../animation/player";
 import type { Friend } from "../components/friends";
 import { formatMeters } from "../components/format";
@@ -10,7 +10,16 @@ import type { NearbyPlace, SolveOk } from "../types/api";
 import { FriendMarkers } from "./friendMarkers";
 import { buildLayers, type PreparedRun } from "./layers";
 import { routeBounds } from "./routeGeometry";
-import { TAIWAN_CENTER, TAIWAN_ZOOM, osmStyle } from "./style";
+import {
+  BASE_GROUPS,
+  layerVisibility,
+  loadChoice,
+  saveChoice,
+  type BaseGroup,
+  type BaseLayerChoice,
+} from "./baseLayers";
+import "./mapLayers.css";
+import { BASE_STYLE_URL, TAIWAN_CENTER, TAIWAN_ZOOM } from "./style";
 
 export interface MapRun {
   result: SolveOk;
@@ -48,6 +57,25 @@ function easeOutCubic(t: number): number {
   return 1 - (1 - t) ** 3;
 }
 
+/** Label expression: the local (Chinese) name only, Latin name as a fallback. */
+const LOCAL_NAME: maplibregl.ExpressionSpecification = ["coalesce", ["get", "name"], ["get", "name:latin"]];
+
+/** Show local names on every text label of the freshly loaded style. */
+function applyLocalNames(map: maplibregl.Map): void {
+  for (const layer of map.getStyle().layers) {
+    if (layer.type === "symbol" && layer.layout?.["text-field"] !== undefined) {
+      map.setLayoutProperty(layer.id, "text-field", LOCAL_NAME);
+    }
+  }
+}
+
+function applyChoice(map: maplibregl.Map, choice: BaseLayerChoice): void {
+  const ids = map.getStyle().layers.map((l) => l.id);
+  for (const [id, v] of Object.entries(layerVisibility(ids, choice))) {
+    map.setLayoutProperty(id, "visibility", v);
+  }
+}
+
 function placeText(p: NearbyPlace): string {
   return `${p.name}（${p.category}，${formatMeters(p.distance_m)}）`;
 }
@@ -68,16 +96,23 @@ export default function MapView({ markers, run, onMapClick, onMoveMarker, fitPad
   labelResultRef.current = labelResult;
   /** Redraws the current run's frame; null when there is no run. */
   const drawRef = useRef<(() => void) | null>(null);
+  const [choice, setChoice] = useState<BaseLayerChoice>(() => loadChoice());
+  const choiceRef = useRef(choice);
+  choiceRef.current = choice;
 
   // Create the map once.
   useEffect(() => {
     if (!container.current) return;
     const map = new maplibregl.Map({
       container: container.current,
-      style: osmStyle,
+      style: BASE_STYLE_URL,
       center: TAIWAN_CENTER,
       zoom: TAIWAN_ZOOM,
       attributionControl: { compact: false },
+    });
+    map.on("style.load", () => {
+      applyLocalNames(map);
+      applyChoice(map, choiceRef.current);
     });
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
     const popup = new maplibregl.Popup({ closeButton: true, closeOnClick: false, offset: 12 });
@@ -112,6 +147,13 @@ export default function MapView({ markers, run, onMapClick, onMoveMarker, fitPad
     };
     // Created once; onMoveMarker is kept current by the effect below.
   }, []);
+
+  // Remember the base-layer choice and apply it (style.load applies it on first load).
+  useEffect(() => {
+    saveChoice(choice);
+    const map = mapRef.current;
+    if (map?.isStyleLoaded()) applyChoice(map, choice);
+  }, [choice]);
 
   useEffect(() => {
     markersRef.current?.setMoveHandler(onMoveMarker);
@@ -192,5 +234,56 @@ export default function MapView({ markers, run, onMapClick, onMoveMarker, fitPad
     drawRef.current?.();
   }, [labelResult]);
 
-  return <div ref={container} className="map" />;
+  return (
+    <div className="map-wrap">
+      <div ref={container} className="map" />
+      <BaseLayerControl choice={choice} onToggle={(key, on) => setChoice((c) => ({ ...c, [key]: on }))} />
+    </div>
+  );
+}
+
+/** 「地圖」 button with a checklist of base-map layer groups. */
+function BaseLayerControl({
+  choice,
+  onToggle,
+}: {
+  choice: BaseLayerChoice;
+  onToggle: (key: BaseGroup, on: boolean) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+
+  // Close on a press anywhere outside the control.
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      if (!root.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
+  }, [open]);
+
+  return (
+    <div ref={root} className="map-layers">
+      <button
+        type="button"
+        className="map-layers__button"
+        aria-expanded={open}
+        aria-controls="map-layers-panel"
+        onClick={() => setOpen((o) => !o)}
+      >
+        地圖
+      </button>
+      {open && (
+        <div id="map-layers-panel" className="map-layers__panel" role="group" aria-label="底圖圖層">
+          {BASE_GROUPS.map((g) => (
+            <label key={g.key} className="map-layers__item">
+              <input type="checkbox" checked={choice[g.key]} onChange={(e) => onToggle(g.key, e.target.checked)} />
+              {g.label}
+            </label>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
