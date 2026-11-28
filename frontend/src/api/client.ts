@@ -4,8 +4,12 @@ import type {
   GraphStatus,
   RouteRequest,
   RouteResponse,
+  SnapCheckPoint,
+  SnapCheckResponse,
+  SnapCheckResult,
   SolveRequest,
   SolveResponse,
+  ViewBox,
 } from "../types/api";
 import type { FriendPlayback } from "../types/playback";
 import type { Roads } from "../types/roads";
@@ -19,8 +23,10 @@ export interface Api {
   roads(runId: string): Promise<Roads>;
   playback(runId: string): Promise<FriendPlayback[]>;
   graphStatus(): Promise<GraphStatus>;
-  /** Place name / address search (0–5 results); errors are ApiError with the backend's message. */
-  geocode(q: string): Promise<GeocodeResult[]>;
+  /** Place name / address search (0–5 results). `viewbox` biases toward the visible map. Errors are ApiError with the backend's message. */
+  geocode(q: string, viewbox?: ViewBox | null): Promise<GeocodeResult[]>;
+  /** Whether each point lies on the road network. Errors are ApiError with the backend's message. */
+  snapCheck(points: SnapCheckPoint[]): Promise<SnapCheckResult[]>;
 }
 
 async function send(url: string, init?: RequestInit): Promise<Response> {
@@ -55,6 +61,13 @@ async function requestBinary(url: string): Promise<ArrayBuffer> {
 
 const runUrl = (runId: string, file: string) => `/api/runs/${encodeURIComponent(runId)}/${file}`;
 
+/** Search URL. A viewbox is four numbers (minLng, minLat, maxLng, maxLat), each to 4 decimal places, joined by commas. */
+export function geocodeUrl(q: string, viewbox?: ViewBox | null): string {
+  const url = `/api/geocode?q=${encodeURIComponent(q)}`;
+  if (viewbox == null) return url;
+  return `${url}&viewbox=${viewbox.map((n) => n.toFixed(4)).join(",")}`;
+}
+
 export const httpApi: Api = {
   solve: (req) =>
     request<SolveResponse>("/api/meeting/solve", {
@@ -71,7 +84,15 @@ export const httpApi: Api = {
   roads: async (runId) => roadsFromBundle(await requestBinary(runUrl(runId, "roads.bin"))),
   playback: async (runId) => playbackFromBundle(await requestBinary(runUrl(runId, "playback.bin"))),
   graphStatus: () => request<GraphStatus>("/api/graph/status"),
-  geocode: async (q) => (await request<GeocodeResponse>(`/api/geocode?q=${encodeURIComponent(q)}`)).results,
+  geocode: async (q, viewbox) => (await request<GeocodeResponse>(geocodeUrl(q, viewbox))).results,
+  snapCheck: async (points) =>
+    (
+      await request<SnapCheckResponse>("/api/snap/check", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ points }),
+      })
+    ).points,
 };
 
 /** The mock is only bundled-in and used when VITE_MOCK_API=1. */

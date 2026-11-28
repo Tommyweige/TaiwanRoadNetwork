@@ -6,6 +6,7 @@
  * - With `destination` (fixed mode), the meeting point is the grid node nearest to it.
  * - route(): an endpoint more than 30 km from the nearest grid node gets snap_failed.
  * - geocode(): three fixed places; a query containing 「故障」 throws the service-unavailable error.
+ * - snapCheck(): nearest grid node; farther than 2 km is off the network, within 300 m is ok.
  */
 import type { Api } from "../api/client";
 import { toPlayback, toRoads } from "../api/convert";
@@ -19,9 +20,12 @@ import type {
   RouteOk,
   RouteRequest,
   RouteResponse,
+  SnapCheckPoint,
+  SnapCheckResult,
   SolveOk,
   SolveRequest,
   SolveResponse,
+  ViewBox,
 } from "../types/api";
 
 const SIZE = 6;
@@ -354,16 +358,58 @@ const PLACES: GeocodeResult[] = [
 ];
 
 /** Substring match on name or address; a query containing 「故障」 fails like an unavailable service. */
-async function geocode(q: string): Promise<GeocodeResult[]> {
+async function geocode(q: string, _viewbox?: ViewBox | null): Promise<GeocodeResult[]> {
+  void _viewbox;
   await delay(250);
   if (q.includes("故障")) throw new ApiError("搜尋服務暫時無法使用，請直接在地圖上點選。");
   return PLACES.filter((p) => p.name.includes(q) || p.address.includes(q) || q.includes(p.name));
+}
+
+/** Equirectangular metres. `lat` is the query latitude in degrees. */
+function metresBetween(lng: number, lat: number, nodeLng: number, nodeLat: number): number {
+  const dx = (nodeLng - lng) * Math.cos((lat * Math.PI) / 180) * 111320;
+  const dy = (nodeLat - lat) * 110540;
+  return Math.hypot(dx, dy);
+}
+
+async function snapCheck(points: SnapCheckPoint[]): Promise<SnapCheckResult[]> {
+  await delay(80);
+  return points.map((p) => {
+    let best = 0;
+    let bestD = Infinity;
+    for (let i = 0; i < grid.lon.length; i++) {
+      const d = metresBetween(p.lng, p.lat, grid.lon[i]!, grid.lat[i]!);
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    }
+    if (bestD > 2000) {
+      return {
+        id: p.id,
+        ok: false,
+        snap_distance_m: null,
+        snapped_lng: null,
+        snapped_lat: null,
+        island: null,
+      };
+    }
+    return {
+      id: p.id,
+      ok: bestD <= 300,
+      snap_distance_m: Math.round(bestD * 10) / 10,
+      snapped_lng: grid.lon[best]!,
+      snapped_lat: grid.lat[best]!,
+      island: 0,
+    };
+  });
 }
 
 export const mockApi: Api = {
   solve,
   route,
   geocode,
+  snapCheck,
   async roads() {
     await delay(100);
     return toRoads(roadsJson());
