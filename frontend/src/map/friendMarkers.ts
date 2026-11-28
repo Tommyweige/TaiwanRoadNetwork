@@ -18,6 +18,39 @@ export function markerTitle(name: string, warning?: string): string {
   return warning ? `${name}：${warning}` : `${name}（可拖曳）`;
 }
 
+const DARK_TEXT = "#111318";
+const WHITE_TEXT = "#ffffff";
+const WHITE_TEXT_SHADOW = "0 1px 2px rgba(0, 0, 0, 0.55)";
+
+/** sRGB channel 0–255 to linear light (WCAG 2 relative luminance). */
+function linearChannel(channel: number): number {
+  const srgb = channel / 255;
+  return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+}
+
+function relativeLuminance(hex: string): number {
+  const value = Number.parseInt(hex.slice(1), 16);
+  const red = linearChannel((value >> 16) & 0xff);
+  const green = linearChannel((value >> 8) & 0xff);
+  const blue = linearChannel(value & 0xff);
+  return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+}
+
+function contrastRatio(first: number, second: number): number {
+  const lighter = Math.max(first, second);
+  const darker = Math.min(first, second);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+/** Black or white text, whichever contrasts more with a `#rrggbb` fill, and the matching shadow. */
+export function markerTextColor(background: string): { color: string; shadow: string } {
+  const fill = relativeLuminance(background);
+  const dark = contrastRatio(fill, relativeLuminance(DARK_TEXT));
+  const white = contrastRatio(fill, relativeLuminance(WHITE_TEXT));
+  if (white > dark) return { color: WHITE_TEXT, shadow: WHITE_TEXT_SHADOW };
+  return { color: DARK_TEXT, shadow: "none" };
+}
+
 function markerElement(): HTMLDivElement {
   const el = document.createElement("div");
   el.className = "friend-marker";
@@ -66,6 +99,9 @@ export class FriendMarkers {
       const warning = warnings[f.id];
       el.classList.toggle("friend-marker--warn", Boolean(warning));
       el.style.setProperty("--friend-color", f.color);
+      const text = markerTextColor(f.color);
+      el.style.color = text.color;
+      el.style.textShadow = text.shadow;
       el.textContent = avatarInitial(f.name);
       el.title = markerTitle(f.name, warning);
     }
