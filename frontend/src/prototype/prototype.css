@@ -804,9 +804,32 @@
   width: 44px;
   height: 44px;
   border-radius: 50%;
-  background-color: transparent;
-  background-position: center;
-  filter: invert(1);
+  min-width: 44px;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  position: absolute;
+  inset: 0;
+  /* MapLibre's compact rule sets display: block with higher specificity. */
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  filter: none;
+}
+.map-wrap--chrome .maplibregl-ctrl-attrib-button::before {
+  content: "i";
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 1.5px solid #f2f2f7;
+  border-radius: 50%;
+  color: #f2f2f7;
+  font: 700 13px/1 Georgia, serif;
 }
 .map-wrap--chrome .maplibregl-ctrl-attrib.maplibregl-compact-show {
   width: auto;
@@ -971,6 +994,8 @@
   bottom: calc(env(safe-area-inset-bottom, 0px) + 16px + 62px + 10px);
 }
 .proto-switcher button {
+  flex: none;
+  white-space: nowrap;
   min-width: 44px;
   min-height: 44px;
   padding: 6px 10px;
