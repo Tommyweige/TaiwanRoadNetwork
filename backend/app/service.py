@@ -42,6 +42,7 @@ from app.bundle import encode_bundle
 from app.graph.snap import SnapOverlay, snap_friends
 from app.graph.store import Region, RoadGraph
 from app.optimization.meeting_point import (
+    FriendRoute,
     MeetingResult,
     UnreachableFriendsError,
     solve_meeting,
@@ -59,6 +60,8 @@ CACHE_FILES = ("nodes.parquet", "edges.parquet", "admin_areas.parquet", "places.
                "meta.json")
 ROUTE_COLOR = "#00E5FF"
 ROUTE_NAMES = {"source": "起點", "target": "終點"}
+DESTINATION_ID = "destination"  # snap id of a fixed destination (``solve_fixed``)
+DESTINATION_NAME = "目的地"
 PREPROCESS_HINT = "尚未載入道路資料，請先執行 python -u scripts/preprocess_osm.py 建立快取"
 
 # Playback per-friend fields: scalar meta, then arrays with their bundle dtype.
@@ -243,6 +246,69 @@ class PlaygroundService:
             "message": _quote_names([names[f] for f in unreachable]) + "所在位置無法開車到達其他人",
         }
 
+    def solve_fixed(self, friends: list[dict], destination: dict) -> dict:
+        """Route each of ``friends`` to the fixed ``destination`` (lat, lng): no 集合點 search.
+
+        One Dijkstra per friend, stopping once the destination settles. The result has the
+        ``solve`` shape with objective "fixed"; ``status`` is "ok", "snap_failed" (the
+        destination's id is ``DESTINATION_ID``) or "unreachable".
+        """
+        dest = (float(destination["lng"]), float(destination["lat"]))
+        key = self._request_key(friends, ["fixed", round(dest[0], 6), round(dest[1], 6)])
+        run = self._lookup(key)
+        if run is not None:
+            return run.rename(friends)
+
+        g = self.graph
+        ends = [*friends, {"friend_id": DESTINATION_ID, "name": DESTINATION_NAME}]
+        points = [(float(f["lng"]), float(f["lat"])) for f in friends] + [dest]
+        names = {f["friend_id"]: f["name"] for f in friends}
+        unreachable: list[str] = []
+        for make_region in self._regions(points):
+            region = make_region()
+            overlay = snap_friends(
+                g, region, [(e["friend_id"], p[0], p[1]) for e, p in zip(ends, points)],
+                max_snap_m=MAX_SNAP_M,
+            )
+            failed = [e for e in ends if not overlay.results[e["friend_id"]].ok]
+            if failed:
+                return self._snap_failed(failed, overlay)
+            cut_off = self._other_islands(overlay, [e["friend_id"] for e in ends],
+                                          anchor=DESTINATION_ID)
+            if cut_off:
+                unreachable = cut_off
+                break
+            adjacency = overlay.apply(region.adjacency())
+            dst_node = overlay.results[DESTINATION_ID].node_id
+            results, traces = {}, {}
+            for fid in names:
+                results[fid], traces[fid] = Dijkstra().generate_trace(
+                    adjacency, overlay.results[fid].node_id, target=dst_node, friend_id=fid
+                )
+            unreachable = [fid for fid, res in results.items() if dst_node not in res.dist]
+            if unreachable:
+                continue
+            per_friend = {}
+            for fid, res in results.items():
+                path_nodes, edge_ids, distance = res.path(dst_node)
+                per_friend[fid] = FriendRoute(overlay.results[fid].node_id, distance,
+                                              path_nodes, edge_ids)
+            dists = [r.distance_m for r in per_friend.values()]
+            meeting = MeetingResult(
+                objective="fixed", meeting_node=dst_node, total_distance_m=sum(dists),
+                max_distance_m=max(dists), per_friend=per_friend, candidate_count=1,
+                traces=traces, results=results, tie_note="",
+            )
+            snap = overlay.results[DESTINATION_ID]
+            return self._store_run(key, friends, region, overlay, meeting,
+                                   (snap.snapped_lon, snap.snapped_lat))
+
+        return {
+            "status": "unreachable",
+            "friend_ids": unreachable,
+            "message": _quote_names([names[f] for f in unreachable]) + "所在位置無法開車到達目的地",
+        }
+
     def _lookup(self, run_id: str) -> _Run | None:
         """The run, marked most recently used; None when unknown or evicted."""
         with self._lock:
@@ -251,11 +317,13 @@ class PlaygroundService:
                 self._runs.move_to_end(run_id)
             return run
 
-    def _other_islands(self, overlay: SnapOverlay, ids: list[str]) -> list[str]:
+    def _other_islands(self, overlay: SnapOverlay, ids: list[str],
+                       anchor: str | None = None) -> list[str]:
         """Ids snapped onto a different road-network island than the largest group's.
 
-        Ties go to the island of the first id; empty when all share one island. A virtual
-        snap node takes the island of its split edge's from-node.
+        Ties go to the island of the first id; empty when all share one island. With
+        ``anchor`` (one of ``ids``), the island is the anchor's instead of the largest. A
+        virtual snap node takes the island of its split edge's from-node.
         """
         g = self.graph
         nodes = []
@@ -263,7 +331,10 @@ class PlaygroundService:
             snap = overlay.results[fid]
             nodes.append(snap.node_id if snap.node_id >= 0 else int(g.edge_from[snap.edge_id]))
         comp = g.component_of(np.array(nodes, dtype=np.int64)).tolist()
-        main = max(dict.fromkeys(comp), key=comp.count)
+        if anchor is None:
+            main = max(dict.fromkeys(comp), key=comp.count)
+        else:
+            main = comp[ids.index(anchor)]
         return [fid for fid, c in zip(ids, comp) if c != main]
 
     def _regions(self, points: list[tuple[float, float]]):
@@ -378,8 +449,11 @@ class PlaygroundService:
             return _copy_result(existing.result)
         return existing.rename(run.result["friends"])
 
-    def _request_key(self, friends: list[dict], objective: str) -> str:
-        """Friend ids and rounded positions, objective, data version: not names or colours."""
+    def _request_key(self, friends: list[dict], objective: str | list) -> str:
+        """Friend ids and rounded positions, objective, data version: not names or colours.
+
+        A fixed-destination solve passes ``["fixed", lon, lat]`` as ``objective``.
+        """
         parts = [
             (f["friend_id"], round(float(f["lng"]), 6), round(float(f["lat"]), 6))
             for f in friends
@@ -406,9 +480,11 @@ class PlaygroundService:
                 messages.append(f"{_quote_names([f['name']])}附近找不到可開車的道路，請把位置移近道路")
         return {"status": "snap_failed", "friends": out, "message": "；".join(messages)}
 
-    def _store_run(self, key, friends, region, overlay, meeting: MeetingResult) -> dict:
-        g = self.graph
-        mlon, mlat = g.node_lonlat(meeting.meeting_node)
+    def _store_run(self, key, friends, region, overlay, meeting: MeetingResult,
+                   meeting_lonlat: tuple[float, float] | None = None) -> dict:
+        """Store a solved run. ``meeting_lonlat`` overrides the meeting node's position
+        (a fixed destination may be a virtual snap node)."""
+        mlon, mlat = meeting_lonlat or self.graph.node_lonlat(meeting.meeting_node)
         where = locate(self.admin_areas, mlon, mlat)
         friend_out = []
         for f in friends:
