@@ -11,6 +11,25 @@
   inset: 0;
 }
 
+/* Loading chip: same dark chip as .map-layers__button, centred near the top.
+   z-index 5 matches .map-layers: above the canvas, below the panel (z 10) and sheet (z 20). */
+.map-loading {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 12px);
+  left: 50%;
+  z-index: 5;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 6px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 8px;
+  background: rgba(12, 14, 24, 0.85);
+  color: #e8eaf2;
+  font-size: 13px;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
 /* 「地圖」 layer control. Desktop: top-left of the map, just right of the floating card
    (12px + 360px + 12px). Below the card (z 10) and the bottom sheet (z 20),
    above the map canvas and the deck.gl overlay (z 2). */
@@ -66,14 +85,13 @@
   accent-color: var(--accent, #00e5ff);
 }
 
-/* Phones: the card becomes a bottom sheet, the zoom buttons sit top-right and the
-   attribution is moved to the top-left, so the control goes top-left just under it
-   (room for two attribution lines). The fixed .map-wrap is its own stacking context, so
-   the control can't rise above the bottom sheet; the checklist goes two columns to stay
-   short and end above the sheet's peek height. */
+/* Phones: the card becomes a bottom sheet. Zoom and the compact attribution sit
+   top-right, so this control stays top-left. The fixed .map-wrap is its own stacking
+   context, so the control can't rise above the bottom sheet; the checklist goes two
+   columns to stay short and end above the sheet's peek height. */
 @media (max-width: 767px) {
   .map-layers {
-    top: calc(env(safe-area-inset-top, 0px) + 60px);
+    top: calc(env(safe-area-inset-top, 0px) + 12px);
     left: 10px;
   }
   .map-layers__panel {
