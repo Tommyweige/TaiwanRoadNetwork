@@ -2,11 +2,11 @@ import { MapLibreOverlay } from "@deck.gl/maplibre";
 import type { PickingInfo } from "@deck.gl/core";
 import { maplibregl } from "./maplibreSetup";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import type { Player } from "../animation/player";
 import type { Friend } from "../components/friends";
 import { formatMeters } from "../components/format";
-import type { NearbyPlace, SolveOk } from "../types/api";
+import type { NearbyPlace, SolveOk, ViewBox } from "../types/api";
 import { FriendMarkers } from "./friendMarkers";
 import { buildLayers, type PreparedRun } from "./layers";
 import { routeBounds } from "./routeGeometry";
@@ -47,6 +47,8 @@ interface Props {
   pendingLabel?: string;
   onConfirmPending?: () => void;
   onCancelPending?: () => void;
+  /** Filled with a reader of the visible bounds once the map exists; cleared on cleanup. */
+  viewboxRef?: MutableRefObject<(() => ViewBox | null) | null>;
 }
 
 export interface MapFocus {
@@ -69,6 +71,22 @@ const REVEAL_MS = 1500;
 
 function easeOutCubic(t: number): number {
   return 1 - (1 - t) ** 3;
+}
+
+function clamp(n: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, n));
+}
+
+/** Visible bounds as [west, south, east, north], or null when the map is gone or the clamped box is empty. */
+function currentViewbox(map: maplibregl.Map | null): ViewBox | null {
+  if (!map) return null;
+  const bounds = map.getBounds();
+  const west = clamp(bounds.getWest(), 100, 140);
+  const south = clamp(bounds.getSouth(), 10, 35);
+  const east = clamp(bounds.getEast(), 100, 140);
+  const north = clamp(bounds.getNorth(), 10, 35);
+  if (west >= east || south >= north) return null;
+  return [west, south, east, north];
 }
 
 /** Label expression: the local (Chinese) name only, Latin name as a fallback. */
@@ -106,6 +124,7 @@ export default function MapView({
   pendingLabel,
   onConfirmPending,
   onCancelPending,
+  viewboxRef,
 }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -188,7 +207,9 @@ export default function MapView({
     popupRef.current = popup;
     pendingPopupRef.current = pendingPopup;
     markersRef.current = new FriendMarkers(map, onMoveMarker);
+    if (viewboxRef) viewboxRef.current = () => currentViewbox(mapRef.current);
     return () => {
+      if (viewboxRef) viewboxRef.current = null;
       ignoreCloseRef.current = true;
       markersRef.current?.destroy();
       markersRef.current = null;

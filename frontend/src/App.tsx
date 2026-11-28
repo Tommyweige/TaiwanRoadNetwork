@@ -16,18 +16,18 @@ import SpeedPicker from "./components/SpeedPicker";
 import {
   DESTINATION_COLOR,
   destinationMarker,
-  DESTINATION_NAME,
+  destinationName,
   fixedSummary,
   toFixedSolveRequest,
 } from "./components/destination";
 import { DEFAULT_SPEED, formatKm, speedDurationMs, type Speed } from "./components/format";
 import { toFriendInputs, withFriendNames } from "./components/friends";
-import { endpointMarkers, routeToSolveView, toRouteRequest } from "./components/route";
+import { endpointMarkers, endpointName, routeToSolveView, toRouteRequest } from "./components/route";
 import { initialSession, sessionReducer, type Mode } from "./components/session";
 import { prepareRun } from "./map/layers";
 import MapView, { type FitPadding, type MapFocus, type MapRun } from "./map/MapView";
 import { meetingTitle } from "./map/routeGeometry";
-import type { GraphStatus, Objective, RouteOk, SolveOk } from "./types/api";
+import type { GraphStatus, Objective, RouteOk, SolveOk, ViewBox } from "./types/api";
 import "./styles.css";
 
 const TABS: { value: Mode; label: string }[] = [
@@ -82,6 +82,7 @@ export default function App() {
   const counter = useRef(0);
   /** Where the map flies after a search pick; seq makes a repeat pick of the same place fly again. */
   const [focus, setFocus] = useState<MapFocus | null>(null);
+  const viewboxRef = useRef<(() => ViewBox | null) | null>(null);
 
   const mode = session.mode;
   const active = session[mode];
@@ -150,9 +151,9 @@ export default function App() {
 
   const routeMarkers = useMemo(() => endpointMarkers(endpoints), [endpoints]);
 
-  // A search pick does what a map click there would do in the current mode.
+  // A search pick is named and applied immediately. Map clicks stay unnamed and wait for confirmation.
   const onSearchPick = (lng: number, lat: number, name: string) => {
-    if (mode === "route") onPlaceEndpoint(lng, lat, true);
+    if (mode === "route") dispatch({ type: "placeEndpoint", lng, lat, name, direct: true });
     else if (mode === "fixed") onFixedMapClick(lng, lat, name, true);
     else onAddFriend(lng, lat, name, true);
     setFocus((f) => ({ lng, lat, seq: (f?.seq ?? 0) + 1 }));
@@ -265,7 +266,7 @@ export default function App() {
         dispatch({ type: "runFailed", tab, token, error: solveFailureMessage(res) });
         return;
       }
-      await startRun(api, tab, token, res, undefined, DESTINATION_NAME);
+      await startRun(api, tab, token, res, undefined, destinationName(session.fixed.destination));
     } catch (e) {
       onRunError(tab, token, e);
     } finally {
@@ -286,7 +287,7 @@ export default function App() {
         dispatch({ type: "runFailed", tab, token, error: res.message });
         return;
       }
-      await startRun(api, tab, token, routeToSolveView(res), res, "終點");
+      await startRun(api, tab, token, routeToSolveView(res), res, endpointName(session.route.endpoints.target, "終點"));
     } catch (e) {
       onRunError(tab, token, e);
     } finally {
@@ -417,6 +418,7 @@ export default function App() {
           friendCount: friends.length,
         }}
         onPick={onSearchPick}
+        getViewbox={() => viewboxRef.current?.() ?? null}
       />
 
       {run && active.stale && (
@@ -464,6 +466,7 @@ export default function App() {
           endpoints={endpoints}
           notice={notice}
           onClear={onClearEndpoints}
+          onSwap={() => dispatch({ type: "swapEndpoints" })}
           speed={speed}
           onSpeed={onSpeed}
           canRoute={toRouteRequest(endpoints) !== null}
@@ -480,7 +483,7 @@ export default function App() {
               <ul className="friend-list">
                 <li>
                   <span className="swatch" style={{ background: DESTINATION_COLOR }} aria-hidden />
-                  <span className="name">目的地</span>
+                  <span className="name">{destinationName(destination)}</span>
                   <button type="button" className="link" onClick={onResetDestination}>
                     移除
                   </button>
@@ -573,6 +576,7 @@ export default function App() {
         fitPadding={isPhone ? phoneFitPadding(sheetSize) : DESKTOP_FIT_PADDING}
         labelResult={shownResult ?? undefined}
         focus={focus}
+        viewboxRef={viewboxRef}
         pending={active.pending}
         pendingLabel={pendingLabel}
         onConfirmPending={() => dispatch({ type: "confirmPending" })}

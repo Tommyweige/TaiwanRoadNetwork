@@ -1,13 +1,14 @@
 import type { RouteOk } from "../types/api";
 import { formatMeters, formatMs, type Speed } from "./format";
 import { routeView } from "./resultView";
-import type { Endpoints } from "./route";
+import { endpointName, type Endpoints } from "./route";
 import SpeedPicker from "./SpeedPicker";
 
 interface Props {
   endpoints: Endpoints;
   notice: string | null;
   onClear: () => void;
+  onSwap: () => void;
   speed: Speed;
   onSpeed: (s: Speed) => void;
   canRoute: boolean;
@@ -22,15 +23,22 @@ function hintFor(e: Endpoints): string {
 }
 
 export default function RoutePanel(p: Props) {
-  const empty = !p.endpoints.source && !p.endpoints.target;
+  const source = p.endpoints.source;
+  const target = p.endpoints.target;
+  const empty = !source && !target;
   return (
     <>
       <section>
         <h2>起點與終點</h2>
         <p className="hint">{hintFor(p.endpoints)}</p>
+        {source && <p>起點：{endpointName(source, "起點")}</p>}
+        {target && <p>終點：{endpointName(target, "終點")}</p>}
         {p.notice && <p className="warn">{p.notice}</p>}
         <button type="button" disabled={empty} onClick={p.onClear}>
           清除
+        </button>
+        <button type="button" disabled={!source || !target} onClick={p.onSwap}>
+          對調
         </button>
       </section>
       <div className="controls">
