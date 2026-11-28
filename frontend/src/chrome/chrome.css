@@ -61,7 +61,7 @@
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 8px 0 16px;
+  padding: 8px 16px 16px;
   -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 16px);
   mask-image: linear-gradient(to bottom, transparent 0, #000 16px);
 }
@@ -170,7 +170,7 @@
 }
 
 .chrome-inspector h2 {
-  margin: 16px 16px 6px;
+  margin: 16px 0 6px;
   font-size: 0.9375rem;
   line-height: 1.25rem;
   font-weight: 600;
@@ -183,26 +183,7 @@
   font-weight: 700;
 }
 
-.chrome-inspector .hint,
-.chrome-inspector .warn,
-.chrome-inspector .error,
-.chrome-inspector .note,
-.chrome-inspector .muted.compare,
-.chrome-inspector .muted.small {
-  margin-left: 16px;
-  margin-right: 16px;
-}
 
-.chrome-inspector .controls,
-.chrome-inspector .stale,
-.chrome-inspector .undo,
-.chrome-inspector .playback,
-.chrome-inspector .algo-details,
-.chrome-inspector .result,
-.chrome-inspector .result-card {
-  margin-left: 16px;
-  margin-right: 16px;
-}
 
 .chrome-inspector button.primary {
   width: 100%;
@@ -355,7 +336,7 @@
 }
 
 .chrome-card__status {
-  margin: 0 16px;
+  margin: 0;
   min-height: 44px;
   line-height: 44px;
   overflow: hidden;
@@ -367,9 +348,9 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  width: calc(100% - 32px);
+  width: 100%;
   min-height: 44px;
-  margin: 0 16px;
+  margin: 0;
   padding: 0 8px 0 12px;
   border: none;
   border-radius: 12px;

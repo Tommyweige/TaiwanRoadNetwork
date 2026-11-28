@@ -229,7 +229,14 @@
   margin: 0;
   width: 16px;
   height: 16px;
-  accent-color: var(--accent, #00e5ff);
+  accent-color: #0a84ff;
+}
+
+/* Desktop: sit just left of the inspector panel (12px gap + 340px panel + 12px gap). */
+@media (min-width: 768px) {
+  .map-capsule {
+    right: calc(env(safe-area-inset-right, 0px) + 364px);
+  }
 }
 
 /* Phones: 44px targets. The checklist stays two columns so it ends above the sheet. */
