@@ -42,7 +42,7 @@ import {
 } from "./components/route";
 import { initialSession, sessionReducer, type Mode } from "./components/session";
 import { prepareRun } from "./map/layers";
-import MapView, { type FitPadding, type MapFocus, type MapRun } from "./map/MapView";
+import MapView, { type CameraRequest, type FitPadding, type MapRun } from "./map/MapView";
 import { meetingTitle } from "./map/routeGeometry";
 import type { GraphStatus, Objective, RouteOk, SnapCheckResult, SolveOk, ViewBox } from "./types/api";
 import "./styles.css";
@@ -99,8 +99,8 @@ export default function App() {
   const counter = useRef(0);
   /** Monotonic id of each placement check, separate from the run counter. */
   const checkCounter = useRef(0);
-  /** Where the map flies after a search pick; seq makes a repeat pick of the same place fly again. */
-  const [focus, setFocus] = useState<MapFocus | null>(null);
+  /** Camera planner request; seq makes a repeat of the same kind of event run again. */
+  const [camera, setCamera] = useState<CameraRequest | null>(null);
   /** Note when a search pick was moved onto a nearby road. */
   const [searchNote, setSearchNote] = useState<string | null>(null);
   const viewboxRef = useRef<(() => ViewBox | null) | null>(null);
@@ -136,6 +136,7 @@ export default function App() {
     const leaving = session[mode].run?.player;
     if (leaving && (leaving.status === "playing" || leaving.status === "paused")) leaving.skipToEnd();
     dispatch({ type: "setMode", mode: m });
+    setCamera((prev) => ({ event: "tab-switched", seq: (prev?.seq ?? 0) + 1 }));
   };
 
   const onAddFriend = (lng: number, lat: number, name?: string, direct?: boolean) => {
@@ -244,7 +245,7 @@ export default function App() {
     if (pickMode === "route") dispatch({ type: "placeEndpoint", lng: p.lng, lat: p.lat, name, direct: true });
     else if (pickMode === "fixed") onFixedMapClick(p.lng, p.lat, name, true);
     else onAddFriend(p.lng, p.lat, name, true);
-    setFocus((f) => ({ lng: p.lng, lat: p.lat, seq: (f?.seq ?? 0) + 1 }));
+    setCamera((prev) => ({ event: "search-pick", seq: (prev?.seq ?? 0) + 1 }));
     setSearchNote(p.message);
   };
 
@@ -690,7 +691,7 @@ export default function App() {
         onMoveMarker={isRoute ? onMoveEndpoint : isFixed ? onFixedMove : onMoveFriend}
         fitPadding={isPhone ? phoneFitPadding(sheetSize) : DESKTOP_FIT_PADDING}
         labelResult={shownResult ?? undefined}
-        focus={focus}
+        camera={camera}
         viewboxRef={viewboxRef}
         markerWarnings={warnings}
         pending={active.pending}

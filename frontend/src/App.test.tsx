@@ -25,6 +25,7 @@ const mapState = vi.hoisted(() => ({
     pendingLabel?: string;
     onConfirmPending?: () => void;
     markerWarnings?: Record<string, string>;
+    camera?: { event: "search-pick" | "tab-switched"; seq: number } | null;
   },
 }));
 
@@ -445,6 +446,47 @@ describe("App", () => {
     const header = screen.getByRole("heading", { name: "台灣道路演算法遊樂場" }).closest("header");
     expect(header?.textContent ?? "").not.toContain("個路口");
     expect(screen.getAllByText("道路資料：1 個路口")).toHaveLength(1);
+  });
+
+  it("sets the camera request to search-pick with a higher seq when a place is picked", async () => {
+    fakeApi.geocode.mockResolvedValue([
+      { name: "台北車站", address: "臺北市中正區", lat: 25.0478, lng: 121.517 },
+    ]);
+    const user = userEvent.setup();
+    render(<App />);
+    const before = mapState.props?.camera?.seq ?? 0;
+
+    await user.type(screen.getByRole("searchbox", { name: "搜尋地點或地址" }), "台北車站");
+    await user.click(screen.getByRole("button", { name: "搜尋" }));
+    await screen.findByRole("textbox", { name: "朋友名字" });
+
+    expect(mapState.props?.camera?.event).toBe("search-pick");
+    expect(mapState.props?.camera?.seq ?? 0).toBeGreaterThan(before);
+  });
+
+  it("leaves the camera request unchanged when the map is clicked", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    const before = mapState.props?.camera;
+
+    await clickMap(user, 121.52, 25.05);
+
+    expect(mapState.props?.camera).toBe(before);
+  });
+
+  it("sets the camera request to tab-switched when another tab is clicked, and not when that tab is clicked again", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    const before = mapState.props?.camera?.seq ?? 0;
+
+    await user.click(screen.getByRole("tab", { name: "A→B 路線" }));
+
+    expect(mapState.props?.camera?.event).toBe("tab-switched");
+    expect(mapState.props?.camera?.seq ?? 0).toBeGreaterThan(before);
+
+    const seq = mapState.props?.camera?.seq;
+    await user.click(screen.getByRole("tab", { name: "A→B 路線" }));
+    expect(mapState.props?.camera?.seq).toBe(seq);
   });
 
   it("shows the network message when the backend is unreachable", async () => {
