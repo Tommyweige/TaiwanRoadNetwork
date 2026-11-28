@@ -6,6 +6,12 @@ import { placeFriendName } from "./search";
 
 export type Mode = "meeting" | "route" | "fixed";
 
+export interface ObjectiveSummary {
+  objective: Objective;
+  total_distance_m: number;
+  max_distance_m: number;
+}
+
 /** Result slot shared by all tabs. R is the run type (App uses MapRun); kept generic so this module stays free of map code. */
 export interface RunSlot<R> {
   run: R | null;
@@ -15,11 +21,19 @@ export interface RunSlot<R> {
   solving: boolean;
   /** Token of the request in flight; 0 = none. A response is accepted only if its token equals this. */
   token: number;
+  /** True when the points changed after the current run was computed. Only meaningful when run !== null. */
+  stale: boolean;
+  /** A map click waiting for confirmation (only created while run !== null). */
+  pending: { lng: number; lat: number } | null;
 }
 
 export interface MeetingTab<R> extends RunSlot<R> {
   friends: Friend[];
   objective: Objective;
+  /** Summary of the result under the previous objective, shown for comparison after switching. */
+  previous: ObjectiveSummary | null;
+  /** Last removed friend and the index it had, for undo. */
+  lastRemoved: { friend: Friend; index: number } | null;
 }
 
 export interface RouteTab<R> extends RunSlot<R> {
@@ -29,6 +43,8 @@ export interface RouteTab<R> extends RunSlot<R> {
 export interface FixedTab<R> extends RunSlot<R> {
   destination: Destination;
   friends: Friend[];
+  /** Last removed friend and the index it had, for undo. */
+  lastRemoved: { friend: Friend; index: number } | null;
 }
 
 export interface Session<R> {
@@ -40,38 +56,71 @@ export interface Session<R> {
 
 export type SessionAction<R> =
   | { type: "setMode"; mode: Mode }
-  | { type: "addFriend"; lng: number; lat: number; name?: string }
+  | { type: "addFriend"; lng: number; lat: number; name?: string; direct?: boolean }
   | { type: "moveFriend"; id: string; lng: number; lat: number }
   | { type: "removeFriend"; tab: "meeting" | "fixed"; id: string }
+  | { type: "undoRemove"; tab: "meeting" | "fixed" }
+  | { type: "dismissUndo"; tab: "meeting" | "fixed" }
   | { type: "renameFriend"; tab: "meeting" | "fixed"; id: string; name: string }
-  | { type: "setObjective"; objective: Objective }
-  | { type: "placeEndpoint"; lng: number; lat: number }
+  | { type: "setObjective"; objective: Objective; summary?: { total_distance_m: number; max_distance_m: number } }
+  | { type: "placeEndpoint"; lng: number; lat: number; direct?: boolean }
   | { type: "moveEndpoint"; id: string; lng: number; lat: number }
   | { type: "clearEndpoints" }
-  | { type: "fixedClick"; lng: number; lat: number; name?: string }
+  | { type: "fixedClick"; lng: number; lat: number; name?: string; direct?: boolean }
   | { type: "moveFixed"; id: string; lng: number; lat: number }
   | { type: "resetDestination" }
+  | { type: "confirmPending" }
+  | { type: "cancelPending" }
   | { type: "runStarted"; tab: Mode; token: number }
   | { type: "runSucceeded"; tab: Mode; token: number; run: R; routeResult?: RouteOk | null }
   | { type: "runFailed"; tab: Mode; token: number; error: string }
   | { type: "runSettled"; tab: Mode; token: number };
 
 function emptySlot<R>(): RunSlot<R> {
-  return { run: null, routeResult: null, error: null, notice: null, solving: false, token: 0 };
+  return {
+    run: null,
+    routeResult: null,
+    error: null,
+    notice: null,
+    solving: false,
+    token: 0,
+    stale: false,
+    pending: null,
+  };
 }
 
 export function initialSession<R>(): Session<R> {
   return {
     mode: "meeting",
-    meeting: { ...emptySlot(), friends: [], objective: "min_sum" },
+    meeting: { ...emptySlot(), friends: [], objective: "min_sum", previous: null, lastRemoved: null },
     route: { ...emptySlot(), endpoints: EMPTY_ENDPOINTS },
-    fixed: { ...emptySlot(), destination: null, friends: [] },
+    fixed: { ...emptySlot(), destination: null, friends: [], lastRemoved: null },
   };
 }
 
 /** Drop the result of this tab only. Notice and the tab's points stay. */
 function invalidate<R, T extends RunSlot<R>>(slot: T): T {
   return { ...slot, token: 0, run: null, routeResult: null, error: null, solving: false };
+}
+
+/** A point edit. Keep a finished run and mark it stale; drop an in-flight or empty one. */
+function edited<R, T extends RunSlot<R>>(slot: T): T {
+  if (slot.run !== null && !slot.solving) {
+    return { ...slot, stale: true, error: null, pending: null };
+  }
+  return { ...invalidate(slot), stale: false, pending: null };
+}
+
+function editMeeting<R>(meeting: MeetingTab<R>, fields: Partial<MeetingTab<R>>): MeetingTab<R> {
+  return { ...edited(meeting), ...fields, previous: null };
+}
+
+function editFixed<R>(fixed: FixedTab<R>, fields: Partial<FixedTab<R>>): FixedTab<R> {
+  return { ...edited(fixed), ...fields };
+}
+
+function editRoute<R>(route: RouteTab<R>, fields: Partial<RouteTab<R>>): RouteTab<R> {
+  return { ...edited(route), ...fields };
 }
 
 /** addFriend, then placeFriendName when a search pick supplied a name. */
@@ -89,52 +138,82 @@ function friendsAfterAdd(
   return { ok: true, friends: renameFriend(added.friends, created.id, placeFriendName(name)) };
 }
 
+function taken(friends: Friend[], id: string): { friend: Friend; index: number } | null {
+  const index = friends.findIndex((f) => f.id === id);
+  const friend = friends[index];
+  if (index < 0 || friend === undefined) return null;
+  return { friend, index };
+}
+
+function insertFriend(friends: Friend[], index: number, friend: Friend): Friend[] {
+  const at = Math.min(index, friends.length);
+  return [...friends.slice(0, at), friend, ...friends.slice(at)];
+}
+
 function patch<R>(s: Session<R>, tab: Mode, fields: Partial<RunSlot<R>>): Session<R> {
   if (tab === "meeting") return { ...s, meeting: { ...s.meeting, ...fields } };
   if (tab === "route") return { ...s, route: { ...s.route, ...fields } };
   return { ...s, fixed: { ...s.fixed, ...fields } };
 }
 
+/** While a result is showing, a map click waits. Null means the click should apply now. */
+function holdClick<R>(s: Session<R>, tab: Mode, lng: number, lat: number): Session<R> | null {
+  if (s[tab].run === null) return null;
+  return patch(s, tab, { pending: { lng, lat } });
+}
+
 export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R> {
   switch (a.type) {
-    case "setMode":
+    case "setMode": {
       if (a.mode === s.mode) return s;
-      return { ...s, mode: a.mode };
+      if (s[s.mode].pending === null) return { ...s, mode: a.mode };
+      return { ...patch(s, s.mode, { pending: null }), mode: a.mode };
+    }
 
     case "addFriend": {
+      if (a.direct !== true) {
+        const held = holdClick(s, "meeting", a.lng, a.lat);
+        if (held) return held;
+      }
       const added = friendsAfterAdd(s.meeting.friends, a.lng, a.lat, a.name);
       if (!added.ok) return { ...s, meeting: { ...s.meeting, notice: added.message } };
-      return { ...s, meeting: { ...invalidate(s.meeting), friends: added.friends, notice: null } };
+      return {
+        ...s,
+        meeting: editMeeting(s.meeting, { friends: added.friends, notice: null, lastRemoved: null }),
+      };
     }
 
     case "moveFriend":
       return {
         ...s,
-        meeting: {
-          ...invalidate(s.meeting),
-          friends: moveFriend(s.meeting.friends, a.id, a.lng, a.lat),
-        },
+        meeting: editMeeting(s.meeting, { friends: moveFriend(s.meeting.friends, a.id, a.lng, a.lat) }),
       };
 
     case "removeFriend": {
+      const picked = taken(s[a.tab].friends, a.id);
+      if (picked === null) return s;
+      const friends = removeFriend(s[a.tab].friends, a.id);
+      const lastRemoved = { friend: picked.friend, index: picked.index };
       if (a.tab === "meeting") {
-        return {
-          ...s,
-          meeting: {
-            ...invalidate(s.meeting),
-            friends: removeFriend(s.meeting.friends, a.id),
-            notice: null,
-          },
-        };
+        return { ...s, meeting: editMeeting(s.meeting, { friends, notice: null, lastRemoved }) };
       }
-      return {
-        ...s,
-        fixed: {
-          ...invalidate(s.fixed),
-          friends: removeFriend(s.fixed.friends, a.id),
-          notice: null,
-        },
-      };
+      return { ...s, fixed: editFixed(s.fixed, { friends, notice: null, lastRemoved }) };
+    }
+
+    case "undoRemove": {
+      const last = s[a.tab].lastRemoved;
+      if (last === null) return s;
+      const friends = insertFriend(s[a.tab].friends, last.index, last.friend);
+      if (a.tab === "meeting") {
+        return { ...s, meeting: editMeeting(s.meeting, { friends, lastRemoved: null }) };
+      }
+      return { ...s, fixed: editFixed(s.fixed, { friends, lastRemoved: null }) };
+    }
+
+    case "dismissUndo": {
+      if (s[a.tab].lastRemoved === null) return s;
+      if (a.tab === "meeting") return { ...s, meeting: { ...s.meeting, lastRemoved: null } };
+      return { ...s, fixed: { ...s.fixed, lastRemoved: null } };
     }
 
     case "renameFriend": {
@@ -150,65 +229,100 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
       };
     }
 
-    case "setObjective":
+    case "setObjective": {
       if (a.objective === s.meeting.objective) return s;
-      return { ...s, meeting: { ...invalidate(s.meeting), objective: a.objective } };
+      const meeting = s.meeting;
+      const previous: ObjectiveSummary | null =
+        a.summary !== undefined && meeting.run !== null && !meeting.stale
+          ? { objective: meeting.objective, ...a.summary }
+          : null;
+      return { ...s, meeting: { ...invalidate(meeting), objective: a.objective, previous } };
+    }
 
     case "placeEndpoint": {
+      if (a.direct !== true) {
+        const held = holdClick(s, "route", a.lng, a.lat);
+        if (held) return held;
+      }
       const placed = placeEndpoint(s.route.endpoints, a.lng, a.lat);
       if (!placed.ok) return { ...s, route: { ...s.route, notice: placed.message } };
-      return { ...s, route: { ...invalidate(s.route), endpoints: placed.endpoints, notice: null } };
+      return { ...s, route: editRoute(s.route, { endpoints: placed.endpoints, notice: null }) };
     }
 
     case "moveEndpoint":
       return {
         ...s,
-        route: {
-          ...invalidate(s.route),
-          endpoints: moveEndpoint(s.route.endpoints, a.id, a.lng, a.lat),
-        },
+        route: editRoute(s.route, { endpoints: moveEndpoint(s.route.endpoints, a.id, a.lng, a.lat) }),
       };
 
     case "clearEndpoints":
-      return { ...s, route: { ...invalidate(s.route), endpoints: EMPTY_ENDPOINTS, notice: null } };
+      return { ...s, route: editRoute(s.route, { endpoints: EMPTY_ENDPOINTS, notice: null }) };
 
     case "fixedClick": {
+      if (a.direct !== true) {
+        const held = holdClick(s, "fixed", a.lng, a.lat);
+        if (held) return held;
+      }
       if (s.fixed.destination === null) {
         return {
           ...s,
-          fixed: { ...invalidate(s.fixed), destination: { lng: a.lng, lat: a.lat }, notice: null },
+          fixed: editFixed(s.fixed, { destination: { lng: a.lng, lat: a.lat }, notice: null }),
         };
       }
       const added = friendsAfterAdd(s.fixed.friends, a.lng, a.lat, a.name);
       if (!added.ok) return { ...s, fixed: { ...s.fixed, notice: added.message } };
-      return { ...s, fixed: { ...invalidate(s.fixed), friends: added.friends, notice: null } };
+      return {
+        ...s,
+        fixed: editFixed(s.fixed, { friends: added.friends, notice: null, lastRemoved: null }),
+      };
     }
 
     case "moveFixed": {
       if (isDestinationId(a.id)) {
-        return { ...s, fixed: { ...invalidate(s.fixed), destination: { lng: a.lng, lat: a.lat } } };
+        return { ...s, fixed: editFixed(s.fixed, { destination: { lng: a.lng, lat: a.lat } }) };
       }
       return {
         ...s,
-        fixed: {
-          ...invalidate(s.fixed),
-          friends: moveFriend(s.fixed.friends, a.id, a.lng, a.lat),
-        },
+        fixed: editFixed(s.fixed, { friends: moveFriend(s.fixed.friends, a.id, a.lng, a.lat) }),
       };
     }
 
     case "resetDestination":
-      return { ...s, fixed: { ...invalidate(s.fixed), destination: null } };
+      return { ...s, fixed: editFixed(s.fixed, { destination: null }) };
 
-    case "runStarted":
-      return patch(s, a.tab, {
+    case "confirmPending": {
+      const tab = s.mode;
+      const pending = s[tab].pending;
+      if (pending === null) return s;
+      const cleared = patch(s, tab, { pending: null });
+      if (tab === "meeting") {
+        return sessionReducer(cleared, { type: "addFriend", lng: pending.lng, lat: pending.lat, direct: true });
+      }
+      if (tab === "fixed") {
+        return sessionReducer(cleared, { type: "fixedClick", lng: pending.lng, lat: pending.lat, direct: true });
+      }
+      return sessionReducer(cleared, { type: "placeEndpoint", lng: pending.lng, lat: pending.lat, direct: true });
+    }
+
+    case "cancelPending":
+      if (s[s.mode].pending === null) return s;
+      return patch(s, s.mode, { pending: null });
+
+    case "runStarted": {
+      const fields = {
         token: a.token,
         solving: true,
         run: null,
         routeResult: null,
         error: null,
         notice: null,
-      });
+        pending: null,
+        stale: false,
+      };
+      if (a.tab === "meeting") return { ...s, meeting: { ...s.meeting, ...fields, lastRemoved: null } };
+      if (a.tab === "route") return patch(s, "route", fields);
+      return { ...s, fixed: { ...s.fixed, ...fields, lastRemoved: null } };
+    }
 
     case "runSucceeded":
       if (s[a.tab].token !== a.token) return s;
