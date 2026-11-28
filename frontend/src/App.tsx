@@ -36,6 +36,10 @@ const TABS: { value: Mode; label: string }[] = [
   { value: "fixed", label: "到指定地點" },
 ];
 
+function objectiveLabel(objective: Objective): string {
+  return objective === "min_sum" ? "總距離最短" : "最遠那位最短";
+}
+
 const PHONE_QUERY = "(max-width: 767px)";
 
 /** Fit padding clearing the bottom sheet at its current size (phone); read when a run is fitted. */
@@ -90,6 +94,8 @@ export default function App() {
   const solving = active.solving;
   const run = active.run;
   const routeResult = active.routeResult;
+  const lastRemoved =
+    mode === "meeting" ? session.meeting.lastRemoved : mode === "fixed" ? session.fixed.lastRemoved : null;
 
   usePlayer(run?.player ?? null);
 
@@ -107,8 +113,8 @@ export default function App() {
     dispatch({ type: "setMode", mode: m });
   };
 
-  const onAddFriend = (lng: number, lat: number, name?: string) => {
-    dispatch({ type: "addFriend", lng, lat, name });
+  const onAddFriend = (lng: number, lat: number, name?: string, direct?: boolean) => {
+    dispatch({ type: "addFriend", lng, lat, name, direct });
   };
 
   const onMoveFriend = useCallback((id: string, lng: number, lat: number) => {
@@ -116,8 +122,8 @@ export default function App() {
   }, []);
 
   // First click places the destination; later clicks add a friend. `name` only names that friend.
-  const onFixedMapClick = (lng: number, lat: number, name?: string) => {
-    dispatch({ type: "fixedClick", lng, lat, name });
+  const onFixedMapClick = (lng: number, lat: number, name?: string, direct?: boolean) => {
+    dispatch({ type: "fixedClick", lng, lat, name, direct });
   };
 
   const onFixedMove = useCallback((id: string, lng: number, lat: number) => {
@@ -130,8 +136,8 @@ export default function App() {
 
   const fixedMarkers = useMemo(() => [...destinationMarker(destination), ...friends], [destination, friends]);
 
-  const onPlaceEndpoint = (lng: number, lat: number) => {
-    dispatch({ type: "placeEndpoint", lng, lat });
+  const onPlaceEndpoint = (lng: number, lat: number, direct?: boolean) => {
+    dispatch({ type: "placeEndpoint", lng, lat, direct });
   };
 
   const onMoveEndpoint = useCallback((id: string, lng: number, lat: number) => {
@@ -146,9 +152,9 @@ export default function App() {
 
   // A search pick does what a map click there would do in the current mode.
   const onSearchPick = (lng: number, lat: number, name: string) => {
-    if (mode === "route") onPlaceEndpoint(lng, lat);
-    else if (mode === "fixed") onFixedMapClick(lng, lat, name);
-    else onAddFriend(lng, lat, name);
+    if (mode === "route") onPlaceEndpoint(lng, lat, true);
+    else if (mode === "fixed") onFixedMapClick(lng, lat, name, true);
+    else onAddFriend(lng, lat, name, true);
     setFocus((f) => ({ lng, lat, seq: (f?.seq ?? 0) + 1 }));
   };
 
@@ -161,10 +167,6 @@ export default function App() {
   const onRemove = (id: string) => {
     if (mode === "route") return;
     dispatch({ type: "removeFriend", tab: mode, id });
-  };
-
-  const onObjective = (o: Objective) => {
-    dispatch({ type: "setObjective", objective: o });
   };
 
   const onSpeed = (s: Speed) => {
@@ -213,13 +215,13 @@ export default function App() {
     dispatch({ type: "runFailed", tab, token, error: runErrorMessage(e) });
   };
 
-  const onSolve = async () => {
+  const onSolve = async (objectiveOverride?: Objective) => {
     const tab = "meeting" as const;
     const { friends: inputs, objective: goal } = session.meeting;
     const token = beginRun(tab);
     try {
       const api = await getApi();
-      const res = await api.solve({ friends: toFriendInputs(inputs), objective: goal });
+      const res = await api.solve({ friends: toFriendInputs(inputs), objective: objectiveOverride ?? goal });
       if (sessionRef.current[tab].token !== token) return;
       if (res.status !== "ok") {
         dispatch({ type: "runFailed", tab, token, error: solveFailureMessage(res) });
@@ -231,6 +233,23 @@ export default function App() {
     } finally {
       dispatch({ type: "runSettled", tab, token });
     }
+  };
+
+  const onObjective = (o: Objective) => {
+    const meetingRun = session.meeting.run;
+    dispatch({
+      type: "setObjective",
+      objective: o,
+      ...(meetingRun
+        ? {
+            summary: {
+              total_distance_m: meetingRun.result.total_distance_m,
+              max_distance_m: meetingRun.result.max_distance_m,
+            },
+          }
+        : {}),
+    });
+    if (session.meeting.friends.length >= 2 && meetingRun) void onSolve(o);
   };
 
   const onFixedSolve = async () => {
@@ -303,6 +322,49 @@ export default function App() {
     resultRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
   }, [run, finished]);
 
+  // Dismiss the undo toast for the tab that is showing it.
+  useEffect(() => {
+    if (lastRemoved === null || (mode !== "meeting" && mode !== "fixed")) return;
+    const tab = mode;
+    const timer = window.setTimeout(() => dispatch({ type: "dismissUndo", tab }), 8000);
+    return () => window.clearTimeout(timer);
+  }, [lastRemoved, mode]);
+
+  const canRecalculate = isRoute
+    ? toRouteRequest(endpoints) !== null
+    : isFixed
+      ? toFixedSolveRequest(friends, destination) !== null
+      : !tooFew;
+
+  const onRecalculate = () => {
+    if (isRoute) return onRoute();
+    if (isFixed) return onFixedSolve();
+    return onSolve();
+  };
+
+  const pendingLabel =
+    mode === "meeting"
+      ? "在這裡加人"
+      : mode === "fixed"
+        ? destination !== null
+          ? "在這裡加人"
+          : "放目的地"
+        : endpoints.source === null
+          ? "放起點"
+          : endpoints.target === null
+            ? "放終點"
+            : "改放終點";
+
+  const undoToast =
+    lastRemoved !== null && (mode === "meeting" || mode === "fixed") ? (
+      <div className="undo" role="status">
+        已移除 {lastRemoved.friend.name || "這位"}・
+        <button type="button" className="link" onClick={() => dispatch({ type: "undoRemove", tab: mode })}>
+          復原
+        </button>
+      </div>
+    ) : null;
+
   const summary =
     finished && isRoute && routeResult
       ? `路線 ${formatKm(routeResult.distance_m)}`
@@ -357,6 +419,15 @@ export default function App() {
         onPick={onSearchPick}
       />
 
+      {run && active.stale && (
+        <div className="stale" role="status">
+          位置改了，結果是舊的{" "}
+          <button type="button" className="primary" disabled={solving || !canRecalculate} onClick={onRecalculate}>
+            重新計算
+          </button>
+        </div>
+      )}
+
       {run && shownResult && (
         <div ref={resultRef} className="result-anchor">
           {isRoute ? (
@@ -369,7 +440,14 @@ export default function App() {
             isFixed ? (
               <ResultPanel result={shownResult} title="目的地" />
             ) : (
-              <ResultPanel result={shownResult} objective={objective} />
+              <>
+                <ResultPanel result={shownResult} objective={objective} />
+                {session.meeting.previous && (
+                  <p className="muted compare">
+                    {`改用「${objectiveLabel(session.meeting.previous.objective)}」時：總距離 ${formatKm(session.meeting.previous.total_distance_m)}，最遠那位 ${formatKm(session.meeting.previous.max_distance_m)}`}
+                  </p>
+                )}
+              </>
             )
           ) : (
             <p className="hint">
@@ -412,6 +490,7 @@ export default function App() {
           </section>
           <section className={destination === null ? "step-locked" : undefined}>
             <h2>② 出發的人（{friends.length}/10）</h2>
+            {undoToast}
             <FriendList
               friends={friends}
               onRename={onRename}
@@ -442,6 +521,7 @@ export default function App() {
         <>
           <section>
             <h2>朋友（{friends.length}/10）</h2>
+            {undoToast}
             <FriendList friends={friends} onRename={onRename} onRemove={onRemove} />
             {notice && <p className="warn">{notice}</p>}
             {friends.length === 1 && <p className="hint">再放一位朋友才能找集合點。</p>}
@@ -454,7 +534,7 @@ export default function App() {
             onSpeed={onSpeed}
             canSolve={!tooFew}
             solving={solving}
-            onSolve={onSolve}
+            onSolve={() => onSolve()}
           />
         </>
       )}
@@ -493,6 +573,10 @@ export default function App() {
         fitPadding={isPhone ? phoneFitPadding(sheetSize) : DESKTOP_FIT_PADDING}
         labelResult={shownResult ?? undefined}
         focus={focus}
+        pending={active.pending}
+        pendingLabel={pendingLabel}
+        onConfirmPending={() => dispatch({ type: "confirmPending" })}
+        onCancelPending={() => dispatch({ type: "cancelPending" })}
       />
       {isPhone ? (
         <BottomSheet size={sheetSize} onAction={dispatchSheet} summary={summary}>

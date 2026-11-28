@@ -41,6 +41,12 @@ interface Props {
   labelResult?: SolveOk;
   /** The map flies here whenever `seq` changes (e.g. after a search pick). */
   focus?: MapFocus | null;
+  /** A map click waiting for confirmation; shows a popup there. */
+  pending?: { lng: number; lat: number } | null;
+  /** Button text in that popup, e.g. 「在這裡加人」. */
+  pendingLabel?: string;
+  onConfirmPending?: () => void;
+  onCancelPending?: () => void;
 }
 
 export interface MapFocus {
@@ -88,14 +94,35 @@ function placeText(p: NearbyPlace): string {
   return `${p.name}（${p.category}，${formatMeters(p.distance_m)}）`;
 }
 
-export default function MapView({ markers, run, onMapClick, onMoveMarker, fitPadding, labelResult, focus }: Props) {
+export default function MapView({
+  markers,
+  run,
+  onMapClick,
+  onMoveMarker,
+  fitPadding,
+  labelResult,
+  focus,
+  pending,
+  pendingLabel,
+  onConfirmPending,
+  onCancelPending,
+}: Props) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const overlayRef = useRef<MapLibreOverlay | null>(null);
   const markersRef = useRef<FriendMarkers | null>(null);
   const popupRef = useRef<maplibregl.Popup | null>(null);
+  const pendingPopupRef = useRef<maplibregl.Popup | null>(null);
   const clickRef = useRef(onMapClick);
   clickRef.current = onMapClick;
+  const pendingRef = useRef(pending);
+  pendingRef.current = pending;
+  const confirmRef = useRef(onConfirmPending);
+  confirmRef.current = onConfirmPending;
+  const cancelRef = useRef(onCancelPending);
+  cancelRef.current = onCancelPending;
+  /** Set while a close is caused by confirm or by `pending` becoming null, so that close does not cancel. */
+  const ignoreCloseRef = useRef(false);
   // Read when a run is fitted; a layout change alone doesn't refit.
   const fitPaddingRef = useRef(fitPadding);
   fitPaddingRef.current = fitPadding;
@@ -113,6 +140,7 @@ export default function MapView({ markers, run, onMapClick, onMoveMarker, fitPad
   // Create the map once.
   useEffect(() => {
     if (!container.current) return;
+    ignoreCloseRef.current = false;
     const map = new maplibregl.Map({
       container: container.current,
       style: BASE_STYLE_URL,
@@ -127,12 +155,18 @@ export default function MapView({ markers, run, onMapClick, onMoveMarker, fitPad
     });
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
     const popup = new maplibregl.Popup({ closeButton: true, closeOnClick: false, offset: 12 });
+    const pendingPopup = new maplibregl.Popup({ closeButton: true, closeOnClick: false, offset: 12 });
+    pendingPopup.on("close", () => {
+      if (ignoreCloseRef.current) return;
+      cancelRef.current?.();
+    });
     const overlay = new MapLibreOverlay({
       interleaved: false,
       layers: [],
       getTooltip: (info: PickingInfo) =>
         info.layer?.id === "places" && info.object ? { text: placeText(info.object as NearbyPlace) } : null,
       onClick: (info: PickingInfo) => {
+        if (pendingRef.current != null) return;
         if (info.layer?.id === "places" && info.object) {
           const p = info.object as NearbyPlace;
           popup.setLngLat([p.lon, p.lat]).setText(placeText(p)).addTo(map);
@@ -141,6 +175,10 @@ export default function MapView({ markers, run, onMapClick, onMoveMarker, fitPad
     });
     map.addControl(overlay);
     map.on("click", (e: maplibregl.MapMouseEvent) => {
+      if (pendingRef.current != null) {
+        cancelRef.current?.();
+        return;
+      }
       const picked = overlay.pickObject({ x: e.point.x, y: e.point.y, radius: 4 });
       if (picked?.layer?.id === "places") return;
       clickRef.current(e.lngLat.lng, e.lngLat.lat);
@@ -148,16 +186,57 @@ export default function MapView({ markers, run, onMapClick, onMoveMarker, fitPad
     mapRef.current = map;
     overlayRef.current = overlay;
     popupRef.current = popup;
+    pendingPopupRef.current = pendingPopup;
     markersRef.current = new FriendMarkers(map, onMoveMarker);
     return () => {
+      ignoreCloseRef.current = true;
       markersRef.current?.destroy();
       markersRef.current = null;
       overlayRef.current = null;
+      popupRef.current = null;
+      pendingPopupRef.current = null;
       mapRef.current = null;
       map.remove();
     };
     // Created once; onMoveMarker is kept current by the effect below.
   }, []);
+
+  // Confirmation popup for a click that is waiting. A close from confirm or from `pending` clearing does not cancel.
+  useEffect(() => {
+    const map = mapRef.current;
+    const popup = pendingPopupRef.current;
+    if (!map || !popup) return;
+    if (pending == null) {
+      if (popup.isOpen()) {
+        ignoreCloseRef.current = true;
+        popup.remove();
+      }
+      ignoreCloseRef.current = false;
+      return;
+    }
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "primary";
+    button.textContent = pendingLabel ?? "";
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      ignoreCloseRef.current = true;
+      confirmRef.current?.();
+    });
+    popup.setLngLat([pending.lng, pending.lat]).setDOMContent(button);
+    if (!popup.isOpen()) popup.addTo(map);
+  }, [pending, pendingLabel]);
+
+  // Escape cancels only while a confirmation is open.
+  useEffect(() => {
+    if (pending == null) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      cancelRef.current?.();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pending]);
 
   // Fly to a new focus point; keyed on seq only, so re-renders with the same focus don't move the map.
   const focusRef = useRef(focus);
