@@ -7,6 +7,14 @@ import type { Player } from "../animation/player";
 import type { Friend } from "../components/friends";
 import { formatMeters } from "../components/format";
 import type { NearbyPlace, SolveOk, ViewBox } from "../types/api";
+import {
+  INITIAL_CAMERA_MEMORY,
+  planCamera,
+  type CameraEvent,
+  type CameraMemory,
+  type CameraMove,
+  type LngLat,
+} from "./camera";
 import { FriendMarkers } from "./friendMarkers";
 import { buildLayers, type PreparedRun } from "./layers";
 import { routeBounds } from "./routeGeometry";
@@ -39,8 +47,8 @@ interface Props {
   fitPadding?: FitPadding;
   /** Result whose names label the routes (e.g. after a rename); defaults to run.result. */
   labelResult?: SolveOk;
-  /** The map flies here whenever `seq` changes (e.g. after a search pick). */
-  focus?: MapFocus | null;
+  /** Plans a camera move whenever `seq` changes. */
+  camera?: CameraRequest | null;
   /** A map click waiting for confirmation; shows a popup there. */
   pending?: { lng: number; lat: number } | null;
   /** Button text in that popup, e.g. 「在這裡加人」. */
@@ -53,9 +61,8 @@ interface Props {
   markerWarnings?: Record<string, string>;
 }
 
-export interface MapFocus {
-  lng: number;
-  lat: number;
+export interface CameraRequest {
+  event: "search-pick" | "tab-switched";
   seq: number;
 }
 
@@ -66,7 +73,44 @@ export interface FitPadding {
   right: number;
 }
 
-const DEFAULT_FIT_PADDING = 40;
+const DEFAULT_FIT_PADDING: FitPadding = { top: 40, bottom: 40, left: 40, right: 40 };
+
+function markerPoints(markers: Friend[]): LngLat[] {
+  return markers.map((marker): LngLat => [marker.lng, marker.lat]);
+}
+
+/** Runs one camera move. A `none` move changes nothing. */
+function executeMove(map: maplibregl.Map, move: CameraMove, base: FitPadding): void {
+  if (move.kind === "none") return;
+  if (move.kind === "center") {
+    map.easeTo({ center: move.center, zoom: move.zoom, duration: move.duration });
+    return;
+  }
+  map.fitBounds(move.bounds, {
+    padding: { ...base, top: base.top + move.extraTop },
+    maxZoom: move.maxZoom,
+    duration: move.duration,
+  });
+}
+
+/** Plans `event`, stores the returned memory, then runs the move. */
+function planAndRun(
+  map: maplibregl.Map,
+  memoryRef: MutableRefObject<CameraMemory>,
+  event: CameraEvent,
+  markers: Friend[],
+  base: FitPadding,
+): void {
+  const planned = planCamera(memoryRef.current, event, { points: markerPoints(markers), zoom: map.getZoom() });
+  memoryRef.current = planned.memory;
+  executeMove(map, planned.move, base);
+}
+
+/** Value key for fit padding. App builds a new padding object on every render. */
+function paddingKey(padding: FitPadding | undefined): string {
+  if (!padding) return "";
+  return `${padding.top},${padding.bottom},${padding.left},${padding.right}`;
+}
 
 /** Duration of the route draw-on once the search finishes. */
 const REVEAL_MS = 1500;
@@ -121,7 +165,7 @@ export default function MapView({
   onMoveMarker,
   fitPadding,
   labelResult,
-  focus,
+  camera,
   pending,
   pendingLabel,
   onConfirmPending,
@@ -145,9 +189,18 @@ export default function MapView({
   cancelRef.current = onCancelPending;
   /** Set while a close is caused by confirm or by `pending` becoming null, so that close does not cancel. */
   const ignoreCloseRef = useRef(false);
-  // Read when a run is fitted; a layout change alone doesn't refit.
+  // Read when a move is fitted. Padding changes are compared by value below.
   const fitPaddingRef = useRef(fitPadding);
   fitPaddingRef.current = fitPadding;
+  const memoryRef = useRef<CameraMemory>(INITIAL_CAMERA_MEMORY);
+  const markersDataRef = useRef(markers);
+  markersDataRef.current = markers;
+  const runDataRef = useRef(run);
+  runDataRef.current = run;
+  const cameraRef = useRef(camera);
+  cameraRef.current = camera;
+  const paddingKeySeen = useRef<string | null>(null);
+  const paddingNow = paddingKey(fitPadding);
   // Read on every draw, so a rename relabels the routes without restarting the run.
   const labelResultRef = useRef(labelResult);
   labelResultRef.current = labelResult;
@@ -211,6 +264,17 @@ export default function MapView({
       if (picked?.layer?.id === "places") return;
       clickRef.current(e.lngLat.lng, e.lngLat.lat);
     });
+    // Programmatic moves have no originalEvent, so only a person's pan or zoom counts.
+    map.on("movestart", (event) => {
+      if (!event.originalEvent) return;
+      planAndRun(
+        map,
+        memoryRef,
+        { type: "user-moved-map" },
+        markersDataRef.current,
+        fitPaddingRef.current ?? DEFAULT_FIT_PADDING,
+      );
+    });
     mapRef.current = map;
     overlayRef.current = overlay;
     popupRef.current = popup;
@@ -270,15 +334,49 @@ export default function MapView({
     return () => window.removeEventListener("keydown", onKey);
   }, [pending]);
 
-  // Fly to a new focus point; keyed on seq only, so re-renders with the same focus don't move the map.
-  const focusRef = useRef(focus);
-  focusRef.current = focus;
+  // Plan when seq changes. Markers and the run are read from refs so only seq retriggers.
   useEffect(() => {
     const map = mapRef.current;
-    const f = focusRef.current;
-    if (!map || !f) return;
-    map.flyTo({ center: [f.lng, f.lat], zoom: Math.max(map.getZoom(), 14), duration: 800 });
-  }, [focus?.seq]);
+    const request = cameraRef.current;
+    if (!map || !request) return;
+    // A tab that already has a run is framed by the run effect.
+    if (request.event === "tab-switched" && runDataRef.current) return;
+    const event: CameraEvent =
+      request.event === "search-pick" ? { type: "point-added", source: "search" } : { type: "tab-switched" };
+    planAndRun(
+      map,
+      memoryRef,
+      event,
+      markersDataRef.current,
+      fitPaddingRef.current ?? DEFAULT_FIT_PADDING,
+    );
+  }, [camera?.seq]);
+
+  // Replay the last automatic move when the map resizes or the fit-padding numbers change.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    let timer = 0;
+    const schedule = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        planAndRun(
+          map,
+          memoryRef,
+          { type: "viewport-resized" },
+          markersDataRef.current,
+          fitPaddingRef.current ?? DEFAULT_FIT_PADDING,
+        );
+      }, 250);
+    };
+    map.on("resize", schedule);
+    if (paddingKeySeen.current !== null && paddingKeySeen.current !== paddingNow) schedule();
+    paddingKeySeen.current = paddingNow;
+    return () => {
+      window.clearTimeout(timer);
+      map.off("resize", schedule);
+    };
+  }, [paddingNow]);
 
   // Remember the base-layer choice and apply it (style.load applies it on first load).
   useEffect(() => {
@@ -345,7 +443,18 @@ export default function MapView({
       else if (reveal < 1 && !frame) {
         frame = requestAnimationFrame(tick);
         // The search covered the whole region; the result is the routes, so frame those as they draw on.
-        if (reveal === 0) fitTo(routeBounds(result), 1200);
+        if (reveal === 0) {
+          const map = mapRef.current;
+          if (map) {
+            planAndRun(
+              map,
+              memoryRef,
+              { type: "result-ready", bounds: routeBounds(result) },
+              markersDataRef.current,
+              fitPaddingRef.current ?? DEFAULT_FIT_PADDING,
+            );
+          }
+        }
       }
       render();
     };
