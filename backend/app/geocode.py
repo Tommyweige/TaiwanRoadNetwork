@@ -8,6 +8,7 @@ retried once without it, which usually finds the street. Results are cached per 
 
 from __future__ import annotations
 
+import math
 import re
 import threading
 import time
@@ -25,6 +26,7 @@ MAX_RESULTS = 5
 CACHE_SIZE = 256
 NOMINATIM_INTERVAL_S = 1.0
 TIMEOUT_S = 8
+SAME_PLACE_M = 500
 
 # A trailing house number such as 1號, 1之2號, 45 號5樓.
 # Network/HTTP errors, and malformed answers that fail to parse.
@@ -90,14 +92,20 @@ def _from_photon(feature: dict) -> dict:
     }
 
 
+def _same_place(a: dict, b: dict) -> bool:
+    """Same name (台/臺 alike) within ``SAME_PLACE_M``: station exits, street segments."""
+    if a["name"].replace("台", "臺") != b["name"].replace("台", "臺"):
+        return False
+    dy = (a["lat"] - b["lat"]) * 110_574
+    dx = (a["lng"] - b["lng"]) * 111_320 * math.cos(math.radians(a["lat"]))
+    return math.hypot(dx, dy) <= SAME_PLACE_M
+
+
 def _dedupe(results: list[dict]) -> list[dict]:
-    seen = set()
-    out = []
+    out: list[dict] = []
     for r in results:
-        key = (r["name"], round(r["lat"], 4), round(r["lng"], 4))
-        if key in seen:
+        if any(_same_place(r, kept) for kept in out):
             continue
-        seen.add(key)
         out.append(r)
         if len(out) == MAX_RESULTS:
             break

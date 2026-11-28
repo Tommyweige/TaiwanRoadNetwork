@@ -242,3 +242,19 @@ def test_endpoint_502_when_unavailable(client):
     r = client.get("/api/geocode", params={"q": "台北車站"})
     assert r.status_code == 502
     assert r.json() == {"detail": "搜尋服務暫時無法使用，請直接在地圖上點選。"}
+
+
+def test_same_place_nearby_is_listed_once():
+    # Station exits and street segments: 台/臺 spellings or a few hundred metres apart.
+    fetch = FakeFetch(
+        nominatim={
+            "台北車站": [
+                nominatim_item("台北車站", 25.0462, 121.5175),
+                nominatim_item("臺北車站", 25.0477, 121.5171),
+                nominatim_item("台北車站", 25.0487, 121.5143),
+                nominatim_item("台北車站", 25.0700, 121.5143),
+            ]
+        }
+    )
+    names = [(r["name"], r["lat"]) for r in make(fetch).search("台北車站")]
+    assert names == [("台北車站", 25.0462), ("台北車站", 25.0700)]
