@@ -1,5 +1,6 @@
 import type { RouteOk } from "../types/api";
-import { formatKm, formatMeters, formatMs, type Speed } from "./format";
+import { formatMeters, formatMs, type Speed } from "./format";
+import { routeView } from "./resultView";
 import type { Endpoints } from "./route";
 import SpeedPicker from "./SpeedPicker";
 
@@ -43,28 +44,35 @@ export default function RoutePanel(p: Props) {
 }
 
 export function RouteResult({ result }: { result: RouteOk }) {
+  const view = routeView(result);
   return (
-    <section className="result">
-      <h2>路線</h2>
-      <dl>
-        <dt>道路距離</dt>
-        <dd>{formatKm(result.distance_m)}</dd>
-        <dt>已確定路口</dt>
-        <dd>{result.visited_nodes.toLocaleString()}</dd>
-        <dt>已檢查道路</dt>
-        <dd>{result.explored_edges.toLocaleString()}</dd>
-        <dt>計算耗時</dt>
-        <dd>{formatMs(result.execution_time_ms)}</dd>
-        <dt>起點離道路</dt>
-        <dd>{formatMeters(result.source.snap_distance_m)}</dd>
-        <dt>終點離道路</dt>
-        <dd>{formatMeters(result.target.snap_distance_m)}</dd>
-      </dl>
-      {result.notes.map((n, i) => (
+    <section className="result result-card">
+      <h2>路線：{view.distanceText}</h2>
+      <p>開車{view.driveText}</p>
+      {view.sourceSnapNote && <p className="muted small">起點{view.sourceSnapNote}</p>}
+      {view.targetSnapNote && <p className="muted small">終點{view.targetSnapNote}</p>}
+      {view.notes.map((n, i) => (
         <p key={i} className="note">
           {n}
         </p>
       ))}
     </section>
+  );
+}
+
+export function RouteDetails({ result }: { result: RouteOk }): JSX.Element {
+  return (
+    <dl>
+      <dt>已確定路口</dt>
+      <dd>{result.visited_nodes.toLocaleString()}</dd>
+      <dt>已檢查道路</dt>
+      <dd>{result.explored_edges.toLocaleString()}</dd>
+      <dt>計算耗時</dt>
+      <dd>{formatMs(result.execution_time_ms)}</dd>
+      <dt>起點離道路</dt>
+      <dd>{formatMeters(result.source.snap_distance_m)}</dd>
+      <dt>終點離道路</dt>
+      <dd>{formatMeters(result.target.snap_distance_m)}</dd>
+    </dl>
   );
 }

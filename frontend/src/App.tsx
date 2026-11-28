@@ -7,8 +7,8 @@ import BottomSheet from "./components/BottomSheet";
 import FriendList from "./components/FriendList";
 import FriendStats from "./components/FriendStats";
 import PlaybackControls from "./components/PlaybackControls";
-import ResultPanel from "./components/ResultPanel";
-import RoutePanel, { RouteResult } from "./components/RoutePanel";
+import ResultPanel, { MeetingDetails } from "./components/ResultPanel";
+import RoutePanel, { RouteDetails, RouteResult } from "./components/RoutePanel";
 import PlaceSearch from "./components/PlaceSearch";
 import SolveControls from "./components/SolveControls";
 import { sheetReducer, type SheetSize } from "./components/sheet";
@@ -295,6 +295,14 @@ export default function App() {
     if (isPhone) dispatchSheet({ type: "resultShown" });
   }, [run, finished, isPhone]);
 
+  const resultRef = useRef<HTMLDivElement>(null);
+  const scrolledForRun = useRef<MapRun | null>(null);
+  useEffect(() => {
+    if (!run || !finished || scrolledForRun.current === run) return;
+    scrolledForRun.current = run;
+    resultRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, [run, finished]);
+
   const summary =
     finished && isRoute && routeResult
       ? `路線 ${formatKm(routeResult.distance_m)}`
@@ -348,6 +356,30 @@ export default function App() {
         }}
         onPick={onSearchPick}
       />
+
+      {run && shownResult && (
+        <div ref={resultRef} className="result-anchor">
+          {isRoute ? (
+            finished && routeResult ? (
+              <RouteResult result={routeResult} />
+            ) : (
+              <p className="hint">搜尋動畫播完後會畫出最短路線。</p>
+            )
+          ) : finished ? (
+            isFixed ? (
+              <ResultPanel result={shownResult} title="目的地" />
+            ) : (
+              <ResultPanel result={shownResult} objective={objective} />
+            )
+          ) : (
+            <p className="hint">
+              {isFixed
+                ? "動畫播完後會畫出每個人到目的地的路線。"
+                : "搜尋動畫播完後會畫出每位朋友的路線和集合點。"}
+            </p>
+          )}
+        </div>
+      )}
 
       {isRoute ? (
         <RoutePanel
@@ -435,20 +467,16 @@ export default function App() {
       {run && shownResult && (
         <>
           <PlaybackControls player={run.player} />
-          <FriendStats player={run.player} result={shownResult} />
-          {isRoute ? (
-            run.player.status === "finished" && routeResult ? (
-              <RouteResult result={routeResult} />
-            ) : (
-              <p className="hint">搜尋動畫播完後會畫出最短路線。</p>
-            )
-          ) : run.player.status === "finished" ? (
-            <ResultPanel result={shownResult} title={isFixed ? "目的地" : undefined} />
-          ) : isFixed ? (
-            <p className="hint">動畫播完後會畫出每個人到目的地的路線。</p>
-          ) : (
-            <p className="hint">搜尋動畫播完後會畫出每位朋友的路線和集合點。</p>
-          )}
+          <details className="algo-details">
+            <summary>演算法細節</summary>
+            <FriendStats player={run.player} result={shownResult} />
+            {finished &&
+              (isRoute ? (
+                routeResult && <RouteDetails result={routeResult} />
+              ) : (
+                <MeetingDetails result={shownResult} />
+              ))}
+          </details>
         </>
       )}
       <p className="muted small">道路距離沿可開車道路計算，未考慮轉彎限制。</p>

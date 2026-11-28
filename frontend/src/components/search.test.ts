@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nextPointHint, normalizeQuery, placeFriendName, resultLabel } from "./search";
+import { enterAction, nextPointHint, normalizeQuery, placeFriendName, resultLabel } from "./search";
 
 describe("resultLabel", () => {
   it("shows the address in full-width brackets after the name", () => {
@@ -45,11 +45,30 @@ describe("nextPointHint", () => {
     expect(nextPointHint("fixed", { ...empty, hasDestination: true, friendCount: 10 })).toBe("人數已滿（10 位）");
   });
 
-  it("route mode sets the start, then the end, then reports both are set", () => {
+  it("route mode sets the start, then the end, then says a pick replaces the end", () => {
     expect(nextPointHint("route", empty)).toBe("設為起點");
     expect(nextPointHint("route", { ...empty, hasTarget: true })).toBe("設為起點");
     expect(nextPointHint("route", { ...empty, hasSource: true })).toBe("設為終點");
-    expect(nextPointHint("route", { ...empty, hasSource: true, hasTarget: true })).toBe("已有起點和終點");
+    expect(nextPointHint("route", { ...empty, hasSource: true, hasTarget: true })).toBe("換成終點");
+  });
+});
+
+describe("enterAction", () => {
+  it("searches when the result list is not showing", () => {
+    expect(enterAction(false, "台北車站", "台北車站")).toBe("search");
+  });
+
+  it("picks the first result when the list is showing and the text is the same query", () => {
+    expect(enterAction(true, "台北車站", "台北車站")).toBe("pickFirst");
+    expect(enterAction(true, "  台北車站  ", "台北車站")).toBe("pickFirst");
+  });
+
+  it("searches when the list is showing but the text was edited", () => {
+    expect(enterAction(true, "台北101", "台北車站")).toBe("search");
+  });
+
+  it("searches when there is no query that produced the list", () => {
+    expect(enterAction(true, "台北車站", null)).toBe("search");
   });
 });
 
