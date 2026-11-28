@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { meetingCheckPoints, toChecks, type Checks } from "./checks";
 import { DESTINATION_ID } from "./destination";
-import { SOURCE_ID } from "./route";
+import { SOURCE_ID, TARGET_ID } from "./route";
 import { initialSession, sessionReducer, type Mode, type Session } from "./session";
-import type { RouteOk } from "../types/api";
+import type { RouteOk, SnapCheckResult } from "../types/api";
 
 /** Stand-in for MapRun. The reducer never reads it. */
 type Run = { id: string };
@@ -1202,6 +1203,114 @@ describe("undo remove", () => {
     expect(dismissed.meeting.stale).toBe(true);
     expect(dismissed.route).toBe(removed.route);
     expect(dismissed.fixed).toBe(removed.fixed);
+  });
+});
+
+function snapOf(id: string, island: number): SnapCheckResult {
+  return { id, ok: true, snap_distance_m: 12, snapped_lng: 121.5, snapped_lat: 25, island };
+}
+
+function checksFor(points: { id: string; lng: number; lat: number }[], island = 0): Checks {
+  return toChecks(
+    points,
+    points.map((p) => snapOf(p.id, island)),
+  );
+}
+
+describe("placement checks", () => {
+  it("starts with empty checks and checkToken 0", () => {
+    const s = initialSession<Run>();
+    for (const tab of ["meeting", "route", "fixed"] as const) {
+      expect(s[tab].checks).toEqual({});
+      expect(s[tab].checkToken).toBe(0);
+    }
+  });
+
+  it("stores a check only when its token is the one just started", () => {
+    const s = sessionReducer(initialSession<Run>(), { type: "addFriend", lng: 121.5, lat: 25 });
+    const sent = meetingCheckPoints(s.meeting.friends);
+    const checks = checksFor(sent);
+    const started = sessionReducer(s, { type: "checkStarted", tab: "meeting", token: 3 });
+    expect(started.meeting.checkToken).toBe(3);
+    expect(started.meeting.checks).toBe(s.meeting.checks);
+    expect(started.route).toBe(s.route);
+    expect(started.fixed).toBe(s.fixed);
+
+    const late = sessionReducer(started, { type: "checkDone", tab: "meeting", token: 2, checks });
+    expect(late).toBe(started);
+
+    const done = sessionReducer(started, { type: "checkDone", tab: "meeting", token: 3, checks });
+    expect(done.meeting.checks).toEqual(checks);
+    expect(done.meeting.checkToken).toBe(3);
+    expect(done.route).toBe(started.route);
+    expect(done.fixed).toBe(started.fixed);
+  });
+
+  it("merges checks and drops friends that are no longer on the meeting tab", () => {
+    let s = initialSession<Run>();
+    s = sessionReducer(s, { type: "addFriend", lng: 121.5, lat: 25 });
+    s = sessionReducer(s, { type: "addFriend", lng: 121.6, lat: 25.1 });
+    const [first, second] = s.meeting.friends;
+    const sent = meetingCheckPoints(s.meeting.friends);
+    s = sessionReducer(s, { type: "checkStarted", tab: "meeting", token: 1 });
+    s = sessionReducer(s, { type: "checkDone", tab: "meeting", token: 1, checks: checksFor(sent) });
+
+    const updated = toChecks([sent[0]!], [snapOf(first!.id, 4)]);
+    s = sessionReducer(s, { type: "checkStarted", tab: "meeting", token: 2 });
+    s = sessionReducer(s, { type: "checkDone", tab: "meeting", token: 2, checks: updated });
+    expect(s.meeting.checks[first!.id]).toEqual(updated[first!.id]);
+    expect(s.meeting.checks[second!.id]?.result.island).toBe(0);
+
+    const removed = sessionReducer(s, { type: "removeFriend", tab: "meeting", id: second!.id });
+    expect(removed.meeting.checks).toBe(s.meeting.checks);
+    expect(removed.meeting.checkToken).toBe(2);
+
+    const stalePayload = checksFor(sent, 7);
+    const dropped = sessionReducer(
+      sessionReducer(removed, { type: "checkStarted", tab: "meeting", token: 3 }),
+      { type: "checkDone", tab: "meeting", token: 3, checks: stalePayload },
+    );
+    expect(Object.keys(dropped.meeting.checks)).toEqual([first!.id]);
+    expect(dropped.meeting.checks[first!.id]).toEqual(stalePayload[first!.id]);
+    expect(dropped.route.checks).toEqual({});
+    expect(dropped.fixed.checks).toEqual({});
+  });
+
+  it("drops a destination or route endpoint that is no longer placed", () => {
+    let fixed = sessionReducer(initialSession<Run>(), { type: "fixedClick", lng: 121.7, lat: 25.2 });
+    fixed = sessionReducer(fixed, { type: "fixedClick", lng: 121.5, lat: 25 });
+    const friendId = fixed.fixed.friends[0]!.id;
+    const fixedChecks = checksFor([
+      { id: DESTINATION_ID, lng: 121.7, lat: 25.2 },
+      { id: friendId, lng: 121.5, lat: 25 },
+    ]);
+    fixed = sessionReducer(fixed, { type: "checkStarted", tab: "fixed", token: 4 });
+    fixed = sessionReducer(fixed, { type: "checkDone", tab: "fixed", token: 4, checks: fixedChecks });
+    const reset = sessionReducer(fixed, { type: "resetDestination" });
+    expect(reset.fixed.checks).toBe(fixed.fixed.checks);
+    const afterReset = sessionReducer(
+      sessionReducer(reset, { type: "checkStarted", tab: "fixed", token: 5 }),
+      { type: "checkDone", tab: "fixed", token: 5, checks: fixedChecks },
+    );
+    expect(Object.keys(afterReset.fixed.checks)).toEqual([friendId]);
+
+    let route = sessionReducer(initialSession<Run>(), { type: "placeEndpoint", lng: 121.1, lat: 24.9 });
+    route = sessionReducer(route, { type: "placeEndpoint", lng: 121.2, lat: 25 });
+    const routeChecks = checksFor([
+      { id: SOURCE_ID, lng: 121.1, lat: 24.9 },
+      { id: TARGET_ID, lng: 121.2, lat: 25 },
+    ]);
+    route = sessionReducer(route, { type: "checkStarted", tab: "route", token: 6 });
+    route = sessionReducer(route, { type: "checkDone", tab: "route", token: 6, checks: routeChecks });
+    const cleared = sessionReducer(route, { type: "clearEndpoints" });
+    expect(cleared.route.checks).toBe(route.route.checks);
+    const afterClear = sessionReducer(
+      sessionReducer(cleared, { type: "checkStarted", tab: "route", token: 7 }),
+      { type: "checkDone", tab: "route", token: 7, checks: routeChecks },
+    );
+    expect(afterClear.route.checks).toEqual({});
+    expect(afterClear.meeting).toBe(cleared.meeting);
+    expect(afterClear.fixed).toBe(cleared.fixed);
   });
 });
 
