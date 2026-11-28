@@ -1,11 +1,11 @@
 import type { SolveOk } from "../types/api";
 import { formatCoord, formatKm, formatLocation, formatMeters } from "./format";
 
-export default function ResultPanel({ result }: { result: SolveOk }) {
+export default function ResultPanel({ result, title = "集合點" }: { result: SolveOk; title?: string }) {
   const m = result.meeting;
   return (
     <section className="result">
-      <h2>集合點</h2>
+      <h2>{title}</h2>
       <p className="place">{formatLocation(m.county, m.district)}</p>
       <p className="muted">座標 {formatCoord(m.lon, m.lat)}</p>
       <dl>
