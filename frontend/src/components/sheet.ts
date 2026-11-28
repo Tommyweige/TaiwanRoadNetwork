@@ -3,7 +3,7 @@ export type SheetSize = "collapsed" | "half" | "expanded";
 export type SheetAction =
   | { type: "tap" } // collapsed→half→expanded→collapsed
   | { type: "drag"; dy: number } // drag end; total dy in px (positive = down)
-  | { type: "resultShown" } // auto-collapse
+  | { type: "resultShown" } // settle at half so the result stays visible
   | { type: "set"; size: SheetSize };
 
 /** A drag must move strictly more than this many px to change size. */
@@ -25,7 +25,7 @@ export function sheetReducer(size: SheetSize, action: SheetAction): SheetSize {
       if (action.dy < -DRAG_THRESHOLD_PX) return step(size, 1);
       return size;
     case "resultShown":
-      return "collapsed";
+      return "half";
     case "set":
       return action.size;
   }
