@@ -29,6 +29,7 @@ export default function ResultPanel({
           </li>
         ))}
       </ol>
+      {ranked.length > 0 && <p className="hint">開車時間以平均時速 40 公里粗估，不是導航時間</p>}
       {result.friends.length >= 2 && <p className="muted">總距離 {formatKm(result.total_distance_m)}</p>}
       {result.tie_note && <p className="note">{result.tie_note}</p>}
       {cleanNotes(result.notes).map((n, i) => (

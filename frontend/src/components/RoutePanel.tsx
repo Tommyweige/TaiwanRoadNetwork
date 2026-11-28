@@ -61,6 +61,7 @@ export function RouteResult({ result }: { result: RouteOk }) {
     <section className="result result-card">
       <h2>路線：{view.distanceText}</h2>
       <p>開車{view.driveText}</p>
+      <p className="hint">開車時間以平均時速 40 公里粗估，不是導航時間</p>
       {view.sourceSnapNote && <p className="muted small">起點{view.sourceSnapNote}</p>}
       {view.targetSnapNote && <p className="muted small">終點{view.targetSnapNote}</p>}
       {view.notes.map((n, i) => (
