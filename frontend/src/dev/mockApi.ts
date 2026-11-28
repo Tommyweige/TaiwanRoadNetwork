@@ -3,6 +3,7 @@
  * Runs a real Dijkstra on the grid so the playback data is consistent.
  * - A friend more than 30 km away gets snap_failed.
  * - A friend whose name contains 「孤島」 makes the solve unreachable.
+ * - With `destination` (fixed mode), the meeting point is the grid node nearest to it.
  * - route(): an endpoint more than 30 km from the nearest grid node gets snap_failed.
  */
 import type { Api } from "../api/client";
@@ -203,6 +204,14 @@ async function solve(req: SolveRequest): Promise<SolveResponse> {
       message: `${far.map((f) => f.name).join("、")} 附近找不到可開車的道路（模擬資料只有台北 101 附近）`,
     };
   }
+  const dest = req.destination ? nearestNode(req.destination.lng, req.destination.lat) : null;
+  if (dest && dest.dist > 30000) {
+    return {
+      status: "snap_failed",
+      friends: [{ friend_id: "destination", name: "目的地", reason: "too_far", snap_distance_m: dest.dist }],
+      message: "目的地 附近找不到可開車的道路（模擬資料只有台北 101 附近）",
+    };
+  }
   const island = req.friends.filter((f) => f.name.includes("孤島"));
   if (island.length) {
     return {
@@ -215,13 +224,13 @@ async function solve(req: SolveRequest): Promise<SolveResponse> {
   const snapped = req.friends.map((f) => {
     const { node: best, dist: bestD } = nearestNode(f.lng, f.lat);
     const t0 = performance.now();
-    const search = dijkstra(best);
+    const search = dijkstra(best, dest?.node);
     return { f, node: best, snapDist: bestD, search, ms: performance.now() - t0 };
   });
 
-  let meeting = 0;
+  let meeting = dest?.node ?? 0;
   let bestKey: [number, number] = [Infinity, Infinity];
-  for (let v = 0; v < grid.lon.length; v++) {
+  for (let v = 0; v < grid.lon.length && !dest; v++) {
     const ds = snapped.map((s) => s.search.dist[v]!);
     const sum = ds.reduce((a, b) => a + b, 0);
     const max = Math.max(...ds);
@@ -250,12 +259,12 @@ async function solve(req: SolveRequest): Promise<SolveResponse> {
   const result: SolveOk = {
     status: "ok",
     run_id: runId,
-    objective: req.objective,
+    objective: dest ? "fixed" : req.objective,
     region_bbox: REGION_BBOX,
     meeting: { node_id: 1000 + meeting, lon: mLon, lat: mLat, county: "臺北市", district: "信義區" },
     total_distance_m: distances.reduce((a, b) => a + b, 0),
     max_distance_m: Math.max(...distances),
-    tie_note: "這是依上述規則選出的路口，可能有其他同樣好的路口。",
+    tie_note: dest ? "" : "這是依上述規則選出的路口，可能有其他同樣好的路口。",
     friends: snapped.map((s, i) => ({
       friend_id: s.f.friend_id,
       name: s.f.name,

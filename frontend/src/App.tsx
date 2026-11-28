@@ -11,7 +11,15 @@ import ResultPanel from "./components/ResultPanel";
 import RoutePanel, { RouteResult } from "./components/RoutePanel";
 import SolveControls from "./components/SolveControls";
 import { sheetReducer, type SheetSize } from "./components/sheet";
-import { formatKm, parseDurationSeconds } from "./components/format";
+import {
+  DESTINATION_FIRST_HINT,
+  destinationMarker,
+  fixedSummary,
+  isDestinationId,
+  toFixedSolveRequest,
+  type Destination,
+} from "./components/destination";
+import { MAX_DURATION_S, MIN_DURATION_S, formatKm, parseDurationSeconds } from "./components/format";
 import {
   addFriend,
   moveFriend,
@@ -36,11 +44,12 @@ import { meetingTitle } from "./map/routeGeometry";
 import type { GraphStatus, Objective, RouteOk, SolveOk } from "./types/api";
 import "./styles.css";
 
-type Mode = "meeting" | "route";
+type Mode = "meeting" | "route" | "fixed";
 
 const TABS: { value: Mode; label: string }[] = [
   { value: "meeting", label: "集合點" },
   { value: "route", label: "單一路線" },
+  { value: "fixed", label: "指定目的地" },
 ];
 
 const PHONE_QUERY = "(max-width: 767px)";
@@ -76,6 +85,7 @@ export default function App() {
   const [mode, setMode] = useState<Mode>("meeting");
   const [friends, setFriends] = useState<Friend[]>([]);
   const [endpoints, setEndpoints] = useState<Endpoints>(EMPTY_ENDPOINTS);
+  const [destination, setDestination] = useState<Destination>(null);
   const [objective, setObjective] = useState<Objective>("min_sum");
   const [durationText, setDurationText] = useState("5");
   /** Latest valid animation length, read when a run's Player is created (after the fetches). */
@@ -133,6 +143,36 @@ export default function App() {
     },
     [invalidate],
   );
+
+  // Fixed mode: the first click places the destination, later clicks add friends.
+  const onFixedMapClick = (lng: number, lat: number) => {
+    if (destination === null) {
+      setDestination({ lng, lat });
+      setNotice(null);
+      invalidate();
+      return;
+    }
+    onAddFriend(lng, lat);
+  };
+
+  const onFixedMove = useCallback(
+    (id: string, lng: number, lat: number) => {
+      if (isDestinationId(id)) {
+        setDestination({ lng, lat });
+        invalidate();
+        return;
+      }
+      onMoveFriend(id, lng, lat);
+    },
+    [invalidate, onMoveFriend],
+  );
+
+  const onResetDestination = () => {
+    setDestination(null);
+    invalidate();
+  };
+
+  const fixedMarkers = useMemo(() => [...destinationMarker(destination), ...friends], [destination, friends]);
 
   // Same as onAddFriend: MapView calls the latest version, so reading `endpoints` is safe.
   const onPlaceEndpoint = (lng: number, lat: number) => {
@@ -239,6 +279,26 @@ export default function App() {
     }
   };
 
+  const onFixedSolve = async () => {
+    const req = toFixedSolveRequest(friends, destination);
+    if (durationS === null || req === null) return;
+    const token = beginRun();
+    try {
+      const api = await getApi();
+      const res = await api.solve(req);
+      if (token !== solveToken.current) return;
+      if (res.status !== "ok") {
+        setError(solveFailureMessage(res));
+        return;
+      }
+      await startRun(api, token, res);
+    } catch (e) {
+      onRunError(token, e);
+    } finally {
+      if (token === solveToken.current) setSolving(false);
+    }
+  };
+
   const onRoute = async () => {
     const req = toRouteRequest(endpoints);
     if (durationS === null || req === null) return;
@@ -261,8 +321,9 @@ export default function App() {
 
   const tooFew = friends.length < 2;
   const isRoute = mode === "route";
+  const isFixed = mode === "fixed";
 
-  /** The run's result as shown: in meeting mode with the friends' current names (renames keep the run). */
+  /** The run's result as shown: in meeting and fixed mode with the friends' current names (renames keep the run). */
   const shownResult = useMemo(
     () => (run === null ? null : isRoute ? run.result : withFriendNames(run.result, friends)),
     [run, isRoute, friends],
@@ -281,11 +342,15 @@ export default function App() {
   const summary =
     finished && isRoute && routeResult
       ? `路線 ${formatKm(routeResult.distance_m)}`
-      : finished && !isRoute && shownResult
-        ? `集合點：${meetingTitle(shownResult)} · 總距離 ${formatKm(shownResult.total_distance_m)}`
-        : isRoute
-          ? "單一路線"
-          : `集合點 · ${friends.length} 位朋友`;
+      : finished && isFixed && shownResult
+        ? fixedSummary(shownResult)
+        : finished && !isRoute && shownResult
+          ? `集合點：${meetingTitle(shownResult)} · 總距離 ${formatKm(shownResult.total_distance_m)}`
+          : isRoute
+            ? "單一路線"
+            : isFixed
+              ? `指定目的地 · ${friends.length} 位使用者`
+              : `集合點 · ${friends.length} 位朋友`;
 
   const panel = (
     <>
@@ -328,6 +393,48 @@ export default function App() {
           solving={solving}
           onRoute={onRoute}
         />
+      ) : isFixed ? (
+        <>
+          <section>
+            {destination === null ? (
+              <p className="hint">{DESTINATION_FIRST_HINT}</p>
+            ) : (
+              <>
+                <p>目的地：已放置</p>
+                <button type="button" onClick={onResetDestination}>
+                  重設目的地
+                </button>
+              </>
+            )}
+          </section>
+          <section>
+            <h2>使用者（{friends.length}/10）</h2>
+            <FriendList friends={friends} onRename={onRename} onRemove={onRemove} />
+            {notice && <p className="warn">{notice}</p>}
+          </section>
+
+          <div className="controls">
+            <label className="duration">
+              動畫總長（秒）
+              <input
+                type="number"
+                min={MIN_DURATION_S}
+                max={MAX_DURATION_S}
+                step={1}
+                value={durationText}
+                onChange={(e) => onDurationText(e.target.value)}
+              />
+            </label>
+            <button
+              type="button"
+              className="primary"
+              disabled={toFixedSolveRequest(friends, destination) === null || durationS === null || solving}
+              onClick={onFixedSolve}
+            >
+              {solving ? "計算中…" : "計算距離"}
+            </button>
+          </div>
+        </>
       ) : (
         <>
           <section>
@@ -366,7 +473,9 @@ export default function App() {
               <p className="hint">搜尋動畫播完後會畫出最短路線。</p>
             )
           ) : run.player.status === "finished" ? (
-            <ResultPanel result={shownResult} />
+            <ResultPanel result={shownResult} title={isFixed ? "目的地" : undefined} />
+          ) : isFixed ? (
+            <p className="hint">搜尋動畫播完後會畫出每位使用者到目的地的路線。</p>
           ) : (
             <p className="hint">搜尋動畫播完後會畫出每位朋友的路線和集合點。</p>
           )}
@@ -379,10 +488,10 @@ export default function App() {
   return (
     <div className="app">
       <MapView
-        markers={isRoute ? routeMarkers : friends}
+        markers={isRoute ? routeMarkers : isFixed ? fixedMarkers : friends}
         run={run}
-        onMapClick={isRoute ? onPlaceEndpoint : onAddFriend}
-        onMoveMarker={isRoute ? onMoveEndpoint : onMoveFriend}
+        onMapClick={isRoute ? onPlaceEndpoint : isFixed ? onFixedMapClick : onAddFriend}
+        onMoveMarker={isRoute ? onMoveEndpoint : isFixed ? onFixedMove : onMoveFriend}
         fitPadding={isPhone ? phoneFitPadding(sheetSize) : DESKTOP_FIT_PADDING}
         labelResult={shownResult ?? undefined}
       />
