@@ -11,10 +11,20 @@ import ResultPanel, { MeetingDetails } from "./components/ResultPanel";
 import RoutePanel, { RouteDetails, RouteResult } from "./components/RoutePanel";
 import PlaceSearch from "./components/PlaceSearch";
 import SolveControls from "./components/SolveControls";
+import {
+  fixedCheckPoints,
+  meetingCheckPoints,
+  pointWarnings,
+  routeCheckPoints,
+  searchPlacement,
+  toChecks,
+  warningSummary,
+} from "./components/checks";
 import { sheetReducer, type SheetSize } from "./components/sheet";
 import SpeedPicker from "./components/SpeedPicker";
 import {
   DESTINATION_COLOR,
+  DESTINATION_ID,
   destinationMarker,
   destinationName,
   fixedSummary,
@@ -22,12 +32,19 @@ import {
 } from "./components/destination";
 import { DEFAULT_SPEED, formatKm, speedDurationMs, type Speed } from "./components/format";
 import { toFriendInputs, withFriendNames } from "./components/friends";
-import { endpointMarkers, endpointName, routeToSolveView, toRouteRequest } from "./components/route";
+import {
+  SOURCE_ID,
+  TARGET_ID,
+  endpointMarkers,
+  endpointName,
+  routeToSolveView,
+  toRouteRequest,
+} from "./components/route";
 import { initialSession, sessionReducer, type Mode } from "./components/session";
 import { prepareRun } from "./map/layers";
 import MapView, { type FitPadding, type MapFocus, type MapRun } from "./map/MapView";
 import { meetingTitle } from "./map/routeGeometry";
-import type { GraphStatus, Objective, RouteOk, SolveOk, ViewBox } from "./types/api";
+import type { GraphStatus, Objective, RouteOk, SnapCheckResult, SolveOk, ViewBox } from "./types/api";
 import "./styles.css";
 
 const TABS: { value: Mode; label: string }[] = [
@@ -80,8 +97,12 @@ export default function App() {
   const [graph, setGraph] = useState<GraphStatus | "unreachable" | null>(null);
   /** Monotonic id of each run. A tab stores the one it is waiting on. */
   const counter = useRef(0);
+  /** Monotonic id of each placement check, separate from the run counter. */
+  const checkCounter = useRef(0);
   /** Where the map flies after a search pick; seq makes a repeat pick of the same place fly again. */
   const [focus, setFocus] = useState<MapFocus | null>(null);
+  /** Note when a search pick was moved onto a nearby road. */
+  const [searchNote, setSearchNote] = useState<string | null>(null);
   const viewboxRef = useRef<(() => ViewBox | null) | null>(null);
 
   const mode = session.mode;
@@ -151,12 +172,70 @@ export default function App() {
 
   const routeMarkers = useMemo(() => endpointMarkers(endpoints), [endpoints]);
 
+  const checkPoints = useMemo(() => {
+    if (mode === "meeting") return meetingCheckPoints(session.meeting.friends);
+    if (mode === "fixed") return fixedCheckPoints(session.fixed.destination, session.fixed.friends);
+    return routeCheckPoints(session.route.endpoints);
+  }, [mode, session.meeting.friends, session.fixed.destination, session.fixed.friends, session.route.endpoints]);
+
+  const checkKey = JSON.stringify(checkPoints.map((p) => ({ id: p.id, lng: p.lng, lat: p.lat })));
+
+  useEffect(() => {
+    setSearchNote(null);
+  }, [mode]);
+
+  useEffect(() => {
+    if (checkPoints.length === 0 || checkPoints.length > 11) return;
+    const tab = mode;
+    const points = checkPoints;
+    const timer = window.setTimeout(() => {
+      const token = ++checkCounter.current;
+      dispatch({ type: "checkStarted", tab, token });
+      void (async () => {
+        try {
+          const api = await getApi();
+          const results = await api.snapCheck(points);
+          dispatch({ type: "checkDone", tab, token, checks: toChecks(points, results) });
+        } catch (e) {
+          if (!(e instanceof ApiError)) console.error(e);
+        }
+      })();
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [mode, checkKey]);
+
+  const warnings = pointWarnings(
+    checkPoints,
+    active.checks,
+    mode === "fixed" ? DESTINATION_ID : mode === "route" ? SOURCE_ID : undefined,
+  );
+  const names: Record<string, string> = {};
+  for (const friend of friends) names[friend.id] = friend.name;
+  names[DESTINATION_ID] = destinationName(destination);
+  names[SOURCE_ID] = endpointName(endpoints.source, "起點");
+  names[TARGET_ID] = endpointName(endpoints.target, "終點");
+  const summaryLine = warningSummary(
+    warnings,
+    names,
+    checkPoints.map((p) => p.id),
+  );
+
   // A search pick is named and applied immediately. Map clicks stay unnamed and wait for confirmation.
-  const onSearchPick = (lng: number, lat: number, name: string) => {
-    if (mode === "route") dispatch({ type: "placeEndpoint", lng, lat, name, direct: true });
-    else if (mode === "fixed") onFixedMapClick(lng, lat, name, true);
-    else onAddFriend(lng, lat, name, true);
-    setFocus((f) => ({ lng, lat, seq: (f?.seq ?? 0) + 1 }));
+  // A pick within 2 km of a road is moved onto that road; any snap error places the original point.
+  const onSearchPick = async (lng: number, lat: number, name: string) => {
+    let r: SnapCheckResult | null = null;
+    try {
+      const [result] = await (await getApi()).snapCheck([{ id: "search", lng, lat }]);
+      r = result ?? null;
+    } catch (e) {
+      if (!(e instanceof ApiError)) console.error(e);
+    }
+    const p = searchPlacement(lng, lat, r ?? null);
+    if (mode === "route") dispatch({ type: "placeEndpoint", lng: p.lng, lat: p.lat, name, direct: true });
+    else if (mode === "fixed") onFixedMapClick(p.lng, p.lat, name, true);
+    else onAddFriend(p.lng, p.lat, name, true);
+    setFocus((f) => ({ lng: p.lng, lat: p.lat, seq: (f?.seq ?? 0) + 1 }));
+    setSearchNote(p.message);
   };
 
   // Renaming keeps the current run (and any solve in flight); its names are overlaid below.
@@ -420,6 +499,7 @@ export default function App() {
         onPick={onSearchPick}
         getViewbox={() => viewboxRef.current?.() ?? null}
       />
+      {searchNote && <p className="hint">{searchNote}</p>}
 
       {run && active.stale && (
         <div className="stale" role="status">
@@ -462,17 +542,25 @@ export default function App() {
       )}
 
       {isRoute ? (
-        <RoutePanel
-          endpoints={endpoints}
-          notice={notice}
-          onClear={onClearEndpoints}
-          onSwap={() => dispatch({ type: "swapEndpoints" })}
-          speed={speed}
-          onSpeed={onSpeed}
-          canRoute={toRouteRequest(endpoints) !== null}
-          solving={solving}
-          onRoute={onRoute}
-        />
+        <>
+          <RoutePanel
+            endpoints={endpoints}
+            notice={notice}
+            onClear={onClearEndpoints}
+            onSwap={() => dispatch({ type: "swapEndpoints" })}
+            speed={speed}
+            onSpeed={onSpeed}
+            canRoute={toRouteRequest(endpoints) !== null}
+            solving={solving}
+            onRoute={onRoute}
+            warnings={warnings}
+          />
+          {summaryLine && (
+            <p className="warn" role="status">
+              {summaryLine}
+            </p>
+          )}
+        </>
       ) : isFixed ? (
         <>
           <section>
@@ -487,6 +575,7 @@ export default function App() {
                   <button type="button" className="link" onClick={onResetDestination}>
                     移除
                   </button>
+                  {warnings[DESTINATION_ID] && <p className="warn small">{warnings[DESTINATION_ID]}</p>}
                 </li>
               </ul>
             )}
@@ -499,6 +588,7 @@ export default function App() {
               onRename={onRename}
               onRemove={onRemove}
               nameLabel="名字"
+              warnings={warnings}
               emptyHint={
                 destination === null
                   ? "先放好目的地，再點地圖加入出發的人"
@@ -508,6 +598,11 @@ export default function App() {
             {notice && <p className="warn">{notice}</p>}
           </section>
 
+          {summaryLine && (
+            <p className="warn" role="status">
+              {summaryLine}
+            </p>
+          )}
           <div className="controls">
             <SpeedPicker speed={speed} onSpeed={onSpeed} />
             <button
@@ -525,11 +620,16 @@ export default function App() {
           <section>
             <h2>朋友（{friends.length}/10）</h2>
             {undoToast}
-            <FriendList friends={friends} onRename={onRename} onRemove={onRemove} />
+            <FriendList friends={friends} onRename={onRename} onRemove={onRemove} warnings={warnings} />
             {notice && <p className="warn">{notice}</p>}
             {friends.length === 1 && <p className="hint">再放一位朋友才能找集合點。</p>}
           </section>
 
+          {summaryLine && (
+            <p className="warn" role="status">
+              {summaryLine}
+            </p>
+          )}
           <SolveControls
             objective={objective}
             onObjective={onObjective}
