@@ -219,6 +219,7 @@ class GeocodeResult(BaseModel):
     address: str
     lat: float
     lng: float
+    kind: str | None = None
 
 
 class GeocodeResponse(BaseModel):
@@ -269,16 +270,41 @@ def graph_status(request: Request) -> GraphStatus:
 
 @app.get("/api/geocode", response_model=GeocodeResponse)
 async def geocode(
-    geocoder: GeocoderDep, q: Annotated[str, Query(min_length=1, max_length=100)]
+    geocoder: GeocoderDep,
+    q: Annotated[str, Query(min_length=1, max_length=100)],
+    viewbox: str | None = None,
 ) -> GeocodeResponse:
     query = q.strip()
     if not query:
         raise HTTPException(status_code=422, detail=GEOCODE_EMPTY_QUERY)
+    box = _parse_viewbox(viewbox)
     try:
-        results = await run_in_threadpool(geocoder.search, query)
+        results = await run_in_threadpool(geocoder.search, query, box)
     except GeocodeUnavailable:
         raise HTTPException(status_code=502, detail=GEOCODE_UNAVAILABLE) from None
     return GeocodeResponse(results=[GeocodeResult(**r) for r in results])
+
+
+def _parse_viewbox(viewbox: str | None) -> tuple[float, float, float, float] | None:
+    if viewbox is None:
+        return None
+    detail = "viewbox 格式應為 minLng,minLat,maxLng,maxLat"
+    parts = viewbox.split(",")
+    if len(parts) != 4:
+        raise HTTPException(status_code=422, detail=detail)
+    try:
+        min_lng, min_lat, max_lng, max_lat = (float(part) for part in parts)
+    except ValueError:
+        raise HTTPException(status_code=422, detail=detail) from None
+    in_range = (
+        100 <= min_lng <= 140
+        and 100 <= max_lng <= 140
+        and 10 <= min_lat <= 35
+        and 10 <= max_lat <= 35
+    )
+    if not in_range or min_lng >= max_lng or min_lat >= max_lat:
+        raise HTTPException(status_code=422, detail=detail)
+    return (min_lng, min_lat, max_lng, max_lat)
 
 
 @app.post("/api/meeting/solve", response_model=SolveResponse)
