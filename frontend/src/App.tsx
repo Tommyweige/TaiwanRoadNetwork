@@ -11,8 +11,9 @@ import ResultPanel from "./components/ResultPanel";
 import RoutePanel, { RouteResult } from "./components/RoutePanel";
 import SolveControls from "./components/SolveControls";
 import { sheetReducer, type SheetSize } from "./components/sheet";
+import SpeedPicker from "./components/SpeedPicker";
 import {
-  DESTINATION_FIRST_HINT,
+  DESTINATION_COLOR,
   destinationMarker,
   DESTINATION_NAME,
   fixedSummary,
@@ -20,7 +21,7 @@ import {
   toFixedSolveRequest,
   type Destination,
 } from "./components/destination";
-import { MAX_DURATION_S, MIN_DURATION_S, formatKm, parseDurationSeconds } from "./components/format";
+import { DEFAULT_SPEED, formatKm, speedDurationMs, type Speed } from "./components/format";
 import {
   addFriend,
   moveFriend,
@@ -48,9 +49,9 @@ import "./styles.css";
 type Mode = "meeting" | "route" | "fixed";
 
 const TABS: { value: Mode; label: string }[] = [
-  { value: "meeting", label: "集合點" },
-  { value: "route", label: "單一路線" },
-  { value: "fixed", label: "指定目的地" },
+  { value: "meeting", label: "找集合點" },
+  { value: "route", label: "A→B 路線" },
+  { value: "fixed", label: "到指定地點" },
 ];
 
 const PHONE_QUERY = "(max-width: 767px)";
@@ -88,9 +89,9 @@ export default function App() {
   const [endpoints, setEndpoints] = useState<Endpoints>(EMPTY_ENDPOINTS);
   const [destination, setDestination] = useState<Destination>(null);
   const [objective, setObjective] = useState<Objective>("min_sum");
-  const [durationText, setDurationText] = useState("5");
-  /** Latest valid animation length, read when a run's Player is created (after the fetches). */
-  const durationMsRef = useRef((parseDurationSeconds("5") ?? 5) * 1000);
+  const [speed, setSpeed] = useState<Speed>(DEFAULT_SPEED);
+  /** Current animation length, read when a run's Player is created (after the fetches). */
+  const durationMsRef = useRef(speedDurationMs(DEFAULT_SPEED));
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [solving, setSolving] = useState(false);
@@ -220,13 +221,11 @@ export default function App() {
     invalidate();
   };
 
-  const durationS = parseDurationSeconds(durationText);
-  const onDurationText = (text: string) => {
-    setDurationText(text);
-    const s = parseDurationSeconds(text);
-    if (s === null) return;
-    durationMsRef.current = s * 1000;
-    if (run) run.player.durationMs = s * 1000;
+  const onSpeed = (s: Speed) => {
+    setSpeed(s);
+    const ms = speedDurationMs(s);
+    durationMsRef.current = ms;
+    if (run) run.player.durationMs = ms;
   };
 
   /** Starts a request: new token, previous run cleared. */
@@ -262,7 +261,6 @@ export default function App() {
   };
 
   const onSolve = async () => {
-    if (durationS === null) return;
     const token = beginRun();
     try {
       const api = await getApi();
@@ -282,7 +280,7 @@ export default function App() {
 
   const onFixedSolve = async () => {
     const req = toFixedSolveRequest(friends, destination);
-    if (durationS === null || req === null) return;
+    if (req === null) return;
     const token = beginRun();
     try {
       const api = await getApi();
@@ -302,7 +300,7 @@ export default function App() {
 
   const onRoute = async () => {
     const req = toRouteRequest(endpoints);
-    if (durationS === null || req === null) return;
+    if (req === null) return;
     const token = beginRun();
     try {
       const api = await getApi();
@@ -348,10 +346,10 @@ export default function App() {
         : finished && !isRoute && shownResult
           ? `集合點：${meetingTitle(shownResult)} · 總距離 ${formatKm(shownResult.total_distance_m)}`
           : isRoute
-            ? "單一路線"
+            ? "A→B 路線"
             : isFixed
-              ? `指定目的地 · ${friends.length} 位使用者`
-              : `集合點 · ${friends.length} 位朋友`;
+              ? `到指定地點 · ${friends.length} 人`
+              : `找集合點 · ${friends.length} 位朋友`;
 
   const panel = (
     <>
@@ -388,51 +386,55 @@ export default function App() {
           endpoints={endpoints}
           notice={notice}
           onClear={onClearEndpoints}
-          durationText={durationText}
-          onDurationText={onDurationText}
-          canRoute={toRouteRequest(endpoints) !== null && durationS !== null}
+          speed={speed}
+          onSpeed={onSpeed}
+          canRoute={toRouteRequest(endpoints) !== null}
           solving={solving}
           onRoute={onRoute}
         />
       ) : isFixed ? (
         <>
           <section>
+            <h2>① 目的地</h2>
             {destination === null ? (
-              <p className="hint">{DESTINATION_FIRST_HINT}</p>
+              <p className="hint">在地圖上點一下放目的地</p>
             ) : (
-              <>
-                <p>目的地：已放置</p>
-                <button type="button" onClick={onResetDestination}>
-                  重設目的地
-                </button>
-              </>
+              <ul className="friend-list">
+                <li>
+                  <span className="swatch" style={{ background: DESTINATION_COLOR }} aria-hidden />
+                  <span className="name">目的地</span>
+                  <button type="button" className="link" onClick={onResetDestination}>
+                    移除
+                  </button>
+                </li>
+              </ul>
             )}
           </section>
-          <section>
-            <h2>使用者（{friends.length}/10）</h2>
-            <FriendList friends={friends} onRename={onRename} onRemove={onRemove} />
+          <section className={destination === null ? "step-locked" : undefined}>
+            <h2>② 出發的人（{friends.length}/10）</h2>
+            <FriendList
+              friends={friends}
+              onRename={onRename}
+              onRemove={onRemove}
+              nameLabel="名字"
+              emptyHint={
+                destination === null
+                  ? "先放好目的地，再點地圖加入出發的人"
+                  : "點地圖加入出發的人，可以放 1 到 10 位"
+              }
+            />
             {notice && <p className="warn">{notice}</p>}
           </section>
 
           <div className="controls">
-            <label className="duration">
-              動畫總長（秒）
-              <input
-                type="number"
-                min={MIN_DURATION_S}
-                max={MAX_DURATION_S}
-                step={1}
-                value={durationText}
-                onChange={(e) => onDurationText(e.target.value)}
-              />
-            </label>
+            <SpeedPicker speed={speed} onSpeed={onSpeed} />
             <button
               type="button"
               className="primary"
-              disabled={toFixedSolveRequest(friends, destination) === null || durationS === null || solving}
+              disabled={toFixedSolveRequest(friends, destination) === null || solving}
               onClick={onFixedSolve}
             >
-              {solving ? "計算中…" : "計算距離"}
+              {solving ? "計算中…" : "開始計算"}
             </button>
           </div>
         </>
@@ -448,15 +450,14 @@ export default function App() {
           <SolveControls
             objective={objective}
             onObjective={onObjective}
-            durationText={durationText}
-            onDurationText={onDurationText}
-            canSolve={!tooFew && durationS !== null}
+            speed={speed}
+            onSpeed={onSpeed}
+            canSolve={!tooFew}
             solving={solving}
             onSolve={onSolve}
           />
         </>
       )}
-      {durationS === null && <p className="warn">動畫總長請輸入 1 到 120 秒</p>}
       {error && (
         <p className="error" role="alert">
           {error}
@@ -476,7 +477,7 @@ export default function App() {
           ) : run.player.status === "finished" ? (
             <ResultPanel result={shownResult} title={isFixed ? "目的地" : undefined} />
           ) : isFixed ? (
-            <p className="hint">搜尋動畫播完後會畫出每位使用者到目的地的路線。</p>
+            <p className="hint">動畫播完後會畫出每個人到目的地的路線。</p>
           ) : (
             <p className="hint">搜尋動畫播完後會畫出每位朋友的路線和集合點。</p>
           )}

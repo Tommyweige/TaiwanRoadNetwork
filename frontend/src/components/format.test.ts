@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { formatCoord, formatKm, formatLocation, formatMeters, formatMs, lighten, parseDurationSeconds } from "./format";
+import {
+  DEFAULT_SPEED,
+  SPEEDS,
+  formatCoord,
+  formatKm,
+  formatLocation,
+  formatMeters,
+  formatMs,
+  lighten,
+  speedDurationMs,
+} from "./format";
 
 describe("format", () => {
   it("formats km with 2 decimals", () => {
@@ -28,14 +38,19 @@ describe("format", () => {
     expect(formatMs(1500)).toBe("1.50 秒");
   });
 
-  it("parses the animation duration within 1..120 seconds", () => {
-    expect(parseDurationSeconds("5")).toBe(5);
-    expect(parseDurationSeconds("2.5")).toBe(2.5);
-    expect(parseDurationSeconds("120")).toBe(120);
-    expect(parseDurationSeconds("0")).toBeNull();
-    expect(parseDurationSeconds("121")).toBeNull();
-    expect(parseDurationSeconds("")).toBeNull();
-    expect(parseDurationSeconds("abc")).toBeNull();
+  it("offers slow, normal and fast animation speeds in that order", () => {
+    expect(SPEEDS.map((s) => s.value)).toEqual(["slow", "normal", "fast"]);
+    expect(SPEEDS.map((s) => s.label)).toEqual(["慢", "標準", "快"]);
+  });
+
+  it("defaults to the normal speed", () => {
+    expect(DEFAULT_SPEED).toBe("normal");
+  });
+
+  it("maps each speed to its animation length", () => {
+    expect(speedDurationMs("slow")).toBe(12000);
+    expect(speedDurationMs("normal")).toBe(6000);
+    expect(speedDurationMs("fast")).toBe(3000);
   });
 
   it("parses and lightens #RRGGBB colours to RGB", () => {

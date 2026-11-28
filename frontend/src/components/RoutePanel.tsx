@@ -1,13 +1,14 @@
 import type { RouteOk } from "../types/api";
-import { MAX_DURATION_S, MIN_DURATION_S, formatKm, formatMeters, formatMs } from "./format";
+import { formatKm, formatMeters, formatMs, type Speed } from "./format";
 import type { Endpoints } from "./route";
+import SpeedPicker from "./SpeedPicker";
 
 interface Props {
   endpoints: Endpoints;
   notice: string | null;
   onClear: () => void;
-  durationText: string;
-  onDurationText: (text: string) => void;
+  speed: Speed;
+  onSpeed: (s: Speed) => void;
   canRoute: boolean;
   solving: boolean;
   onRoute: () => void;
@@ -32,17 +33,7 @@ export default function RoutePanel(p: Props) {
         </button>
       </section>
       <div className="controls">
-        <label className="duration">
-          動畫總長（秒）
-          <input
-            type="number"
-            min={MIN_DURATION_S}
-            max={MAX_DURATION_S}
-            step={1}
-            value={p.durationText}
-            onChange={(e) => p.onDurationText(e.target.value)}
-          />
-        </label>
+        <SpeedPicker speed={p.speed} onSpeed={p.onSpeed} />
         <button type="button" className="primary" disabled={!p.canRoute || p.solving} onClick={p.onRoute}>
           {p.solving ? "計算中…" : "找路線"}
         </button>

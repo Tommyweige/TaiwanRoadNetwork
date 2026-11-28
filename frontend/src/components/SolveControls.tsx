@@ -1,11 +1,12 @@
 import type { Objective } from "../types/api";
-import { MAX_DURATION_S, MIN_DURATION_S } from "./format";
+import type { Speed } from "./format";
+import SpeedPicker from "./SpeedPicker";
 
 interface Props {
   objective: Objective;
   onObjective: (o: Objective) => void;
-  durationText: string;
-  onDurationText: (text: string) => void;
+  speed: Speed;
+  onSpeed: (s: Speed) => void;
   canSolve: boolean;
   solving: boolean;
   onSolve: () => void;
@@ -33,17 +34,7 @@ export default function SolveControls(p: Props) {
           </button>
         ))}
       </div>
-      <label className="duration">
-        動畫總長（秒）
-        <input
-          type="number"
-          min={MIN_DURATION_S}
-          max={MAX_DURATION_S}
-          step={1}
-          value={p.durationText}
-          onChange={(e) => p.onDurationText(e.target.value)}
-        />
-      </label>
+      <SpeedPicker speed={p.speed} onSpeed={p.onSpeed} />
       <button type="button" className="primary" disabled={!p.canSolve || p.solving} onClick={p.onSolve}>
         {p.solving ? "計算中…" : "找集合點"}
       </button>

@@ -42,7 +42,7 @@ describe("constants", () => {
     expect(DESTINATION_ID).toBe("destination");
     expect(DESTINATION_COLOR).toBe("#F1F3F5");
     expect(DESTINATION_NAME).toBe("目的地");
-    expect(DESTINATION_FIRST_HINT).toBe("先在地圖上點一下放目的地，再點其他位置加入使用者。");
+    expect(DESTINATION_FIRST_HINT).toBe("先在地圖上點一下放目的地，再點其他位置加入出發的人。");
   });
 });
 
@@ -94,10 +94,10 @@ describe("toFixedSolveRequest", () => {
 });
 
 describe("fixedSummary", () => {
-  it("counts the users and gives the total distance, without guessing a place name", () => {
+  it("counts the people and gives the total distance, without guessing a place name", () => {
     const res = fixedResult({
       nearby_places: [{ place_id: 1, name: "台北101", category: "地標", lon: 121.56, lat: 25.03, distance_m: 10 }],
     });
-    expect(fixedSummary(res)).toBe(`目的地 · ${res.friends.length} 位使用者 · 總距離 12.35 公里`);
+    expect(fixedSummary(res)).toBe(`目的地 · ${res.friends.length} 人 · 總距離 12.35 公里`);
   });
 });

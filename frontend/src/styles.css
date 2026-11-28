@@ -190,7 +190,8 @@ input {
   gap: 4px;
   margin: 4px 0;
 }
-.friend-list input {
+.friend-list input,
+.friend-list .name {
   flex: 1 1 auto;
   min-width: 0;
 }
@@ -222,26 +223,44 @@ input {
   border-color: var(--accent);
   font-weight: 700;
 }
-.duration {
+.speed {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
 }
-.duration input {
-  width: 80px;
+.speed-label {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--muted);
+}
+.speed .toggle {
+  flex: 1 1 auto;
+}
+.step-locked {
+  opacity: 0.45;
 }
 
 .playback {
   margin-top: 14px;
 }
+/* One row down to 375px wide: icon buttons stay narrow, text buttons share the rest. */
 .playback .buttons {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 6px;
 }
 .playback .buttons button {
   flex: 1 1 auto;
+  min-width: 0;
+  padding: 6px 8px;
+  white-space: nowrap;
+}
+.playback .buttons button.icon {
+  flex: 0 0 auto;
+  min-width: 36px;
+  padding: 6px 4px;
+  font-size: 18px;
+  line-height: 1;
 }
 .progress {
   margin-top: 8px;
