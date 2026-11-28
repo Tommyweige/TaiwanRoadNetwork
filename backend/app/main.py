@@ -13,10 +13,12 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field, field_validator, model_validator
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
 
+from app.geocode import Geocoder, GeocodeUnavailable
 from app.service import (
     DATA_SOURCE,
     DESTINATION_ID,
@@ -30,6 +32,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CACHE_DIR = REPO_ROOT / "backend" / "data" / "cache"
 MAX_EVENTS_LIMIT = 10_000
 BUNDLE_MEDIA_TYPE = "application/octet-stream"
+GEOCODE_EMPTY_QUERY = "請輸入要搜尋的地點"
+GEOCODE_UNAVAILABLE = "搜尋服務暫時無法使用，請直接在地圖上點選。"
 
 
 @asynccontextmanager
@@ -50,6 +54,8 @@ app.add_middleware(
     compresslevel=6,
     exclude_content_types=(*DEFAULT_EXCLUDED_CONTENT_TYPES, BUNDLE_MEDIA_TYPE),
 )
+# One process-wide geocoder so its throttle and cache are shared; tests replace it.
+app.state.geocoder = Geocoder()
 
 
 # --- models -----------------------------------------------------------------------
@@ -208,6 +214,17 @@ class EventsPage(BaseModel):
     events: list[dict]
 
 
+class GeocodeResult(BaseModel):
+    name: str
+    address: str
+    lat: float
+    lng: float
+
+
+class GeocodeResponse(BaseModel):
+    results: list[GeocodeResult]
+
+
 # --- dependencies -------------------------------------------------------------------
 
 
@@ -219,6 +236,13 @@ def get_service(request: Request) -> PlaygroundService:
 
 
 Service = Annotated[PlaygroundService, Depends(get_service)]
+
+
+def get_geocoder(request: Request) -> Geocoder:
+    return request.app.state.geocoder
+
+
+GeocoderDep = Annotated[Geocoder, Depends(get_geocoder)]
 
 
 def _not_found(exc: RunNotFoundError) -> HTTPException:
@@ -241,6 +265,20 @@ def graph_status(request: Request) -> GraphStatus:
             loaded=False, data_source=DATA_SOURCE, data_version=None, node_count=0, edge_count=0
         )
     return GraphStatus(**service.status())
+
+
+@app.get("/api/geocode", response_model=GeocodeResponse)
+async def geocode(
+    geocoder: GeocoderDep, q: Annotated[str, Query(min_length=1, max_length=100)]
+) -> GeocodeResponse:
+    query = q.strip()
+    if not query:
+        raise HTTPException(status_code=422, detail=GEOCODE_EMPTY_QUERY)
+    try:
+        results = await run_in_threadpool(geocoder.search, query)
+    except GeocodeUnavailable:
+        raise HTTPException(status_code=502, detail=GEOCODE_UNAVAILABLE) from None
+    return GeocodeResponse(results=[GeocodeResult(**r) for r in results])
 
 
 @app.post("/api/meeting/solve", response_model=SolveResponse)
