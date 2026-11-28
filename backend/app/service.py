@@ -39,7 +39,7 @@ from app.algorithms.base import ShortestPathResult
 from app.algorithms.dijkstra import Dijkstra
 from app.algorithms.trace import Trace
 from app.bundle import encode_bundle
-from app.graph.snap import SnapOverlay, snap_friends
+from app.graph.snap import SnapOverlay, _Lines, _nearest_edge, snap_friends
 from app.graph.store import Region, RoadGraph
 from app.optimization.meeting_point import (
     FriendRoute,
@@ -51,6 +51,7 @@ from app.places.build import load_admin_areas, load_places, locate, nearest_plac
 
 MAX_RUNS = 10
 MAX_SNAP_M = 300.0
+CHECK_RADIUS_M = 2000.0
 BASE_BUFFER_M = 5000.0
 RETRY_FACTOR = 4
 COORD_DECIMALS = 6
@@ -200,6 +201,40 @@ class PlaygroundService:
             "node_count": len(self.graph.node_id),
             "edge_count": len(self.graph.edge_length),
         }
+
+    def check_points(self, points: list[dict]) -> list[dict]:
+        """Distance from each point to the nearest drivable road, and that road's island.
+
+        Read-only: nothing is stored. A point with no road within ``CHECK_RADIUS_M``
+        comes back not ok, with null snap fields.
+        """
+        graph = self.graph
+        lines = _Lines(graph)
+        out = []
+        for point in points:
+            lon, lat = float(point["lng"]), float(point["lat"])
+            region = graph.region_for_points([(lon, lat)], CHECK_RADIUS_M)
+            found = _nearest_edge(graph, region, lines, lon, lat, CHECK_RADIUS_M)
+            if found is None or found[1] > CHECK_RADIUS_M:
+                out.append({
+                    "id": point["id"],
+                    "ok": False,
+                    "snap_distance_m": None,
+                    "snapped_lng": None,
+                    "snapped_lat": None,
+                    "island": None,
+                })
+                continue
+            edge_id, distance_m, _along, (snapped_lng, snapped_lat) = found
+            out.append({
+                "id": point["id"],
+                "ok": distance_m <= MAX_SNAP_M,
+                "snap_distance_m": round(float(distance_m), 1),
+                "snapped_lng": snapped_lng,
+                "snapped_lat": snapped_lat,
+                "island": int(graph.component_of([graph.edge_from[edge_id]])[0]),
+            })
+        return out
 
     # --- solve ------------------------------------------------------------------
 
