@@ -45,12 +45,6 @@ body {
 }
 
 /* Full-viewport map behind the card / sheet (beats maplibre-gl.css's position: relative). */
-.app > .map {
-  position: fixed;
-  inset: 0;
-  background: var(--bg);
-}
-
 /* Desktop: floating card; only the card itself blocks map clicks. */
 .panel {
   position: fixed;

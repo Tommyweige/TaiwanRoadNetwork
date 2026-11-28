@@ -99,6 +99,8 @@ export default function MapView({ markers, run, onMapClick, onMoveMarker, fitPad
   const [choice, setChoice] = useState<BaseLayerChoice>(() => loadChoice());
   const choiceRef = useRef(choice);
   choiceRef.current = choice;
+  /** Set once the style's layers exist. Not isStyleLoaded(): that stays false while tiles load, which would drop toggles. */
+  const styleReadyRef = useRef(false);
 
   // Create the map once.
   useEffect(() => {
@@ -111,6 +113,7 @@ export default function MapView({ markers, run, onMapClick, onMoveMarker, fitPad
       attributionControl: { compact: false },
     });
     map.on("style.load", () => {
+      styleReadyRef.current = true;
       applyLocalNames(map);
       applyChoice(map, choiceRef.current);
     });
@@ -152,7 +155,7 @@ export default function MapView({ markers, run, onMapClick, onMoveMarker, fitPad
   useEffect(() => {
     saveChoice(choice);
     const map = mapRef.current;
-    if (map?.isStyleLoaded()) applyChoice(map, choice);
+    if (map && styleReadyRef.current) applyChoice(map, choice);
   }, [choice]);
 
   useEffect(() => {
