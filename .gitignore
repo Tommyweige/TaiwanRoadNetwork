@@ -4,6 +4,7 @@ outputs/
 logs/
 *.log
 .env
+.env*.local
 .claude/settings.local.json
 __pycache__/
 .scratch/

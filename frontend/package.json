@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "proto": "vite --mode prototype --port 5180",
     "build": "tsc -p tsconfig.json && vite build",
     "test": "vitest run",
     "lint": "eslint ."
@@ -15,6 +16,7 @@
     "@deck.gl/layers": "9.4.1",
     "@deck.gl/mapbox": "9.4.1",
     "@deck.gl/maplibre": "9.4.1",
+    "lucide-react": "1.83.0",
     "maplibre-gl": "6.18.0",
     "react": "18.3.1",
     "react-dom": "18.3.1"

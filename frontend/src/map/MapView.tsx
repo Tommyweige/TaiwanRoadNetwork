@@ -1,5 +1,7 @@
 import { MapLibreOverlay } from "@deck.gl/maplibre";
 import type { PickingInfo } from "@deck.gl/core";
+import { Layers, Locate } from "lucide-react";
+import { createPortal } from "react-dom";
 import { maplibregl } from "./maplibreSetup";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
@@ -51,6 +53,10 @@ interface Props {
   viewboxRef?: MutableRefObject<(() => ViewBox | null) | null>;
   /** Reasons a marker cannot be used, keyed by friend id. */
   markerWarnings?: Record<string, string>;
+  /** Apple-style chrome for map controls. Omit to keep the current controls. */
+  chrome?: "a" | "b" | "c" | null;
+  /** When set, the layer button renders into this node (variant b search capsule). */
+  layersHost?: HTMLElement | null;
 }
 
 export interface MapFocus {
@@ -128,6 +134,8 @@ export default function MapView({
   onCancelPending,
   viewboxRef,
   markerWarnings,
+  chrome = null,
+  layersHost = null,
 }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -148,6 +156,8 @@ export default function MapView({
   // Read when a run is fitted; a layout change alone doesn't refit.
   const fitPaddingRef = useRef(fitPadding);
   fitPaddingRef.current = fitPadding;
+  const chromeRef = useRef(chrome);
+  chromeRef.current = chrome;
   // Read on every draw, so a rename relabels the routes without restarting the run.
   const labelResultRef = useRef(labelResult);
   labelResultRef.current = labelResult;
@@ -168,7 +178,7 @@ export default function MapView({
       style: BASE_STYLE_URL,
       center: TAIWAN_CENTER,
       zoom: TAIWAN_ZOOM,
-      attributionControl: { compact: false },
+      attributionControl: chromeRef.current != null ? { compact: true } : { compact: false },
     });
     map.on("style.load", () => {
       styleReadyRef.current = true;
@@ -176,6 +186,28 @@ export default function MapView({
       applyChoice(map, choiceRef.current);
     });
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+    if (chromeRef.current != null) {
+      map.getContainer().querySelector(".maplibregl-ctrl-zoom-in")?.setAttribute("aria-label", "放大");
+      map.getContainer().querySelector(".maplibregl-ctrl-zoom-out")?.setAttribute("aria-label", "縮小");
+      map.getContainer().querySelector(".maplibregl-ctrl-attrib-button")?.setAttribute("aria-label", "地圖出處");
+      // Compact attribution is born expanded. Keep it a round button until the user opens it.
+      const collapseAttrib = () => {
+        map.getContainer().querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
+      };
+      collapseAttrib();
+      map.on("resize", collapseAttrib);
+      map.on("styledata", collapseAttrib);
+      map.getContainer()
+        .querySelector(".maplibregl-ctrl-attrib-button")
+        ?.addEventListener(
+          "click",
+          () => {
+            map.off("resize", collapseAttrib);
+            map.off("styledata", collapseAttrib);
+          },
+          { capture: true },
+        );
+    }
     const popup = new maplibregl.Popup({ closeButton: true, closeOnClick: false, offset: 12 });
     const pendingPopup = new maplibregl.Popup({ closeButton: true, closeOnClick: false, offset: 12 });
     pendingPopup.on("close", () => {
@@ -270,7 +302,9 @@ export default function MapView({
     const map = mapRef.current;
     const f = focusRef.current;
     if (!map || !f) return;
-    map.flyTo({ center: [f.lng, f.lat], zoom: Math.max(map.getZoom(), 14), duration: 800 });
+    const duration =
+      chromeRef.current != null && window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 800;
+    map.flyTo({ center: [f.lng, f.lat], zoom: Math.max(map.getZoom(), 14), duration });
   }, [focus?.seq]);
 
   // Remember the base-layer choice and apply it (style.load applies it on first load).
@@ -331,7 +365,12 @@ export default function MapView({
           [minLon, minLat],
           [maxLon, maxLat],
         ],
-        { padding: fitPaddingRef.current ?? DEFAULT_FIT_PADDING, maxZoom: 16, duration },
+        {
+          padding: fitPaddingRef.current ?? DEFAULT_FIT_PADDING,
+          maxZoom: 16,
+          duration:
+            chromeRef.current != null && window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : duration,
+        },
       );
     const draw = () => {
       if (player.status !== "finished") cancelReveal();
@@ -359,10 +398,48 @@ export default function MapView({
     drawRef.current?.();
   }, [labelResult]);
 
+  const chromeClass = [
+    "map-wrap",
+    chrome ? `map-wrap--chrome map-wrap--chrome-${chrome}` : "",
+    layersHost ? "map-wrap--layers-hosted" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const layers = (
+    <BaseLayerControl
+      choice={choice}
+      onToggle={(key, on) => setChoice((c) => ({ ...c, [key]: on }))}
+      icon={chrome != null}
+      hosted={layersHost != null}
+    />
+  );
+  const locate = () => {
+    const map = mapRef.current;
+    if (!map || markers.length === 0) return;
+    const bounds = new maplibregl.LngLatBounds();
+    for (const marker of markers) bounds.extend([marker.lng, marker.lat]);
+    map.fitBounds(bounds, {
+      padding: fitPaddingRef.current ?? DEFAULT_FIT_PADDING,
+      maxZoom: 15,
+      duration: chrome != null && window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 600,
+    });
+  };
+
   return (
-    <div className="map-wrap">
+    <div className={chromeClass}>
       <div ref={container} className="map" />
-      <BaseLayerControl choice={choice} onToggle={(key, on) => setChoice((c) => ({ ...c, [key]: on }))} />
+      {layersHost ? createPortal(layers, layersHost) : layers}
+      {chrome != null && (
+        <button
+          type="button"
+          className="map-locate"
+          aria-label="對準標記"
+          disabled={markers.length === 0}
+          onClick={locate}
+        >
+          <Locate size={20} aria-hidden />
+        </button>
+      )}
     </div>
   );
 }
@@ -371,9 +448,13 @@ export default function MapView({
 function BaseLayerControl({
   choice,
   onToggle,
+  icon = false,
+  hosted = false,
 }: {
   choice: BaseLayerChoice;
   onToggle: (key: BaseGroup, on: boolean) => void;
+  icon?: boolean;
+  hosted?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -389,15 +470,16 @@ function BaseLayerControl({
   }, [open]);
 
   return (
-    <div ref={root} className="map-layers">
+    <div ref={root} className={hosted ? "map-layers map-layers--hosted" : "map-layers"}>
       <button
         type="button"
-        className="map-layers__button"
+        className={icon ? "map-layers__button map-layers__button--icon" : "map-layers__button"}
         aria-expanded={open}
         aria-controls="map-layers-panel"
+        aria-label={icon ? "圖層" : undefined}
         onClick={() => setOpen((o) => !o)}
       >
-        地圖
+        {icon ? <Layers size={20} aria-hidden /> : "地圖"}
       </button>
       {open && (
         <div id="map-layers-panel" className="map-layers__panel" role="group" aria-label="底圖圖層">

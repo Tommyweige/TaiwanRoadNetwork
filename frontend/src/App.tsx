@@ -44,8 +44,15 @@ import { initialSession, sessionReducer, type Mode } from "./components/session"
 import { prepareRun } from "./map/layers";
 import MapView, { type FitPadding, type MapFocus, type MapRun } from "./map/MapView";
 import { meetingTitle } from "./map/routeGeometry";
+import ApplePrototype from "./prototype/ApplePrototype";
+import PrototypeSwitcher from "./prototype/PrototypeSwitcher";
+import { placeDemoPoints } from "./prototype/demoPoints";
+import { appleFitPadding } from "./prototype/fitPadding";
+import type { AppleModel } from "./prototype/model";
+import { readVariant, type AppleVariant } from "./prototype/variants";
 import type { GraphStatus, Objective, RouteOk, SnapCheckResult, SolveOk, ViewBox } from "./types/api";
 import "./styles.css";
+import "./prototype/prototype.css";
 
 const TABS: { value: Mode; label: string }[] = [
   { value: "meeting", label: "找集合點" },
@@ -86,6 +93,8 @@ function useIsPhone(): boolean {
 
 export default function App() {
   const isPhone = useIsPhone();
+  const [variant, setVariant] = useState<AppleVariant | null>(readVariant);
+  const [layersHost, setLayersHost] = useState<HTMLElement | null>(null);
   const [sheetSize, dispatchSheet] = useReducer(sheetReducer, "half");
   const [session, dispatch] = useReducer(sessionReducer<MapRun>, undefined, initialSession);
   /** Mirrors session so a solve can tell, after an await, that its tab has moved on. */
@@ -679,14 +688,98 @@ export default function App() {
     </>
   );
 
+  const model: AppleModel = {
+    mode,
+    onMode,
+    graphText:
+      graph === null
+        ? "正在確認後端狀態…"
+        : graph === "unreachable"
+          ? NETWORK_MESSAGE
+          : graph.loaded
+            ? `道路資料已載入：${graph.node_count.toLocaleString()} 個路口`
+            : "道路資料尚未載入",
+    searchNote,
+    onSearchPick,
+    getViewbox: () => viewboxRef.current?.() ?? null,
+    points: {
+      hasDestination: destination !== null,
+      hasSource: endpoints.source !== null,
+      hasTarget: endpoints.target !== null,
+      friendCount: friends.length,
+    },
+    stale: active.stale,
+    solving,
+    canRecalculate,
+    onRecalculate,
+    run,
+    shownResult,
+    routeResult,
+    finished,
+    isRoute,
+    isFixed,
+    objective,
+    onObjective,
+    compareText:
+      finished && !isRoute && !isFixed && shownResult && session.meeting.previous
+        ? `改用「${objectiveLabel(session.meeting.previous.objective)}」時：總距離 ${formatKm(session.meeting.previous.total_distance_m)}，最遠那位 ${formatKm(session.meeting.previous.max_distance_m)}`
+        : null,
+    resultRef,
+    friends,
+    onRename,
+    onRemove,
+    warnings,
+    notice,
+    undo:
+      lastRemoved !== null && mode !== "route"
+        ? {
+            name: lastRemoved.friend.name || "這位",
+            onUndo: () => dispatch({ type: "undoRemove", tab: mode === "fixed" ? "fixed" : "meeting" }),
+          }
+        : null,
+    summaryLine,
+    error,
+    destination,
+    onResetDestination,
+    endpoints,
+    onClearEndpoints,
+    onSwap: () => dispatch({ type: "swapEndpoints" }),
+    speed,
+    onSpeed,
+    canSolve: !tooFew,
+    onSolve: () => void onSolve(),
+    canFixed: toFixedSolveRequest(friends, destination) !== null,
+    onFixedSolve: () => void onFixedSolve(),
+    canRoute: toRouteRequest(endpoints) !== null,
+    onRoute: () => void onRoute(),
+    showOneMoreHint: !isRoute && !isFixed && friends.length === 1,
+    onSkipToEnd: () =>
+      resultRef.current?.scrollIntoView({
+        block: "start",
+        behavior: variant !== null && window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+      }),
+    summary,
+    sheetSize,
+    onSheet: dispatchSheet,
+  };
+
+  const fitPadding = variant
+    ? appleFitPadding(variant, isPhone, sheetSize)
+    : isPhone
+      ? phoneFitPadding(sheetSize)
+      : DESKTOP_FIT_PADDING;
+
   return (
-    <div className="app">
+    <div className={variant === null ? "app" : `app app--proto app--proto-${variant}`}>
       <MapView
+        key={variant ?? "current"}
+        chrome={variant}
+        layersHost={variant === "b" && isPhone ? layersHost : null}
         markers={isRoute ? routeMarkers : isFixed ? fixedMarkers : friends}
         run={run}
         onMapClick={isRoute ? onPlaceEndpoint : isFixed ? onFixedMapClick : onAddFriend}
         onMoveMarker={isRoute ? onMoveEndpoint : isFixed ? onFixedMove : onMoveFriend}
-        fitPadding={isPhone ? phoneFitPadding(sheetSize) : DESKTOP_FIT_PADDING}
+        fitPadding={fitPadding}
         labelResult={shownResult ?? undefined}
         focus={focus}
         viewboxRef={viewboxRef}
@@ -696,12 +789,22 @@ export default function App() {
         onConfirmPending={() => dispatch({ type: "confirmPending" })}
         onCancelPending={() => dispatch({ type: "cancelPending" })}
       />
-      {isPhone ? (
+      {variant ? (
+        <ApplePrototype variant={variant} isPhone={isPhone} model={model} onLayersHost={setLayersHost} />
+      ) : isPhone ? (
         <BottomSheet size={sheetSize} onAction={dispatchSheet} summary={summary}>
           {panel}
         </BottomSheet>
       ) : (
         <aside className="panel">{panel}</aside>
+      )}
+      {import.meta.env.DEV && (
+        <PrototypeSwitcher
+          variant={variant}
+          onChange={setVariant}
+          lift={variant === "b" && isPhone}
+          onDemo={() => placeDemoPoints(mode, { onAddFriend, onPlaceEndpoint, onFixedMapClick })}
+        />
       )}
     </div>
   );
