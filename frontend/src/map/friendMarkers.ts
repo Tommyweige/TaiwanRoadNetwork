@@ -13,6 +13,11 @@ export function avatarInitial(name: string): string {
   return Array.from(suffix ?? trimmed)[0] ?? "?";
 }
 
+/** Tooltip: drag hint, or the reason the point cannot be used. */
+export function markerTitle(name: string, warning?: string): string {
+  return warning ? `${name}：${warning}` : `${name}（可拖曳）`;
+}
+
 function markerElement(): HTMLDivElement {
   const el = document.createElement("div");
   el.className = "friend-marker";
@@ -37,7 +42,7 @@ export class FriendMarkers {
     this.onMove = onMove;
   }
 
-  sync(friends: Friend[]): void {
+  sync(friends: Friend[], warnings: Record<string, string> = {}): void {
     const seen = new Set<string>();
     for (const f of friends) {
       seen.add(f.id);
@@ -58,9 +63,11 @@ export class FriendMarkers {
       const cur = marker.getLngLat();
       if (cur.lng !== f.lng || cur.lat !== f.lat) marker.setLngLat([f.lng, f.lat]);
       const el = marker.getElement();
+      const warning = warnings[f.id];
+      el.classList.toggle("friend-marker--warn", Boolean(warning));
       el.style.setProperty("--friend-color", f.color);
       el.textContent = avatarInitial(f.name);
-      el.title = `${f.name}（可拖曳）`;
+      el.title = markerTitle(f.name, warning);
     }
     for (const [id, marker] of this.markers) {
       if (!seen.has(id)) {

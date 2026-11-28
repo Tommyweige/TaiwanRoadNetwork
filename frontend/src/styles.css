@@ -471,3 +471,79 @@ input {
   z-index: 3;
   opacity: 1 !important;
 }
+
+/* Warning markers and the panel bits that explain a point that cannot be used. */
+.friend-marker--warn {
+  box-shadow: 0 0 0 3px var(--warn), 0 0 12px 2px var(--friend-color);
+}
+.friend-marker--warn::after {
+  content: "!";
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--warn);
+  color: var(--bg);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  text-shadow: none;
+}
+.stale {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 8px;
+  border-left: 3px solid var(--warn);
+  background: rgba(255, 200, 87, 0.14);
+  padding: 8px 10px;
+  border-radius: 8px;
+  margin: 8px 0;
+}
+.undo {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--field);
+  margin: 6px 0;
+}
+.compare {
+  margin-top: 6px;
+}
+.result-card .ranked {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.result-card .ranked li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  margin: 4px 0;
+}
+.result-card .ranked .tag {
+  font-size: 12px;
+  line-height: 1.4;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--warn);
+  color: var(--bg);
+}
+.friend-list li.has-warning {
+  flex-wrap: wrap;
+}
+.friend-list li.has-warning .warn.small {
+  flex-basis: 100%;
+  margin: 2px 0 0;
+}
+.algo-details summary {
+  cursor: pointer;
+  padding: 6px 0;
+}
