@@ -1,5 +1,5 @@
 import type { Layer } from "@deck.gl/core";
-import { DataFilterExtension } from "@deck.gl/extensions";
+import { CollisionFilterExtension, DataFilterExtension, type CollisionFilterExtensionProps } from "@deck.gl/extensions";
 import { PathLayer, ScatterplotLayer, TextLayer } from "@deck.gl/layers";
 import { lighten } from "../components/format";
 import type { FriendResult, NearbyPlace, SolveOk } from "../types/api";
@@ -78,6 +78,11 @@ export function prepareRun(roads: Roads, playback: FriendPlayback[]): PreparedRu
 // Shared extension instances so layers are not re-initialised every frame.
 const filter1 = new DataFilterExtension({ filterSize: 1 });
 const filter2 = new DataFilterExtension({ filterSize: 2 });
+const labelCollision = new CollisionFilterExtension();
+/** Higher wins when labels overlap. CollisionFilterExtension accepts -1000..1000. */
+const MEETING_LABEL_PRIORITY = 1000;
+const ROUTE_LABEL_PRIORITY = 100;
+const PLACE_LABEL_PRIORITY = 0;
 
 const FONT = '"Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif';
 
@@ -240,7 +245,7 @@ function placeLayers(places: NearbyPlace[], hiddenLabel?: string): Layer[] {
       autoHighlight: true,
       highlightColor: [255, 255, 255, 120],
     }),
-    new TextLayer<NearbyPlace>({
+    new TextLayer<NearbyPlace, CollisionFilterExtensionProps>({
       id: "place-labels",
       data: hiddenLabel === undefined ? places : places.filter((d) => labelOf(d) !== hiddenLabel),
       getPosition: (d) => [d.lon, d.lat],
@@ -253,6 +258,9 @@ function placeLayers(places: NearbyPlace[], hiddenLabel?: string): Layer[] {
       background: true,
       getBackgroundColor: CHIP,
       backgroundPadding: [3, 1],
+      extensions: [labelCollision],
+      collisionGroup: "labels",
+      getCollisionPriority: PLACE_LABEL_PRIORITY,
     }),
   ];
 }
@@ -286,7 +294,7 @@ function meetingPinLayers(result: SolveOk): Layer[] {
 }
 
 function routeLabelLayer(result: SolveOk): Layer {
-  return new TextLayer<RouteLabel>({
+  return new TextLayer<RouteLabel, CollisionFilterExtensionProps>({
     id: "route-labels",
     data: routeLabels(result, 1),
     getPosition: (d) => d.position,
@@ -295,16 +303,21 @@ function routeLabelLayer(result: SolveOk): Layer {
     characterSet: "auto",
     fontFamily: FONT,
     fontWeight: "bold",
-    getSize: 13,
+    getSize: 15,
+    getAlignmentBaseline: "top",
+    getPixelOffset: [0, 20],
     background: true,
     getBackgroundColor: CHIP,
-    backgroundPadding: [6, 3],
+    backgroundPadding: [7, 4],
+    extensions: [labelCollision],
+    collisionGroup: "labels",
+    getCollisionPriority: ROUTE_LABEL_PRIORITY,
   });
 }
 
 function meetingLabelLayer(result: SolveOk, title: string): Layer {
   const m = result.meeting;
-  return new TextLayer({
+  return new TextLayer<typeof m, CollisionFilterExtensionProps>({
     id: "meeting-label",
     data: [m],
     getPosition: (d: typeof m) => [d.lon, d.lat],
@@ -312,11 +325,14 @@ function meetingLabelLayer(result: SolveOk, title: string): Layer {
     characterSet: "auto",
     fontFamily: FONT,
     fontWeight: "bold",
-    getSize: 15,
+    getSize: 17,
     getPixelOffset: [0, -24],
     getColor: [255, 255, 255, 255],
     background: true,
     getBackgroundColor: CHIP,
-    backgroundPadding: [7, 3],
+    backgroundPadding: [8, 4],
+    extensions: [labelCollision],
+    collisionGroup: "labels",
+    getCollisionPriority: MEETING_LABEL_PRIORITY,
   });
 }

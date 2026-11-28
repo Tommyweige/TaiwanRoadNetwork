@@ -154,6 +154,7 @@ export default function MapView({
   /** Redraws the current run's frame; null when there is no run. */
   const drawRef = useRef<(() => void) | null>(null);
   const [choice, setChoice] = useState<BaseLayerChoice>(() => loadChoice());
+  const [mapLoaded, setMapLoaded] = useState(false);
   const choiceRef = useRef(choice);
   choiceRef.current = choice;
   /** Set once the style's layers exist. Not isStyleLoaded(): that stays false while tiles load, which would drop toggles. */
@@ -163,19 +164,24 @@ export default function MapView({
   useEffect(() => {
     if (!container.current) return;
     ignoreCloseRef.current = false;
+    let alive = true;
     const map = new maplibregl.Map({
       container: container.current,
       style: BASE_STYLE_URL,
       center: TAIWAN_CENTER,
       zoom: TAIWAN_ZOOM,
-      attributionControl: { compact: false },
+      attributionControl: false,
     });
     map.on("style.load", () => {
       styleReadyRef.current = true;
       applyLocalNames(map);
       applyChoice(map, choiceRef.current);
     });
+    map.on("load", () => {
+      if (alive) setMapLoaded(true);
+    });
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+    map.addControl(new maplibregl.AttributionControl({ compact: true }), "top-right");
     const popup = new maplibregl.Popup({ closeButton: true, closeOnClick: false, offset: 12 });
     const pendingPopup = new maplibregl.Popup({ closeButton: true, closeOnClick: false, offset: 12 });
     pendingPopup.on("close", () => {
@@ -212,6 +218,7 @@ export default function MapView({
     markersRef.current = new FriendMarkers(map, onMoveMarker);
     if (viewboxRef) viewboxRef.current = () => currentViewbox(mapRef.current);
     return () => {
+      alive = false;
       if (viewboxRef) viewboxRef.current = null;
       ignoreCloseRef.current = true;
       markersRef.current?.destroy();
@@ -362,6 +369,11 @@ export default function MapView({
   return (
     <div className="map-wrap">
       <div ref={container} className="map" />
+      {!mapLoaded && (
+        <p className="map-loading" role="status">
+          地圖載入中…
+        </p>
+      )}
       <BaseLayerControl choice={choice} onToggle={(key, on) => setChoice((c) => ({ ...c, [key]: on }))} />
     </div>
   );
