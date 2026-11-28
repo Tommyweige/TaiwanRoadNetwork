@@ -152,11 +152,34 @@ export interface GeocodeResult {
   address: string;
   lat: number;
   lng: number;
+  kind?: string | null;
 }
 
 export interface GeocodeResponse {
   /** 0–5 results. */
   results: GeocodeResult[];
+}
+
+/** [minLng, minLat, maxLng, maxLat] */
+export type ViewBox = [number, number, number, number];
+
+export interface SnapCheckPoint {
+  id: string;
+  lng: number;
+  lat: number;
+}
+
+export interface SnapCheckResult {
+  id: string;
+  ok: boolean;
+  snap_distance_m: number | null;
+  snapped_lng: number | null;
+  snapped_lat: number | null;
+  island: number | null;
+}
+
+export interface SnapCheckResponse {
+  points: SnapCheckResult[];
 }
 
 export interface GraphStatus {
