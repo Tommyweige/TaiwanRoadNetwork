@@ -146,6 +146,19 @@ export interface PlaybackJson {
   friends: FriendPlaybackJson[];
 }
 
+export interface GeocodeResult {
+  name: string;
+  /** May be empty. */
+  address: string;
+  lat: number;
+  lng: number;
+}
+
+export interface GeocodeResponse {
+  /** 0–5 results. */
+  results: GeocodeResult[];
+}
+
 export interface GraphStatus {
   loaded: boolean;
   data_source: string | null;

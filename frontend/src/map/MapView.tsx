@@ -39,6 +39,14 @@ interface Props {
   fitPadding?: FitPadding;
   /** Result whose names label the routes (e.g. after a rename); defaults to run.result. */
   labelResult?: SolveOk;
+  /** The map flies here whenever `seq` changes (e.g. after a search pick). */
+  focus?: MapFocus | null;
+}
+
+export interface MapFocus {
+  lng: number;
+  lat: number;
+  seq: number;
 }
 
 export interface FitPadding {
@@ -80,7 +88,7 @@ function placeText(p: NearbyPlace): string {
   return `${p.name}（${p.category}，${formatMeters(p.distance_m)}）`;
 }
 
-export default function MapView({ markers, run, onMapClick, onMoveMarker, fitPadding, labelResult }: Props) {
+export default function MapView({ markers, run, onMapClick, onMoveMarker, fitPadding, labelResult, focus }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const overlayRef = useRef<MapLibreOverlay | null>(null);
@@ -150,6 +158,16 @@ export default function MapView({ markers, run, onMapClick, onMoveMarker, fitPad
     };
     // Created once; onMoveMarker is kept current by the effect below.
   }, []);
+
+  // Fly to a new focus point; keyed on seq only, so re-renders with the same focus don't move the map.
+  const focusRef = useRef(focus);
+  focusRef.current = focus;
+  useEffect(() => {
+    const map = mapRef.current;
+    const f = focusRef.current;
+    if (!map || !f) return;
+    map.flyTo({ center: [f.lng, f.lat], zoom: Math.max(map.getZoom(), 14), duration: 800 });
+  }, [focus?.seq]);
 
   // Remember the base-layer choice and apply it (style.load applies it on first load).
   useEffect(() => {

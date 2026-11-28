@@ -1,4 +1,12 @@
-import type { GraphStatus, RouteRequest, RouteResponse, SolveRequest, SolveResponse } from "../types/api";
+import type {
+  GeocodeResponse,
+  GeocodeResult,
+  GraphStatus,
+  RouteRequest,
+  RouteResponse,
+  SolveRequest,
+  SolveResponse,
+} from "../types/api";
 import type { FriendPlayback } from "../types/playback";
 import type { Roads } from "../types/roads";
 import { playbackFromBundle, roadsFromBundle } from "./bundle";
@@ -11,6 +19,8 @@ export interface Api {
   roads(runId: string): Promise<Roads>;
   playback(runId: string): Promise<FriendPlayback[]>;
   graphStatus(): Promise<GraphStatus>;
+  /** Place name / address search (0–5 results); errors are ApiError with the backend's message. */
+  geocode(q: string): Promise<GeocodeResult[]>;
 }
 
 async function send(url: string, init?: RequestInit): Promise<Response> {
@@ -61,6 +71,7 @@ export const httpApi: Api = {
   roads: async (runId) => roadsFromBundle(await requestBinary(runUrl(runId, "roads.bin"))),
   playback: async (runId) => playbackFromBundle(await requestBinary(runUrl(runId, "playback.bin"))),
   graphStatus: () => request<GraphStatus>("/api/graph/status"),
+  geocode: async (q) => (await request<GeocodeResponse>(`/api/geocode?q=${encodeURIComponent(q)}`)).results,
 };
 
 /** The mock is only bundled-in and used when VITE_MOCK_API=1. */

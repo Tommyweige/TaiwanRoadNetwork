@@ -9,6 +9,8 @@ import FriendStats from "./components/FriendStats";
 import PlaybackControls from "./components/PlaybackControls";
 import ResultPanel from "./components/ResultPanel";
 import RoutePanel, { RouteResult } from "./components/RoutePanel";
+import PlaceSearch from "./components/PlaceSearch";
+import { placeFriendName } from "./components/search";
 import SolveControls from "./components/SolveControls";
 import { sheetReducer, type SheetSize } from "./components/sheet";
 import SpeedPicker from "./components/SpeedPicker";
@@ -41,7 +43,7 @@ import {
   type Endpoints,
 } from "./components/route";
 import { prepareRun } from "./map/layers";
-import MapView, { type FitPadding, type MapRun } from "./map/MapView";
+import MapView, { type FitPadding, type MapFocus, type MapRun } from "./map/MapView";
 import { meetingTitle } from "./map/routeGeometry";
 import type { GraphStatus, Objective, RouteOk, SolveOk } from "./types/api";
 import "./styles.css";
@@ -127,14 +129,17 @@ export default function App() {
   };
 
   // MapView always calls the latest version of this, so reading `friends` directly is safe.
-  const onAddFriend = (lng: number, lat: number) => {
+  // `name` (from a search pick) renames the new friend, only when the add succeeded.
+  const onAddFriend = (lng: number, lat: number, name?: string) => {
     const r = addFriend(friends, lng, lat);
     if (!r.ok) {
       setNotice(r.message);
       return;
     }
+    const oldIds = new Set(friends.map((f) => f.id));
+    const added = r.friends.find((f) => !oldIds.has(f.id));
     setNotice(null);
-    setFriends(r.friends);
+    setFriends(name && added ? renameFriend(r.friends, added.id, placeFriendName(name)) : r.friends);
     invalidate();
   };
 
@@ -147,14 +152,15 @@ export default function App() {
   );
 
   // Fixed mode: the first click places the destination, later clicks add friends.
-  const onFixedMapClick = (lng: number, lat: number) => {
+  // `name` only names an added person; the destination keeps its fixed name.
+  const onFixedMapClick = (lng: number, lat: number, name?: string) => {
     if (destination === null) {
       setDestination({ lng, lat });
       setNotice(null);
       invalidate();
       return;
     }
-    onAddFriend(lng, lat);
+    onAddFriend(lng, lat, name);
   };
 
   const onFixedMove = useCallback(
@@ -203,6 +209,17 @@ export default function App() {
   };
 
   const routeMarkers = useMemo(() => endpointMarkers(endpoints), [endpoints]);
+
+  /** Where the map flies after a search pick; seq makes a repeat pick of the same place fly again. */
+  const [focus, setFocus] = useState<MapFocus | null>(null);
+
+  // A search pick does what a map click there would do in the current mode.
+  const onSearchPick = (lng: number, lat: number, name: string) => {
+    if (mode === "route") onPlaceEndpoint(lng, lat);
+    else if (mode === "fixed") onFixedMapClick(lng, lat, name);
+    else onAddFriend(lng, lat, name);
+    setFocus((f) => ({ lng, lat, seq: (f?.seq ?? 0) + 1 }));
+  };
 
   // Renaming keeps the current run (and any solve in flight); its names are overlaid below.
   const onRename = (id: string, name: string) => {
@@ -381,6 +398,17 @@ export default function App() {
         ))}
       </div>
 
+      <PlaceSearch
+        mode={mode}
+        points={{
+          hasDestination: destination !== null,
+          hasSource: endpoints.source !== null,
+          hasTarget: endpoints.target !== null,
+          friendCount: friends.length,
+        }}
+        onPick={onSearchPick}
+      />
+
       {isRoute ? (
         <RoutePanel
           endpoints={endpoints}
@@ -496,6 +524,7 @@ export default function App() {
         onMoveMarker={isRoute ? onMoveEndpoint : isFixed ? onFixedMove : onMoveFriend}
         fitPadding={isPhone ? phoneFitPadding(sheetSize) : DESKTOP_FIT_PADDING}
         labelResult={shownResult ?? undefined}
+        focus={focus}
       />
       {isPhone ? (
         <BottomSheet size={sheetSize} onAction={dispatchSheet} summary={summary}>

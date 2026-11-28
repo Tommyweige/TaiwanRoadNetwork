@@ -5,11 +5,14 @@
  * - A friend whose name contains 「孤島」 makes the solve unreachable.
  * - With `destination` (fixed mode), the meeting point is the grid node nearest to it.
  * - route(): an endpoint more than 30 km from the nearest grid node gets snap_failed.
+ * - geocode(): three fixed places; a query containing 「故障」 throws the service-unavailable error.
  */
 import type { Api } from "../api/client";
 import { toPlayback, toRoads } from "../api/convert";
+import { ApiError } from "../api/errors";
 import type {
   FriendPlaybackJson,
+  GeocodeResult,
   GraphStatus,
   PlaybackJson,
   RoadsJson,
@@ -344,9 +347,23 @@ async function route(req: RouteRequest): Promise<RouteResponse> {
   return result;
 }
 
+const PLACES: GeocodeResult[] = [
+  { name: "台北車站", address: "臺北市中正區", lat: 25.0478, lng: 121.517 },
+  { name: "台北101", address: "臺北市信義區", lat: 25.034, lng: 121.5645 },
+  { name: "高雄駁二", address: "高雄市鹽埕區", lat: 22.6195, lng: 120.2816 },
+];
+
+/** Substring match on name or address; a query containing 「故障」 fails like an unavailable service. */
+async function geocode(q: string): Promise<GeocodeResult[]> {
+  await delay(250);
+  if (q.includes("故障")) throw new ApiError("搜尋服務暫時無法使用，請直接在地圖上點選。");
+  return PLACES.filter((p) => p.name.includes(q) || p.address.includes(q) || q.includes(p.name));
+}
+
 export const mockApi: Api = {
   solve,
   route,
+  geocode,
   async roads() {
     await delay(100);
     return toRoads(roadsJson());
