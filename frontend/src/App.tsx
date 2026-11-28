@@ -10,7 +10,6 @@ import PlaybackControls from "./components/PlaybackControls";
 import ResultPanel from "./components/ResultPanel";
 import RoutePanel, { RouteResult } from "./components/RoutePanel";
 import PlaceSearch from "./components/PlaceSearch";
-import { placeFriendName } from "./components/search";
 import SolveControls from "./components/SolveControls";
 import { sheetReducer, type SheetSize } from "./components/sheet";
 import SpeedPicker from "./components/SpeedPicker";
@@ -19,36 +18,17 @@ import {
   destinationMarker,
   DESTINATION_NAME,
   fixedSummary,
-  isDestinationId,
   toFixedSolveRequest,
-  type Destination,
 } from "./components/destination";
 import { DEFAULT_SPEED, formatKm, speedDurationMs, type Speed } from "./components/format";
-import {
-  addFriend,
-  moveFriend,
-  removeFriend,
-  renameFriend,
-  toFriendInputs,
-  withFriendNames,
-  type Friend,
-} from "./components/friends";
-import {
-  EMPTY_ENDPOINTS,
-  endpointMarkers,
-  moveEndpoint,
-  placeEndpoint,
-  routeToSolveView,
-  toRouteRequest,
-  type Endpoints,
-} from "./components/route";
+import { toFriendInputs, withFriendNames } from "./components/friends";
+import { endpointMarkers, routeToSolveView, toRouteRequest } from "./components/route";
+import { initialSession, sessionReducer, type Mode } from "./components/session";
 import { prepareRun } from "./map/layers";
 import MapView, { type FitPadding, type MapFocus, type MapRun } from "./map/MapView";
 import { meetingTitle } from "./map/routeGeometry";
 import type { GraphStatus, Objective, RouteOk, SolveOk } from "./types/api";
 import "./styles.css";
-
-type Mode = "meeting" | "route" | "fixed";
 
 const TABS: { value: Mode; label: string }[] = [
   { value: "meeting", label: "找集合點" },
@@ -86,23 +66,30 @@ function useIsPhone(): boolean {
 export default function App() {
   const isPhone = useIsPhone();
   const [sheetSize, dispatchSheet] = useReducer(sheetReducer, "half");
-  const [mode, setMode] = useState<Mode>("meeting");
-  const [friends, setFriends] = useState<Friend[]>([]);
-  const [endpoints, setEndpoints] = useState<Endpoints>(EMPTY_ENDPOINTS);
-  const [destination, setDestination] = useState<Destination>(null);
-  const [objective, setObjective] = useState<Objective>("min_sum");
+  const [session, dispatch] = useReducer(sessionReducer<MapRun>, undefined, initialSession);
+  /** Mirrors session so a solve can tell, after an await, that its tab has moved on. */
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
   const [speed, setSpeed] = useState<Speed>(DEFAULT_SPEED);
   /** Current animation length, read when a run's Player is created (after the fetches). */
   const durationMsRef = useRef(speedDurationMs(DEFAULT_SPEED));
-  const [notice, setNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [solving, setSolving] = useState(false);
-  const [run, setRun] = useState<MapRun | null>(null);
-  /** The raw route result behind the current route-mode run (for its result panel). */
-  const [routeResult, setRouteResult] = useState<RouteOk | null>(null);
   const [graph, setGraph] = useState<GraphStatus | "unreachable" | null>(null);
-  /** Bumped whenever inputs change so a late response is ignored. */
-  const solveToken = useRef(0);
+  /** Monotonic id of each run. A tab stores the one it is waiting on. */
+  const counter = useRef(0);
+  /** Where the map flies after a search pick; seq makes a repeat pick of the same place fly again. */
+  const [focus, setFocus] = useState<MapFocus | null>(null);
+
+  const mode = session.mode;
+  const active = session[mode];
+  const friends = mode === "fixed" ? session.fixed.friends : session.meeting.friends;
+  const endpoints = session.route.endpoints;
+  const destination = session.fixed.destination;
+  const objective = session.meeting.objective;
+  const notice = active.notice;
+  const error = active.error;
+  const solving = active.solving;
+  const run = active.run;
+  const routeResult = active.routeResult;
 
   usePlayer(run?.player ?? null);
 
@@ -113,105 +100,49 @@ export default function App() {
       .catch(() => setGraph("unreachable"));
   }, []);
 
-  const invalidate = useCallback(() => {
-    solveToken.current++;
-    setRun(null);
-    setRouteResult(null);
-    setError(null);
-    setSolving(false);
-  }, []);
-
   const onMode = (m: Mode) => {
     if (m === mode) return;
-    setMode(m);
-    setNotice(null);
-    invalidate();
+    const leaving = session[mode].run?.player;
+    if (leaving && (leaving.status === "playing" || leaving.status === "paused")) leaving.skipToEnd();
+    dispatch({ type: "setMode", mode: m });
   };
 
-  // MapView always calls the latest version of this, so reading `friends` directly is safe.
-  // `name` (from a search pick) renames the new friend, only when the add succeeded.
   const onAddFriend = (lng: number, lat: number, name?: string) => {
-    const r = addFriend(friends, lng, lat);
-    if (!r.ok) {
-      setNotice(r.message);
-      return;
-    }
-    const oldIds = new Set(friends.map((f) => f.id));
-    const added = r.friends.find((f) => !oldIds.has(f.id));
-    setNotice(null);
-    setFriends(name && added ? renameFriend(r.friends, added.id, placeFriendName(name)) : r.friends);
-    invalidate();
+    dispatch({ type: "addFriend", lng, lat, name });
   };
 
-  const onMoveFriend = useCallback(
-    (id: string, lng: number, lat: number) => {
-      setFriends((list) => moveFriend(list, id, lng, lat));
-      invalidate();
-    },
-    [invalidate],
-  );
+  const onMoveFriend = useCallback((id: string, lng: number, lat: number) => {
+    dispatch({ type: "moveFriend", id, lng, lat });
+  }, []);
 
-  // Fixed mode: the first click places the destination, later clicks add friends.
-  // `name` only names an added person; the destination keeps its fixed name.
+  // First click places the destination; later clicks add a friend. `name` only names that friend.
   const onFixedMapClick = (lng: number, lat: number, name?: string) => {
-    if (destination === null) {
-      setDestination({ lng, lat });
-      setNotice(null);
-      invalidate();
-      return;
-    }
-    onAddFriend(lng, lat, name);
+    dispatch({ type: "fixedClick", lng, lat, name });
   };
 
-  const onFixedMove = useCallback(
-    (id: string, lng: number, lat: number) => {
-      if (isDestinationId(id)) {
-        setDestination({ lng, lat });
-        invalidate();
-        return;
-      }
-      onMoveFriend(id, lng, lat);
-    },
-    [invalidate, onMoveFriend],
-  );
+  const onFixedMove = useCallback((id: string, lng: number, lat: number) => {
+    dispatch({ type: "moveFixed", id, lng, lat });
+  }, []);
 
   const onResetDestination = () => {
-    setDestination(null);
-    invalidate();
+    dispatch({ type: "resetDestination" });
   };
 
   const fixedMarkers = useMemo(() => [...destinationMarker(destination), ...friends], [destination, friends]);
 
-  // Same as onAddFriend: MapView calls the latest version, so reading `endpoints` is safe.
   const onPlaceEndpoint = (lng: number, lat: number) => {
-    const r = placeEndpoint(endpoints, lng, lat);
-    if (!r.ok) {
-      setNotice(r.message);
-      return;
-    }
-    setNotice(null);
-    setEndpoints(r.endpoints);
-    invalidate();
+    dispatch({ type: "placeEndpoint", lng, lat });
   };
 
-  const onMoveEndpoint = useCallback(
-    (id: string, lng: number, lat: number) => {
-      setEndpoints((e) => moveEndpoint(e, id, lng, lat));
-      invalidate();
-    },
-    [invalidate],
-  );
+  const onMoveEndpoint = useCallback((id: string, lng: number, lat: number) => {
+    dispatch({ type: "moveEndpoint", id, lng, lat });
+  }, []);
 
   const onClearEndpoints = () => {
-    setEndpoints(EMPTY_ENDPOINTS);
-    setNotice(null);
-    invalidate();
+    dispatch({ type: "clearEndpoints" });
   };
 
   const routeMarkers = useMemo(() => endpointMarkers(endpoints), [endpoints]);
-
-  /** Where the map flies after a search pick; seq makes a repeat pick of the same place fly again. */
-  const [focus, setFocus] = useState<MapFocus | null>(null);
 
   // A search pick does what a map click there would do in the current mode.
   const onSearchPick = (lng: number, lat: number, name: string) => {
@@ -223,19 +154,17 @@ export default function App() {
 
   // Renaming keeps the current run (and any solve in flight); its names are overlaid below.
   const onRename = (id: string, name: string) => {
-    setFriends((list) => renameFriend(list, id, name));
+    if (mode === "route") return;
+    dispatch({ type: "renameFriend", tab: mode, id, name });
   };
 
   const onRemove = (id: string) => {
-    setFriends((list) => removeFriend(list, id));
-    setNotice(null);
-    invalidate();
+    if (mode === "route") return;
+    dispatch({ type: "removeFriend", tab: mode, id });
   };
 
   const onObjective = (o: Objective) => {
-    if (o === objective) return;
-    setObjective(o);
-    invalidate();
+    dispatch({ type: "setObjective", objective: o });
   };
 
   const onSpeed = (s: Speed) => {
@@ -245,93 +174,104 @@ export default function App() {
     if (run) run.player.durationMs = ms;
   };
 
-  /** Starts a request: new token, previous run cleared. */
-  const beginRun = (): number => {
-    const token = ++solveToken.current;
-    setSolving(true);
-    setError(null);
-    setNotice(null);
-    setRun(null);
-    setRouteResult(null);
+  /** Starts a request on one tab: new token, that tab's previous run cleared. */
+  const beginRun = (tab: Mode): number => {
+    const token = ++counter.current;
+    dispatch({ type: "runStarted", tab, token });
     return token;
   };
 
-  /** Fetches the run's roads and playback, then shows and plays it. False if superseded meanwhile. */
+  /**
+   * Fetches the run's roads and playback, then shows and plays it.
+   * The ref check skips a tab that has moved on; the reducer ignores a stale token either way.
+   */
   const startRun = async (
     api: Api,
+    tab: Mode,
     token: number,
     result: SolveOk,
+    routeOk?: RouteOk,
     endLabel?: string,
-  ): Promise<boolean> => {
+  ): Promise<void> => {
+    if (sessionRef.current[tab].token !== token) return;
     const [roads, playback] = await Promise.all([api.roads(result.run_id), api.playback(result.run_id)]);
-    if (token !== solveToken.current) return false;
+    if (sessionRef.current[tab].token !== token) return;
     const player = new Player(playback, durationMsRef.current);
-    setRun({ result, prepared: prepareRun(roads, playback), player, endLabel });
+    dispatch({
+      type: "runSucceeded",
+      tab,
+      token,
+      run: { result, prepared: prepareRun(roads, playback), player, endLabel },
+      routeResult: routeOk,
+    });
     player.play(performance.now());
-    return true;
   };
 
-  const onRunError = (token: number, e: unknown) => {
-    if (token !== solveToken.current) return;
+  const onRunError = (tab: Mode, token: number, e: unknown) => {
+    if (sessionRef.current[tab].token !== token) return;
     if (!(e instanceof ApiError)) console.error(e);
-    setError(runErrorMessage(e));
+    dispatch({ type: "runFailed", tab, token, error: runErrorMessage(e) });
   };
 
   const onSolve = async () => {
-    const token = beginRun();
+    const tab = "meeting" as const;
+    const { friends: inputs, objective: goal } = session.meeting;
+    const token = beginRun(tab);
     try {
       const api = await getApi();
-      const res = await api.solve({ friends: toFriendInputs(friends), objective });
-      if (token !== solveToken.current) return;
+      const res = await api.solve({ friends: toFriendInputs(inputs), objective: goal });
+      if (sessionRef.current[tab].token !== token) return;
       if (res.status !== "ok") {
-        setError(solveFailureMessage(res));
+        dispatch({ type: "runFailed", tab, token, error: solveFailureMessage(res) });
         return;
       }
-      await startRun(api, token, res);
+      await startRun(api, tab, token, res);
     } catch (e) {
-      onRunError(token, e);
+      onRunError(tab, token, e);
     } finally {
-      if (token === solveToken.current) setSolving(false);
+      dispatch({ type: "runSettled", tab, token });
     }
   };
 
   const onFixedSolve = async () => {
-    const req = toFixedSolveRequest(friends, destination);
+    const tab = "fixed" as const;
+    const req = toFixedSolveRequest(session.fixed.friends, session.fixed.destination);
     if (req === null) return;
-    const token = beginRun();
+    const token = beginRun(tab);
     try {
       const api = await getApi();
       const res = await api.solve(req);
-      if (token !== solveToken.current) return;
+      if (sessionRef.current[tab].token !== token) return;
       if (res.status !== "ok") {
-        setError(solveFailureMessage(res));
+        dispatch({ type: "runFailed", tab, token, error: solveFailureMessage(res) });
         return;
       }
-      await startRun(api, token, res, DESTINATION_NAME);
+      await startRun(api, tab, token, res, undefined, DESTINATION_NAME);
     } catch (e) {
-      onRunError(token, e);
+      onRunError(tab, token, e);
     } finally {
-      if (token === solveToken.current) setSolving(false);
+      dispatch({ type: "runSettled", tab, token });
     }
   };
 
   const onRoute = async () => {
-    const req = toRouteRequest(endpoints);
+    const tab = "route" as const;
+    const req = toRouteRequest(session.route.endpoints);
     if (req === null) return;
-    const token = beginRun();
+    const token = beginRun(tab);
     try {
       const api = await getApi();
       const res = await api.route(req);
-      if (token !== solveToken.current) return;
+      if (sessionRef.current[tab].token !== token) return;
       if (res.status !== "ok") {
-        setError(res.message);
+        dispatch({ type: "runFailed", tab, token, error: res.message });
         return;
       }
-      if (await startRun(api, token, routeToSolveView(res), "終點")) setRouteResult(res);
+      await startRun(api, tab, token, routeToSolveView(res), res, "終點");
     } catch (e) {
-      onRunError(token, e);
+      onRunError(tab, token, e);
     } finally {
-      if (token === solveToken.current) setSolving(false);
+      dispatch({ type: "runSettled", tab, token });
     }
   };
 
