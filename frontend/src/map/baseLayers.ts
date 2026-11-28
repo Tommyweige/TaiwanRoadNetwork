@@ -15,9 +15,9 @@ export const BASE_GROUPS: { key: BaseGroup; label: string; defaultOn: boolean }[
   { key: "water", label: "河流湖泊", defaultOn: true },
   { key: "roads", label: "底圖道路", defaultOn: true },
   { key: "cities", label: "城市地名", defaultOn: true },
-  { key: "villages", label: "鄉鎮里名", defaultOn: false },
+  { key: "villages", label: "鄉鎮里名", defaultOn: true },
   { key: "green", label: "山林綠地", defaultOn: false },
-  { key: "roadNames", label: "道路名稱", defaultOn: false },
+  { key: "roadNames", label: "道路名稱", defaultOn: true },
   { key: "rail", label: "鐵路", defaultOn: false },
   { key: "buildings", label: "建築", defaultOn: false },
   { key: "boundaries", label: "行政界線", defaultOn: false },
@@ -29,7 +29,7 @@ export const DEFAULT_CHOICE: BaseLayerChoice = Object.fromEntries(
   BASE_GROUPS.map((g) => [g.key, g.defaultOn]),
 ) as BaseLayerChoice;
 
-const STORAGE_KEY = "baseLayers.v1";
+const STORAGE_KEY = "baseLayers.v2";
 
 const EXACT: Record<string, BaseGroup> = {
   water: "water",
