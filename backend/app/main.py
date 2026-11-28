@@ -106,6 +106,29 @@ class RouteRequest(BaseModel):
     target: LatLng
 
 
+class SnapCheckPoint(BaseModel):
+    id: str = Field(min_length=1, max_length=40)
+    lng: float = Field(ge=119.0, le=122.5)
+    lat: float = Field(ge=21.5, le=26.5)
+
+
+class SnapCheckRequest(BaseModel):
+    points: list[SnapCheckPoint] = Field(min_length=1, max_length=11)
+
+
+class SnapCheckResult(BaseModel):
+    id: str
+    ok: bool
+    snap_distance_m: float | None
+    snapped_lng: float | None
+    snapped_lat: float | None
+    island: int | None
+
+
+class SnapCheckResponse(BaseModel):
+    points: list[SnapCheckResult]
+
+
 class Health(BaseModel):
     ok: bool
 
@@ -318,6 +341,11 @@ def meeting_solve(body: SolveRequest, service: Service):
 @app.post("/api/algorithm/dijkstra", response_model=RouteResponse)
 def algorithm_dijkstra(body: RouteRequest, service: Service):
     return service.route(body.source.model_dump(), body.target.model_dump())
+
+
+@app.post("/api/snap/check", response_model=SnapCheckResponse)
+def snap_check(body: SnapCheckRequest, service: Service):
+    return {"points": service.check_points([p.model_dump() for p in body.points])}
 
 
 @app.get("/api/runs/{run_id}/result", response_model=SolveOk | RouteOk)
