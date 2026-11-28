@@ -78,9 +78,9 @@ describe("BASE_GROUPS / DEFAULT_CHOICE", () => {
       { key: "water", label: "河流湖泊", defaultOn: true },
       { key: "roads", label: "底圖道路", defaultOn: true },
       { key: "cities", label: "城市地名", defaultOn: true },
-      { key: "villages", label: "鄉鎮里名", defaultOn: false },
+      { key: "villages", label: "鄉鎮里名", defaultOn: true },
       { key: "green", label: "山林綠地", defaultOn: false },
-      { key: "roadNames", label: "道路名稱", defaultOn: false },
+      { key: "roadNames", label: "道路名稱", defaultOn: true },
       { key: "rail", label: "鐵路", defaultOn: false },
       { key: "buildings", label: "建築", defaultOn: false },
       { key: "boundaries", label: "行政界線", defaultOn: false },
@@ -92,9 +92,9 @@ describe("BASE_GROUPS / DEFAULT_CHOICE", () => {
       water: true,
       roads: true,
       cities: true,
-      villages: false,
+      villages: true,
       green: false,
-      roadNames: false,
+      roadNames: true,
       rail: false,
       buildings: false,
       boundaries: false,
@@ -105,7 +105,7 @@ describe("BASE_GROUPS / DEFAULT_CHOICE", () => {
 describe("layerVisibility", () => {
   it("follows the choice and keeps ungrouped layers visible", () => {
     const ids = ["background", "water", "landuse_park", "highway_minor", "highway_name_other", "mystery"];
-    const choice: BaseLayerChoice = { ...DEFAULT_CHOICE, water: false, green: true };
+    const choice: BaseLayerChoice = { ...DEFAULT_CHOICE, water: false, green: true, roadNames: false };
     expect(layerVisibility(ids, choice)).toEqual({
       background: "visible",
       water: "none",
@@ -123,10 +123,17 @@ describe("loadChoice / saveChoice", () => {
     expect(loadChoice(null)).toEqual(DEFAULT_CHOICE);
   });
 
+  it("ignores a saved v1 choice and returns the new defaults", () => {
+    const stored = JSON.stringify({ villages: false, roadNames: false, water: false });
+    const storage = memoryStorage({ "baseLayers.v1": stored });
+    expect(loadChoice(storage)).toEqual(DEFAULT_CHOICE);
+    expect(storage.getItem("baseLayers.v1")).toBe(stored);
+  });
+
   it("falls back on invalid JSON", () => {
-    expect(loadChoice(memoryStorage({ "baseLayers.v1": "{nope" }))).toEqual(DEFAULT_CHOICE);
-    expect(loadChoice(memoryStorage({ "baseLayers.v1": "[1,2]" }))).toEqual(DEFAULT_CHOICE);
-    expect(loadChoice(memoryStorage({ "baseLayers.v1": "null" }))).toEqual(DEFAULT_CHOICE);
+    expect(loadChoice(memoryStorage({ "baseLayers.v2": "{nope" }))).toEqual(DEFAULT_CHOICE);
+    expect(loadChoice(memoryStorage({ "baseLayers.v2": "[1,2]" }))).toEqual(DEFAULT_CHOICE);
+    expect(loadChoice(memoryStorage({ "baseLayers.v2": "null" }))).toEqual(DEFAULT_CHOICE);
   });
 
   it("falls back when storage throws", () => {
@@ -136,18 +143,20 @@ describe("loadChoice / saveChoice", () => {
 
   it("fills missing or non-boolean keys from defaults", () => {
     const stored = JSON.stringify({ water: false, green: true, rail: "yes", extra: true });
-    expect(loadChoice(memoryStorage({ "baseLayers.v1": stored }))).toEqual({
+    expect(loadChoice(memoryStorage({ "baseLayers.v2": stored }))).toEqual({
       ...DEFAULT_CHOICE,
       water: false,
       green: true,
     });
   });
 
-  it("round-trips through storage", () => {
-    const storage = memoryStorage();
+  it("loads a saved v2 choice back and leaves a v1 entry alone", () => {
+    const v1 = JSON.stringify({ villages: false });
+    const storage = memoryStorage({ "baseLayers.v1": v1 });
     const choice: BaseLayerChoice = { ...DEFAULT_CHOICE, buildings: true, cities: false };
     saveChoice(choice, storage);
-    expect(storage.getItem("baseLayers.v1")).not.toBeNull();
+    expect(storage.getItem("baseLayers.v2")).toBe(JSON.stringify(choice));
+    expect(storage.getItem("baseLayers.v1")).toBe(v1);
     expect(loadChoice(storage)).toEqual(choice);
   });
 });
