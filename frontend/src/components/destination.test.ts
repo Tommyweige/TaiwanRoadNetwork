@@ -5,6 +5,7 @@ import {
   DESTINATION_ID,
   DESTINATION_NAME,
   destinationMarker,
+  destinationName,
   fixedSummary,
   isDestinationId,
   toFixedSolveRequest,
@@ -55,6 +56,20 @@ describe("destinationMarker", () => {
     expect(destinationMarker(DEST)).toEqual([
       { id: DESTINATION_ID, slot: 0, name: DESTINATION_NAME, color: DESTINATION_COLOR, lng: 121.56, lat: 25.03 },
     ]);
+  });
+
+  it("uses a stored place name", () => {
+    expect(destinationMarker({ lng: 121.56, lat: 25.03, name: "台北101" })).toEqual([
+      { id: DESTINATION_ID, slot: 0, name: "台北101", color: DESTINATION_COLOR, lng: 121.56, lat: 25.03 },
+    ]);
+  });
+});
+
+describe("destinationName", () => {
+  it("uses the stored name, or 目的地 when there is none", () => {
+    expect(destinationName(null)).toBe("目的地");
+    expect(destinationName({ lng: 121.56, lat: 25.03 })).toBe("目的地");
+    expect(destinationName({ lng: 121.56, lat: 25.03, name: "台北101" })).toBe("台北101");
   });
 });
 
