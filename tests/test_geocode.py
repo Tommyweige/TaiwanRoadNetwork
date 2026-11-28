@@ -7,14 +7,24 @@ from app.main import app, get_geocoder
 from fastapi.testclient import TestClient
 
 
-def nominatim_item(name, lat, lng, address=None, display_name=None):
-    return {
+def nominatim_item(name, lat, lng, address=None, display_name=None, **extra):
+    item = {
         "name": name,
         "display_name": display_name or f"{name}, 中正區, 臺北市, 臺灣",
         "lat": str(lat),
         "lon": str(lng),
         "address": address if address is not None else {"city": "臺北市", "suburb": "中正區"},
     }
+    item.update(extra)
+    return item
+
+
+def placed(name, lat, kind):
+    """A Nominatim hit whose category/type is ``kind`` (``"railway:station"``)."""
+    if kind is None:
+        return nominatim_item(name, lat, 121.5)
+    category, value = kind.split(":", 1)
+    return nominatim_item(name, lat, 121.5, category=category, type=value)
 
 
 def photon_feature(lng, lat, **props):
@@ -81,8 +91,20 @@ def test_nominatim_results_are_parsed():
     )
     results = make(fetch).search("台北車站")
     assert results == [
-        {"name": "臺北車站", "address": "臺北市 中正區", "lat": 25.0478, "lng": 121.5170},
-        {"name": "府中站", "address": "新北市 板橋區", "lat": 25.1, "lng": 121.6},
+        {
+            "name": "臺北車站",
+            "address": "臺北市 中正區",
+            "lat": 25.0478,
+            "lng": 121.5170,
+            "kind": None,
+        },
+        {
+            "name": "府中站",
+            "address": "新北市 板橋區",
+            "lat": 25.1,
+            "lng": 121.6,
+            "kind": None,
+        },
     ]
     url, params = fetch.calls[0]
     assert url == NOMINATIM_URL
@@ -90,7 +112,7 @@ def test_nominatim_results_are_parsed():
         "q": "台北車站",
         "format": "jsonv2",
         "countrycodes": "tw",
-        "limit": 5,
+        "limit": 10,
         "accept-language": "zh-TW",
         "addressdetails": 1,
     }
@@ -117,11 +139,23 @@ def test_falls_back_to_photon_on_error_or_empty(nominatim_answer):
     )
     results = make(fetch).search("逢甲夜市")
     assert results == [
-        {"name": "逢甲夜市", "address": "臺中市 西屯區", "lat": 24.178, "lng": 120.646},
-        {"name": "文華路100", "address": "臺中市", "lat": 24.18, "lng": 120.65},
+        {
+            "name": "逢甲夜市",
+            "address": "臺中市 西屯區",
+            "lat": 24.178,
+            "lng": 120.646,
+            "kind": None,
+        },
+        {
+            "name": "文華路100",
+            "address": "臺中市",
+            "lat": 24.18,
+            "lng": 120.65,
+            "kind": None,
+        },
     ]
     assert fetch.urls() == [NOMINATIM_URL, PHOTON_URL]
-    assert fetch.calls[1][1] == {"q": "逢甲夜市", "limit": 5, "bbox": "119.3,21.8,122.1,25.4"}
+    assert fetch.calls[1][1] == {"q": "逢甲夜市", "limit": 10, "bbox": "119.3,21.8,122.1,25.4"}
 
 
 @pytest.mark.parametrize(
@@ -183,6 +217,190 @@ def test_both_upstreams_failing_raises_unavailable():
         make(fetch).search("台北車站")
 
 
+VIEWBOX = (121.4, 24.9, 121.8, 25.3)
+
+
+def test_viewbox_biases_nominatim_and_is_absent_without_one():
+    fetch = FakeFetch(nominatim={"台北車站": [nominatim_item("臺北車站", 25.0478, 121.517)]})
+    make(fetch).search("台北車站", VIEWBOX)
+    params = fetch.calls[0][1]
+    assert params["viewbox"] == "121.4,24.9,121.8,25.3"
+    assert params["bounded"] == 0
+    assert params["limit"] == 10
+
+    plain = FakeFetch(nominatim={"台北車站": [nominatim_item("臺北車站", 25.0478, 121.517)]})
+    make(plain).search("台北車站")
+    assert "viewbox" not in plain.calls[0][1]
+    assert "bounded" not in plain.calls[0][1]
+
+
+def test_viewbox_biases_photon_toward_the_box_centre():
+    fetch = FakeFetch(
+        nominatim={"逢甲夜市": []},
+        photon={"逢甲夜市": [photon_feature(120.646, 24.178, name="逢甲夜市")]},
+    )
+    make(fetch).search("逢甲夜市", VIEWBOX)
+    params = fetch.calls[1][1]
+    assert params["lat"] == pytest.approx(25.1)
+    assert params["lon"] == pytest.approx(121.6)
+    assert params["limit"] == 10
+    assert "viewbox" not in params
+
+    plain = FakeFetch(
+        nominatim={"x": []},
+        photon={"x": [photon_feature(121.5, 25.0, name="x")]},
+    )
+    make(plain).search("x")
+    assert "lat" not in plain.calls[1][1]
+    assert "lon" not in plain.calls[1][1]
+
+
+def test_house_number_retry_keeps_the_same_viewbox():
+    fetch = FakeFetch(nominatim={"市府路": [nominatim_item("市府路", 25.04, 121.56)]})
+    make(fetch).search("市府路 45 號", VIEWBOX)
+    assert [params["q"] for _, params in fetch.calls] == ["市府路 45 號", "市府路 45 號", "市府路"]
+    for url, params in fetch.calls:
+        if url == NOMINATIM_URL:
+            assert params["viewbox"] == "121.4,24.9,121.8,25.3"
+            assert params["bounded"] == 0
+        else:
+            assert params["lat"] == pytest.approx(25.1)
+            assert params["lon"] == pytest.approx(121.6)
+
+
+def test_upstreams_return_ten_and_the_response_keeps_five():
+    items = [nominatim_item(f"地點{i}", 25.0 + i, 121.0) for i in range(8)]
+    fetch = FakeFetch(nominatim={"q": items})
+    results = make(fetch).search("q")
+    assert fetch.calls[0][1]["limit"] == 10
+    assert [r["name"] for r in results] == ["地點0", "地點1", "地點2", "地點3", "地點4"]
+
+
+_LANDMARKS = [
+    "railway:station",
+    "railway:halt",
+    "public_transport:station",
+    "building:train_station",
+    "amenity:school",
+    "amenity:university",
+    "amenity:college",
+    "boundary:administrative",
+    "tourism:attraction",
+    "historic:memorial",
+    "place:city",
+]
+_LOW_PRIORITY = [
+    "amenity:parking",
+    "amenity:parking_entrance",
+    "amenity:bicycle_parking",
+    "amenity:motorcycle_parking",
+    "railway:subway_entrance",
+    "railway:train_station_entrance",
+    "highway:bus_stop",
+    "public_transport:platform",
+    "public_transport:stop_position",
+    "entrance:main",
+]
+
+
+@pytest.mark.parametrize("kind", _LANDMARKS)
+def test_landmarks_rank_ahead_of_ordinary_places_and_parking(kind):
+    items = [
+        placed("停車場", 25.01, "amenity:parking"),
+        placed("地標", 25.02, kind),
+        placed("商店", 25.03, "shop:mall"),
+    ]
+    names = [r["name"] for r in make(FakeFetch(nominatim={"q": items})).search("q")]
+    assert names == ["地標", "商店", "停車場"]
+
+
+@pytest.mark.parametrize("kind", _LOW_PRIORITY)
+def test_parking_entrances_and_stops_rank_last(kind):
+    items = [
+        placed("次要", 25.01, kind),
+        placed("商店", 25.02, "shop:mall"),
+        placed("車站", 25.03, "railway:station"),
+    ]
+    names = [r["name"] for r in make(FakeFetch(nominatim={"q": items})).search("q")]
+    assert names == ["車站", "商店", "次要"]
+
+
+def test_order_inside_a_tier_is_preserved():
+    # Parking is listed before the station; both tier-0 hits keep their own order.
+    items = [
+        placed("甲停車場", 25.01, "amenity:parking"),
+        placed("乙車站", 25.02, "railway:station"),
+        nominatim_item("丙無標", 25.03, 121.5),
+        placed("丁學校", 25.04, "amenity:school"),
+        placed("戊公車站", 25.05, "highway:bus_stop"),
+    ]
+    names = [r["name"] for r in make(FakeFetch(nominatim={"q": items})).search("q")]
+    assert names == ["乙車站", "丁學校", "丙無標", "甲停車場", "戊公車站"]
+
+
+def test_ranking_happens_before_dedupe():
+    # Same name, a few metres apart: the station must survive, not the parking lot.
+    items = [
+        nominatim_item("台北車站", 25.0478, 121.5170, category="amenity", type="parking"),
+        nominatim_item("台北車站", 25.0479, 121.5171, category="railway", type="station"),
+    ]
+    results = make(FakeFetch(nominatim={"q": items})).search("q")
+    assert [(r["name"], r["kind"]) for r in results] == [("台北車站", "railway:station")]
+
+
+def test_kind_is_taken_from_each_service_and_missing_means_none():
+    station = make(
+        FakeFetch(
+            nominatim={
+                "車站": [
+                    nominatim_item("臺北車站", 25.0478, 121.517, category="railway", type="station")
+                ]
+            }
+        )
+    ).search("車站")
+    assert station[0]["kind"] == "railway:station"
+
+    omitted = make(
+        FakeFetch(
+            nominatim={
+                "缺類型": [nominatim_item("某地", 25.1, 121.5, category="amenity")],
+                "無": [nominatim_item("某地", 25.2, 121.6)],
+                "只有類型": [nominatim_item("某地", 25.3, 121.7, type="station")],
+            }
+        )
+    )
+    assert omitted.search("缺類型")[0]["kind"] is None
+    assert omitted.search("無")[0]["kind"] is None
+    assert omitted.search("只有類型")[0]["kind"] is None
+
+    fetch = FakeFetch(
+        nominatim={"夜市": []},
+        photon={
+            "夜市": [
+                photon_feature(
+                    120.6, 24.1, name="有種類", osm_key="amenity", osm_value="marketplace"
+                ),
+                photon_feature(120.7, 24.2, name="無種類"),
+                photon_feature(120.8, 24.3, name="只有鍵", osm_key="amenity"),
+            ]
+        },
+    )
+    assert [r["kind"] for r in make(fetch).search("夜市")] == ["amenity:marketplace", None, None]
+
+
+def test_cache_key_is_the_query_and_the_viewbox_to_two_decimals():
+    fetch = FakeFetch(nominatim={"台北車站": [nominatim_item("臺北車站", 25.0478, 121.517)]})
+    geocoder = make(fetch)
+    geocoder.search("台北車站", (121.404, 25.004, 121.596, 25.196))
+    assert fetch.calls[0][1]["viewbox"] == "121.404,25.004,121.596,25.196"
+    geocoder.search("  台北車站 ", (121.401, 25.001, 121.599, 25.204))
+    assert len(fetch.calls) == 1
+    geocoder.search("台北車站", (120.1, 24.1, 122.0, 25.3))
+    assert len(fetch.calls) == 2
+    geocoder.search("台北車站")
+    assert len(fetch.calls) == 3
+
+
 # --- endpoint -------------------------------------------------------------------------
 
 
@@ -191,9 +409,11 @@ class StubGeocoder:
         self.results = results or []
         self.error = error
         self.queries = []
+        self.viewboxes = []
 
-    def search(self, q):
+    def search(self, q, viewbox=None):
         self.queries.append(q)
+        self.viewboxes.append(viewbox)
         if self.error:
             raise self.error
         return self.results
@@ -217,9 +437,18 @@ def test_endpoint_returns_results(client):
     r = client.get("/api/geocode", params={"q": "  台北車站 "})
     assert r.status_code == 200
     assert r.json() == {
-        "results": [{"name": "臺北車站", "address": "臺北市 中正區", "lat": 25.0, "lng": 121.5}]
+        "results": [
+            {
+                "name": "臺北車站",
+                "address": "臺北市 中正區",
+                "lat": 25.0,
+                "lng": 121.5,
+                "kind": None,
+            }
+        ]
     }
     assert stub.queries == ["台北車站"]
+    assert stub.viewboxes == [None]
 
 
 @pytest.mark.parametrize("q", ["", "   ", "x" * 101])
@@ -258,3 +487,57 @@ def test_same_place_nearby_is_listed_once():
     )
     names = [(r["name"], r["lat"]) for r in make(fetch).search("台北車站")]
     assert names == [("台北車站", 25.0462), ("台北車站", 25.0700)]
+
+
+VIEWBOX_DETAIL = "viewbox 格式應為 minLng,minLat,maxLng,maxLat"
+
+
+@pytest.mark.parametrize(
+    "viewbox",
+    [
+        "121.4,24.9,121.8",
+        "121.4,abc,121.8,25.3",
+        "121.8,24.9,121.4,25.3",
+        "121.4,25.3,121.8,24.9",
+        "121.4,24.9,121.4,25.3",
+        "99,24.9,121.8,25.3",
+        "121.4,9,121.8,25.3",
+        "121.4,24.9,141,25.3",
+        "121.4,24.9,121.8,36",
+    ],
+)
+def test_endpoint_rejects_a_bad_viewbox(client, viewbox):
+    stub = StubGeocoder()
+    use_geocoder(stub)
+    r = client.get("/api/geocode", params={"q": "台北車站", "viewbox": viewbox})
+    assert r.status_code == 422
+    assert r.json()["detail"] == VIEWBOX_DETAIL
+    assert stub.queries == []
+
+
+def test_endpoint_passes_a_valid_viewbox_and_returns_kind(client):
+    stub = StubGeocoder(
+        [
+            {
+                "name": "臺北車站",
+                "address": "臺北市 中正區",
+                "lat": 25.0,
+                "lng": 121.5,
+                "kind": "railway:station",
+            }
+        ]
+    )
+    use_geocoder(stub)
+    r = client.get("/api/geocode", params={"q": "台北車站", "viewbox": "121.4,24.9,121.8,25.3"})
+    assert r.status_code == 200
+    assert r.json()["results"][0]["kind"] == "railway:station"
+    assert stub.queries == ["台北車站"]
+    assert stub.viewboxes == [(121.4, 24.9, 121.8, 25.3)]
+
+
+def test_endpoint_accepts_a_viewbox_on_the_range_boundary(client):
+    stub = StubGeocoder([])
+    use_geocoder(stub)
+    r = client.get("/api/geocode", params={"q": "台北車站", "viewbox": "100,10,140,35"})
+    assert r.status_code == 200
+    assert stub.viewboxes == [(100.0, 10.0, 140.0, 35.0)]
