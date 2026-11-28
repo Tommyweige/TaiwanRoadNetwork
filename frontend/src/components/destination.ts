@@ -1,7 +1,6 @@
 import { formatKm } from "./format";
 import { toFriendInputs } from "./friends";
 import type { Friend } from "./friends";
-import { meetingTitle } from "../map/routeGeometry";
 import type { SolveOk, SolveRequest } from "../types/api";
 
 /** Marker id for the destination; matches the friend_id the backend uses in snap_failed. */
@@ -28,6 +27,7 @@ export function toFixedSolveRequest(friends: Friend[], d: Destination): SolveReq
   return { friends: toFriendInputs(friends), objective: "min_sum", destination: { lat: d.lat, lng: d.lng } };
 }
 
+/** The user picked the destination themself, so no nearby-place name is put on it (it could be a different shop). */
 export function fixedSummary(result: SolveOk): string {
-  return `目的地：${meetingTitle(result)} · 總距離 ${formatKm(result.total_distance_m)}`;
+  return `目的地 · ${result.friends.length} 位使用者 · 總距離 ${formatKm(result.total_distance_m)}`;
 }

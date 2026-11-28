@@ -94,14 +94,10 @@ describe("toFixedSolveRequest", () => {
 });
 
 describe("fixedSummary", () => {
-  it("names the place and the total distance", () => {
-    expect(fixedSummary(fixedResult())).toBe("目的地：臺北市信義區 · 總距離 12.35 公里");
-  });
-
-  it("prefers the nearest place name", () => {
+  it("counts the users and gives the total distance, without guessing a place name", () => {
     const res = fixedResult({
       nearby_places: [{ place_id: 1, name: "台北101", category: "地標", lon: 121.56, lat: 25.03, distance_m: 10 }],
     });
-    expect(fixedSummary(res)).toBe("目的地：台北101 · 總距離 12.35 公里");
+    expect(fixedSummary(res)).toBe(`目的地 · ${res.friends.length} 位使用者 · 總距離 12.35 公里`);
   });
 });

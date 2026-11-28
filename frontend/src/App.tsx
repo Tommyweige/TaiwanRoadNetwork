@@ -14,6 +14,7 @@ import { sheetReducer, type SheetSize } from "./components/sheet";
 import {
   DESTINATION_FIRST_HINT,
   destinationMarker,
+  DESTINATION_NAME,
   fixedSummary,
   isDestinationId,
   toFixedSolveRequest,
@@ -291,7 +292,7 @@ export default function App() {
         setError(solveFailureMessage(res));
         return;
       }
-      await startRun(api, token, res);
+      await startRun(api, token, res, DESTINATION_NAME);
     } catch (e) {
       onRunError(token, e);
     } finally {
