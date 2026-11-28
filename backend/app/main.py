@@ -14,11 +14,12 @@ from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
 
 from app.service import (
     DATA_SOURCE,
+    DESTINATION_ID,
     PREPROCESS_HINT,
     PlaygroundService,
     RunNotFoundError,
@@ -62,9 +63,18 @@ class Friend(BaseModel):
     color: str
 
 
+class LatLng(BaseModel):
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
+
+
 class SolveRequest(BaseModel):
-    friends: list[Friend] = Field(min_length=2, max_length=10)
+    """Without ``destination``: 2–10 friends and a 集合點 search. With it: 1–10 friends,
+    each routed to the fixed destination; ``objective`` is then ignored."""
+
+    friends: list[Friend] = Field(min_length=1, max_length=10)
     objective: Literal["min_sum", "minimax"] = "min_sum"
+    destination: LatLng | None = None
 
     @field_validator("friends")
     @classmethod
@@ -74,10 +84,15 @@ class SolveRequest(BaseModel):
             raise ValueError("friend_id must be unique")
         return friends
 
-
-class LatLng(BaseModel):
-    lat: float = Field(ge=-90, le=90)
-    lng: float = Field(ge=-180, le=180)
+    @model_validator(mode="after")
+    def two_friends_without_destination(self) -> SolveRequest:
+        if self.destination is None and len(self.friends) < 2:
+            raise ValueError("at least 2 friends are needed without a destination")
+        if self.destination is not None and any(
+            f.friend_id == DESTINATION_ID for f in self.friends
+        ):
+            raise ValueError(f"friend_id {DESTINATION_ID!r} is reserved for the destination")
+        return self
 
 
 class RouteRequest(BaseModel):
@@ -230,7 +245,10 @@ def graph_status(request: Request) -> GraphStatus:
 
 @app.post("/api/meeting/solve", response_model=SolveResponse)
 def meeting_solve(body: SolveRequest, service: Service):
-    return service.solve([f.model_dump() for f in body.friends], body.objective)
+    friends = [f.model_dump() for f in body.friends]
+    if body.destination is not None:
+        return service.solve_fixed(friends, body.destination.model_dump())
+    return service.solve(friends, body.objective)
 
 
 @app.post("/api/algorithm/dijkstra", response_model=RouteResponse)
