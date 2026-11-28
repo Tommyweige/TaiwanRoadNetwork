@@ -9,12 +9,17 @@ export const DESTINATION_COLOR = "#F1F3F5";
 export const DESTINATION_NAME = "目的地";
 export const DESTINATION_FIRST_HINT = "先在地圖上點一下放目的地，再點其他位置加入出發的人。";
 
-export type Destination = { lng: number; lat: number } | null;
+export type Destination = { lng: number; lat: number; name?: string } | null;
+
+/** The searched place name, or 目的地 when the destination was placed without one. */
+export function destinationName(d: Destination): string {
+  return d?.name ?? DESTINATION_NAME;
+}
 
 /** Map marker for the destination, or none when it is not set. */
 export function destinationMarker(d: Destination): Friend[] {
   if (d === null) return [];
-  return [{ id: DESTINATION_ID, slot: 0, name: DESTINATION_NAME, color: DESTINATION_COLOR, lng: d.lng, lat: d.lat }];
+  return [{ id: DESTINATION_ID, slot: 0, name: destinationName(d), color: DESTINATION_COLOR, lng: d.lng, lat: d.lat }];
 }
 
 export function isDestinationId(id: string): boolean {

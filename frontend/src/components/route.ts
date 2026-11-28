@@ -15,6 +15,7 @@ const PLAYBACK_SOURCE_ID = "source";
 export interface Point {
   lng: number;
   lat: number;
+  name?: string;
 }
 
 export interface Endpoints {
@@ -26,25 +27,65 @@ export const EMPTY_ENDPOINTS: Endpoints = { source: null, target: null };
 
 export type PlaceResult = { ok: true; endpoints: Endpoints } | { ok: false; message: string };
 
+/** Omit `name` when it was not given, so a map click stays unnamed. */
+function pointAt(lng: number, lat: number, name?: string): Point {
+  if (name === undefined) return { lng, lat };
+  return { lng, lat, name };
+}
+
 /** First click sets the source, second the target; once both are set, returns ENDPOINTS_FULL_MESSAGE. */
-export function placeEndpoint(e: Endpoints, lng: number, lat: number): PlaceResult {
-  if (e.source === null) return { ok: true, endpoints: { ...e, source: { lng, lat } } };
-  if (e.target === null) return { ok: true, endpoints: { ...e, target: { lng, lat } } };
+export function placeEndpoint(e: Endpoints, lng: number, lat: number, name?: string): PlaceResult {
+  const point = pointAt(lng, lat, name);
+  if (e.source === null) return { ok: true, endpoints: { ...e, source: point } };
+  if (e.target === null) return { ok: true, endpoints: { ...e, target: point } };
   return { ok: false, message: ENDPOINTS_FULL_MESSAGE };
 }
 
-/** id is SOURCE_ID or TARGET_ID; an unknown id leaves the endpoints unchanged. */
+/** Replace the target. The source is left as it was. A missing name leaves the new target unnamed. */
+export function replaceTarget(e: Endpoints, lng: number, lat: number, name?: string): Endpoints {
+  return { ...e, target: pointAt(lng, lat, name) };
+}
+
+/** Exchange start and end. Each point keeps the name it already has. */
+export function swapEndpoints(e: Endpoints): Endpoints {
+  return { source: e.target, target: e.source };
+}
+
+/** id is SOURCE_ID or TARGET_ID; an unknown id leaves the endpoints unchanged. The moved point keeps its name. */
 export function moveEndpoint(e: Endpoints, id: string, lng: number, lat: number): Endpoints {
-  if (id === SOURCE_ID) return { ...e, source: { lng, lat } };
-  if (id === TARGET_ID) return { ...e, target: { lng, lat } };
+  if (id === SOURCE_ID) return { ...e, source: pointAt(lng, lat, e.source?.name) };
+  if (id === TARGET_ID) return { ...e, target: pointAt(lng, lat, e.target?.name) };
   return e;
+}
+
+/** The searched name, or `fallback` (起點 / 終點) when the point was placed without one. */
+export function endpointName(p: Point | null, fallback: string): string {
+  return p?.name ?? fallback;
 }
 
 /** Map markers, source then target, only those that are set. */
 export function endpointMarkers(e: Endpoints): Friend[] {
   const markers: Friend[] = [];
-  if (e.source) markers.push({ id: SOURCE_ID, slot: 0, name: "起點", color: ROUTE_COLOR, ...e.source });
-  if (e.target) markers.push({ id: TARGET_ID, slot: 1, name: "終點", color: TARGET_COLOR, ...e.target });
+  if (e.source) {
+    markers.push({
+      id: SOURCE_ID,
+      slot: 0,
+      name: endpointName(e.source, "起點"),
+      color: ROUTE_COLOR,
+      lng: e.source.lng,
+      lat: e.source.lat,
+    });
+  }
+  if (e.target) {
+    markers.push({
+      id: TARGET_ID,
+      slot: 1,
+      name: endpointName(e.target, "終點"),
+      color: TARGET_COLOR,
+      lng: e.target.lng,
+      lat: e.target.lat,
+    });
+  }
   return markers;
 }
 
