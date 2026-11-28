@@ -2,7 +2,13 @@ import type { Player } from "../animation/player";
 
 const TOGGLE_LABEL = { idle: "▶ 播放", playing: "❚❚ 暫停", paused: "▶ 繼續", finished: "▶ 播放" } as const;
 
-export default function PlaybackControls({ player }: { player: Player }) {
+export default function PlaybackControls({
+  player,
+  onSkipToEnd,
+}: {
+  player: Player;
+  onSkipToEnd?: () => void;
+}) {
   const toggle = () => {
     const now = performance.now();
     if (player.status === "playing") player.pause(now);
@@ -24,7 +30,14 @@ export default function PlaybackControls({ player }: { player: Player }) {
         <button type="button" onClick={() => player.restart(performance.now())}>
           重播
         </button>
-        <button type="button" disabled={player.status === "finished"} onClick={() => player.skipToEnd()}>
+        <button
+          type="button"
+          disabled={player.status === "finished"}
+          onClick={() => {
+            player.skipToEnd();
+            onSkipToEnd?.();
+          }}
+        >
           看結果
         </button>
       </div>

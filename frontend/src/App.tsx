@@ -106,6 +106,9 @@ export default function App() {
   const viewboxRef = useRef<(() => ViewBox | null) | null>(null);
 
   const mode = session.mode;
+  /** Mirrors mode so a search pick can tell, after its check, that the user has left that tab. */
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
   const active = session[mode];
   const friends = mode === "fixed" ? session.fixed.friends : session.meeting.friends;
   const endpoints = session.route.endpoints;
@@ -204,10 +207,14 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [mode, checkKey]);
 
-  const warnings = pointWarnings(
-    checkPoints,
-    active.checks,
-    mode === "fixed" ? DESTINATION_ID : mode === "route" ? SOURCE_ID : undefined,
+  const warnings = useMemo(
+    () =>
+      pointWarnings(
+        checkPoints,
+        active.checks,
+        mode === "fixed" ? DESTINATION_ID : mode === "route" ? SOURCE_ID : undefined,
+      ),
+    [checkPoints, active.checks, mode],
   );
   const names: Record<string, string> = {};
   for (const friend of friends) names[friend.id] = friend.name;
@@ -223,6 +230,7 @@ export default function App() {
   // A search pick is named and applied immediately. Map clicks stay unnamed and wait for confirmation.
   // A pick within 2 km of a road is moved onto that road; any snap error places the original point.
   const onSearchPick = async (lng: number, lat: number, name: string) => {
+    const pickMode = mode;
     let r: SnapCheckResult | null = null;
     try {
       const [result] = await (await getApi()).snapCheck([{ id: "search", lng, lat }]);
@@ -230,9 +238,10 @@ export default function App() {
     } catch (e) {
       if (!(e instanceof ApiError)) console.error(e);
     }
+    if (modeRef.current !== pickMode) return;
     const p = searchPlacement(lng, lat, r ?? null);
-    if (mode === "route") dispatch({ type: "placeEndpoint", lng: p.lng, lat: p.lat, name, direct: true });
-    else if (mode === "fixed") onFixedMapClick(p.lng, p.lat, name, true);
+    if (pickMode === "route") dispatch({ type: "placeEndpoint", lng: p.lng, lat: p.lat, name, direct: true });
+    else if (pickMode === "fixed") onFixedMapClick(p.lng, p.lat, name, true);
     else onAddFriend(p.lng, p.lat, name, true);
     setFocus((f) => ({ lng: p.lng, lat: p.lat, seq: (f?.seq ?? 0) + 1 }));
     setSearchNote(p.message);
@@ -386,7 +395,7 @@ export default function App() {
 
   const finished = run?.player.status === "finished";
 
-  // On phones, collapse the sheet once per run when its result appears, so the route draw-on is visible.
+  // On phones, bring the sheet to half once per run when its result appears, so the route draw-on is visible.
   const collapsedForRun = useRef<MapRun | null>(null);
   useEffect(() => {
     if (!run || !finished || collapsedForRun.current === run) return;
@@ -569,7 +578,7 @@ export default function App() {
               <p className="hint">在地圖上點一下放目的地</p>
             ) : (
               <ul className="friend-list">
-                <li>
+                <li className={warnings[DESTINATION_ID] ? "has-warning" : undefined}>
                   <span className="swatch" style={{ background: DESTINATION_COLOR }} aria-hidden />
                   <span className="name">{destinationName(destination)}</span>
                   <button type="button" className="link" onClick={onResetDestination}>
@@ -649,7 +658,10 @@ export default function App() {
 
       {run && shownResult && (
         <>
-          <PlaybackControls player={run.player} />
+          <PlaybackControls
+            player={run.player}
+            onSkipToEnd={() => resultRef.current?.scrollIntoView({ block: "start", behavior: "smooth" })}
+          />
           <details className="algo-details">
             <summary>演算法細節</summary>
             <FriendStats player={run.player} result={shownResult} />
