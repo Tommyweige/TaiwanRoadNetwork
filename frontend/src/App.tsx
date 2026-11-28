@@ -472,15 +472,14 @@ export default function App() {
     <>
       <header>
         <h1>台灣道路演算法遊樂場</h1>
-        <p className="muted">
-          {graph === null
-            ? "正在確認後端狀態…"
-            : graph === "unreachable"
-              ? NETWORK_MESSAGE
-              : graph.loaded
-                ? `道路資料已載入：${graph.node_count.toLocaleString()} 個路口`
-                : "道路資料尚未載入"}
-        </p>
+        <p className="muted">找出大家最好會合的地方，或看兩點之間怎麼走。</p>
+        {graph === null ? (
+          <p className="muted">正在確認後端狀態…</p>
+        ) : graph === "unreachable" ? (
+          <p className="muted">{NETWORK_MESSAGE}</p>
+        ) : graph.loaded ? null : (
+          <p className="muted">道路資料尚未載入</p>
+        )}
       </header>
 
       <div className="toggle" role="tablist" aria-label="模式">
@@ -676,6 +675,9 @@ export default function App() {
         </>
       )}
       <p className="muted small">道路距離沿可開車道路計算，未考慮轉彎限制。</p>
+      {graph !== null && graph !== "unreachable" && graph.loaded && (
+        <p className="note">道路資料：{graph.node_count.toLocaleString()} 個路口</p>
+      )}
     </>
   );
 

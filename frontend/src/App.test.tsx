@@ -428,4 +428,29 @@ describe("App", () => {
     expect(row?.textContent ?? "").toContain(warning);
     expect(mapState.props?.markerWarnings?.[DESTINATION_ID]).toBe(warning);
   });
+
+  it("shows the plain-language subtitle under the title", () => {
+    render(<App />);
+
+    const header = screen.getByRole("heading", { name: "台灣道路演算法遊樂場" }).closest("header");
+    expect(header?.querySelector("p.muted")?.textContent).toBe("找出大家最好會合的地方，或看兩點之間怎麼走。");
+  });
+
+  it("puts the loaded road count at the end of the panel, not in the header", async () => {
+    render(<App />);
+
+    const note = await screen.findByText("道路資料：1 個路口");
+    expect(note.className).toBe("note");
+    expect(note.parentElement?.lastElementChild).toBe(note);
+    const header = screen.getByRole("heading", { name: "台灣道路演算法遊樂場" }).closest("header");
+    expect(header?.textContent ?? "").not.toContain("個路口");
+    expect(screen.getAllByText("道路資料：1 個路口")).toHaveLength(1);
+  });
+
+  it("shows the network message when the backend is unreachable", async () => {
+    fakeApi.graphStatus.mockRejectedValue(new Error("offline"));
+    render(<App />);
+
+    expect(await screen.findByText("無法連線到後端，請確認後端已啟動")).toBeTruthy();
+  });
 });
