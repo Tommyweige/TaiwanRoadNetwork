@@ -49,6 +49,8 @@ interface Props {
   onCancelPending?: () => void;
   /** Filled with a reader of the visible bounds once the map exists; cleared on cleanup. */
   viewboxRef?: MutableRefObject<(() => ViewBox | null) | null>;
+  /** Reasons a marker cannot be used, keyed by friend id. */
+  markerWarnings?: Record<string, string>;
 }
 
 export interface MapFocus {
@@ -125,6 +127,7 @@ export default function MapView({
   onConfirmPending,
   onCancelPending,
   viewboxRef,
+  markerWarnings,
 }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -281,8 +284,8 @@ export default function MapView({
   }, [onMoveMarker]);
 
   useEffect(() => {
-    markersRef.current?.sync(markers);
-  }, [markers]);
+    markersRef.current?.sync(markers, markerWarnings ?? {});
+  }, [markers, markerWarnings]);
 
   // Redraw deck layers on every player change (each frame while playing).
   useEffect(() => {
