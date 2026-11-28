@@ -10,9 +10,16 @@ export interface FriendInput {
   color: string;
 }
 
+export interface LatLng {
+  lat: number;
+  lng: number;
+}
+
 export interface SolveRequest {
   friends: FriendInput[];
   objective: Objective;
+  /** Fixed-destination mode: route every friend here instead of choosing a meeting point (friends may then be 1–10). */
+  destination?: LatLng;
 }
 
 export interface MeetingPoint {
@@ -50,7 +57,8 @@ export interface NearbyPlace {
 export interface SolveOk {
   status: "ok";
   run_id: string;
-  objective: Objective;
+  /** "fixed" when the request carried a destination; `meeting` is then the snapped destination (node_id may be negative). */
+  objective: Objective | "fixed";
   region_bbox: [number, number, number, number];
   meeting: MeetingPoint;
   total_distance_m: number;
@@ -74,11 +82,6 @@ export interface SolveUnreachable {
 }
 
 export type SolveResponse = SolveOk | SolveSnapFailed | SolveUnreachable;
-
-export interface LatLng {
-  lat: number;
-  lng: number;
-}
 
 export interface RouteRequest {
   source: LatLng;
