@@ -66,10 +66,10 @@ export function StaleBar({ model }: { model: ChromeModel }) {
   );
 }
 
-export function ResultBlock({ model }: { model: ChromeModel }) {
+export function ResultBlock({ model, attachRef = true }: { model: ChromeModel; attachRef?: boolean }) {
   if (!model.run || !model.shownResult) return null;
   return (
-    <div ref={model.resultRef} className="result-anchor">
+    <div ref={attachRef ? model.resultRef : undefined} className="result-anchor">
       {model.isRoute ? (
         model.finished && model.routeResult ? (
           <RouteResult result={model.routeResult} />

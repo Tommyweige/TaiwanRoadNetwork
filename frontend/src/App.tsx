@@ -2,15 +2,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "r
 import { Player } from "./animation/player";
 import { usePlayer } from "./animation/usePlayer";
 import { getApi, type Api } from "./api/client";
-import { ApiError, NETWORK_MESSAGE, runErrorMessage, solveFailureMessage } from "./api/errors";
-import BottomSheet from "./components/BottomSheet";
-import FriendList from "./components/FriendList";
-import FriendStats from "./components/FriendStats";
-import PlaybackControls from "./components/PlaybackControls";
-import ResultPanel, { MeetingDetails } from "./components/ResultPanel";
-import RoutePanel, { RouteDetails, RouteResult } from "./components/RoutePanel";
-import PlaceSearch from "./components/PlaceSearch";
-import SolveControls from "./components/SolveControls";
+import { ApiError, runErrorMessage, solveFailureMessage } from "./api/errors";
 import {
   fixedCheckPoints,
   meetingCheckPoints,
@@ -21,9 +13,7 @@ import {
   warningSummary,
 } from "./components/checks";
 import { sheetReducer } from "./components/sheet";
-import SpeedPicker from "./components/SpeedPicker";
 import {
-  DESTINATION_COLOR,
   DESTINATION_ID,
   destinationMarker,
   destinationName,
@@ -42,6 +32,7 @@ import {
 } from "./components/route";
 import { initialSession, sessionReducer, type Mode } from "./components/session";
 import DesktopChrome from "./chrome/DesktopChrome";
+import PhoneChrome from "./chrome/PhoneChrome";
 import { fitPadding } from "./chrome/fitPadding";
 import { graphStatusText, type ChromeModel } from "./chrome/model";
 import { prepareRun } from "./map/layers";
@@ -49,12 +40,6 @@ import MapView, { type CameraRequest, type MapRun } from "./map/MapView";
 import { meetingTitle } from "./map/routeGeometry";
 import type { GraphStatus, Objective, RouteOk, SnapCheckResult, SolveOk, ViewBox } from "./types/api";
 import "./styles.css";
-
-const TABS: { value: Mode; label: string }[] = [
-  { value: "meeting", label: "找集合點" },
-  { value: "route", label: "A→B 路線" },
-  { value: "fixed", label: "到指定地點" },
-];
 
 function objectiveLabel(objective: Objective): string {
   return objective === "min_sum" ? "總距離最短" : "最遠那位最短";
@@ -82,6 +67,7 @@ function useIsPhone(): boolean {
 export default function App() {
   const isPhone = useIsPhone();
   const [sheetSize, dispatchSheet] = useReducer(sheetReducer, "half");
+  const [layersHost, setLayersHost] = useState<HTMLElement | null>(null);
   const [session, dispatch] = useReducer(sessionReducer<MapRun>, undefined, initialSession);
   /** Mirrors session so a solve can tell, after an await, that its tab has moved on. */
   const sessionRef = useRef(session);
@@ -441,16 +427,6 @@ export default function App() {
             ? "放終點"
             : "改放終點";
 
-  const undoToast =
-    lastRemoved !== null && (mode === "meeting" || mode === "fixed") ? (
-      <div className="undo" role="status">
-        已移除 {lastRemoved.friend.name || "這位"}・
-        <button type="button" className="link" onClick={() => dispatch({ type: "undoRemove", tab: mode })}>
-          復原
-        </button>
-      </div>
-    ) : null;
-
   const summary =
     finished && isRoute && routeResult
       ? `路線 ${formatKm(routeResult.distance_m)}`
@@ -526,218 +502,6 @@ export default function App() {
     onSheet: dispatchSheet,
   };
 
-  const panel = (
-    <>
-      <header>
-        <h1>台灣道路演算法遊樂場</h1>
-        <p className="muted">找出大家最好會合的地方，或看兩點之間怎麼走。</p>
-        {graph === null ? (
-          <p className="muted">正在確認後端狀態…</p>
-        ) : graph === "unreachable" ? (
-          <p className="muted">{NETWORK_MESSAGE}</p>
-        ) : graph.loaded ? null : (
-          <p className="muted">道路資料尚未載入</p>
-        )}
-      </header>
-
-      <div className="toggle" role="tablist" aria-label="模式">
-        {TABS.map((t) => (
-          <button
-            key={t.value}
-            type="button"
-            role="tab"
-            aria-selected={mode === t.value}
-            className={mode === t.value ? "on" : ""}
-            onClick={() => onMode(t.value)}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
-
-      <PlaceSearch
-        mode={mode}
-        points={{
-          hasDestination: destination !== null,
-          hasSource: endpoints.source !== null,
-          hasTarget: endpoints.target !== null,
-          friendCount: friends.length,
-        }}
-        onPick={onSearchPick}
-        getViewbox={() => viewboxRef.current?.() ?? null}
-      />
-      {searchNote && <p className="hint">{searchNote}</p>}
-
-      {run && active.stale && (
-        <div className="stale" role="status">
-          位置改了，結果是舊的{" "}
-          <button type="button" className="primary" disabled={solving || !canRecalculate} onClick={onRecalculate}>
-            重新計算
-          </button>
-        </div>
-      )}
-
-      {run && shownResult && (
-        <div ref={resultRef} className="result-anchor">
-          {isRoute ? (
-            finished && routeResult ? (
-              <RouteResult result={routeResult} />
-            ) : (
-              <p className="hint">搜尋動畫播完後會畫出最短路線。</p>
-            )
-          ) : finished ? (
-            isFixed ? (
-              <ResultPanel result={shownResult} title="目的地" />
-            ) : (
-              <>
-                <ResultPanel result={shownResult} objective={objective} />
-                {session.meeting.previous && (
-                  <p className="muted compare">
-                    {`改用「${objectiveLabel(session.meeting.previous.objective)}」時：總距離 ${formatKm(session.meeting.previous.total_distance_m)}，最遠那位 ${formatKm(session.meeting.previous.max_distance_m)}`}
-                  </p>
-                )}
-              </>
-            )
-          ) : (
-            <p className="hint">
-              {isFixed
-                ? "動畫播完後會畫出每個人到目的地的路線。"
-                : "搜尋動畫播完後會畫出每位朋友的路線和集合點。"}
-            </p>
-          )}
-        </div>
-      )}
-
-      {isRoute ? (
-        <>
-          <RoutePanel
-            endpoints={endpoints}
-            notice={notice}
-            onClear={onClearEndpoints}
-            onSwap={() => dispatch({ type: "swapEndpoints" })}
-            speed={speed}
-            onSpeed={onSpeed}
-            canRoute={toRouteRequest(endpoints) !== null}
-            solving={solving}
-            onRoute={onRoute}
-            warnings={warnings}
-          />
-          {summaryLine && (
-            <p className="warn" role="status">
-              {summaryLine}
-            </p>
-          )}
-        </>
-      ) : isFixed ? (
-        <>
-          <section>
-            <h2>① 目的地</h2>
-            {destination === null ? (
-              <p className="hint">在地圖上點一下放目的地</p>
-            ) : (
-              <ul className="friend-list">
-                <li className={warnings[DESTINATION_ID] ? "has-warning" : undefined}>
-                  <span className="swatch" style={{ background: DESTINATION_COLOR }} aria-hidden />
-                  <span className="name">{destinationName(destination)}</span>
-                  <button type="button" className="link" onClick={onResetDestination}>
-                    移除
-                  </button>
-                  {warnings[DESTINATION_ID] && <p className="warn small">{warnings[DESTINATION_ID]}</p>}
-                </li>
-              </ul>
-            )}
-          </section>
-          <section className={destination === null ? "step-locked" : undefined}>
-            <h2>② 出發的人（{friends.length}/10）</h2>
-            {undoToast}
-            <FriendList
-              friends={friends}
-              onRename={onRename}
-              onRemove={onRemove}
-              nameLabel="名字"
-              warnings={warnings}
-              emptyHint={
-                destination === null
-                  ? "先放好目的地，再點地圖加入出發的人"
-                  : "點地圖加入出發的人，可以放 1 到 10 位"
-              }
-            />
-            {notice && <p className="warn">{notice}</p>}
-          </section>
-
-          {summaryLine && (
-            <p className="warn" role="status">
-              {summaryLine}
-            </p>
-          )}
-          <div className="controls">
-            <SpeedPicker speed={speed} onSpeed={onSpeed} />
-            <button
-              type="button"
-              className="primary"
-              disabled={toFixedSolveRequest(friends, destination) === null || solving}
-              onClick={onFixedSolve}
-            >
-              {solving ? "計算中…" : "開始計算"}
-            </button>
-          </div>
-        </>
-      ) : (
-        <>
-          <section>
-            <h2>朋友（{friends.length}/10）</h2>
-            {undoToast}
-            <FriendList friends={friends} onRename={onRename} onRemove={onRemove} warnings={warnings} />
-            {notice && <p className="warn">{notice}</p>}
-            {friends.length === 1 && <p className="hint">再放一位朋友才能找集合點。</p>}
-          </section>
-
-          {summaryLine && (
-            <p className="warn" role="status">
-              {summaryLine}
-            </p>
-          )}
-          <SolveControls
-            objective={objective}
-            onObjective={onObjective}
-            speed={speed}
-            onSpeed={onSpeed}
-            canSolve={!tooFew}
-            solving={solving}
-            onSolve={() => onSolve()}
-          />
-        </>
-      )}
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
-
-      {run && shownResult && (
-        <>
-          <PlaybackControls
-            player={run.player}
-            onSkipToEnd={() => resultRef.current?.scrollIntoView({ block: "start", behavior: "smooth" })}
-          />
-          <details className="algo-details">
-            <summary>演算法細節</summary>
-            <FriendStats player={run.player} result={shownResult} />
-            {finished &&
-              (isRoute ? (
-                routeResult && <RouteDetails result={routeResult} />
-              ) : (
-                <MeetingDetails result={shownResult} />
-              ))}
-          </details>
-        </>
-      )}
-      <p className="muted small">道路距離沿可開車道路計算，未考慮轉彎限制。</p>
-      {graph !== null && graph !== "unreachable" && graph.loaded && (
-        <p className="note">道路資料：{graph.node_count.toLocaleString()} 個路口</p>
-      )}
-    </>
-  );
 
   return (
     <div className="app">
@@ -747,6 +511,7 @@ export default function App() {
         onMapClick={isRoute ? onPlaceEndpoint : isFixed ? onFixedMapClick : onAddFriend}
         onMoveMarker={isRoute ? onMoveEndpoint : isFixed ? onFixedMove : onMoveFriend}
         fitPadding={fitPadding(isPhone, sheetSize, window.innerHeight)}
+        layersHost={isPhone ? layersHost : null}
         labelResult={shownResult ?? undefined}
         camera={camera}
         viewboxRef={viewboxRef}
@@ -756,13 +521,7 @@ export default function App() {
         onConfirmPending={() => dispatch({ type: "confirmPending" })}
         onCancelPending={() => dispatch({ type: "cancelPending" })}
       />
-      {isPhone ? (
-        <BottomSheet size={sheetSize} onAction={dispatchSheet} summary={summary}>
-          {panel}
-        </BottomSheet>
-      ) : (
-        <DesktopChrome model={model} />
-      )}
+      {isPhone ? <PhoneChrome model={model} onLayersHost={setLayersHost} /> : <DesktopChrome model={model} />}
     </div>
   );
 }

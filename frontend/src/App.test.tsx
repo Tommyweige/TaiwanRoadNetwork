@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
+import { createPortal } from "react-dom";
 import type {
   GraphStatus,
   RouteOk,
@@ -27,6 +28,7 @@ const mapState = vi.hoisted(() => ({
     markerWarnings?: Record<string, string>;
     camera?: { event: "search-pick" | "tab-switched"; seq: number } | null;
     fitPadding?: { top: number; right: number; bottom: number; left: number };
+    layersHost?: HTMLElement | null;
   },
 }));
 
@@ -53,6 +55,9 @@ vi.mock("./map/MapView", () => ({
             {props.pendingLabel}
           </button>
         )}
+        {props.layersHost
+          ? createPortal(<button type="button" aria-label="地圖圖層">圖層</button>, props.layersHost)
+          : null}
       </div>
     );
   },
@@ -189,13 +194,21 @@ function okSnap(points: SnapCheckPoint[]): SnapCheckResult[] {
   }));
 }
 
+/** Phone layout when true. Read when matchMedia is called, so a test can set it before render. */
+let phone = false;
+
 function installDomStubs(): void {
   Element.prototype.scrollIntoView = vi.fn();
+  if (!HTMLElement.prototype.setPointerCapture) {
+    HTMLElement.prototype.setPointerCapture = () => {};
+    HTMLElement.prototype.releasePointerCapture = () => {};
+    HTMLElement.prototype.hasPointerCapture = () => false;
+  }
   Object.defineProperty(window, "matchMedia", {
     writable: true,
     configurable: true,
     value: (query: string) => ({
-      matches: false,
+      matches: phone && query === "(max-width: 767px)",
       media: query,
       onchange: null,
       addEventListener: vi.fn(),
@@ -231,6 +244,7 @@ async function finishMeeting(user: UserEvent): Promise<void> {
 
 describe("App", () => {
   beforeEach(() => {
+    phone = false;
     installDomStubs();
     mapState.lng = 121.5;
     mapState.lat = 25.03;
@@ -507,6 +521,50 @@ describe("App", () => {
   it("pads a fitted run clear of the toolbar and the inspector", () => {
     render(<App />);
     expect(mapState.props?.fitPadding).toEqual({ top: 96, bottom: 48, left: 48, right: 392 });
+  });
+
+  it("on a phone, puts search and layers in a capsule, modes in a tab bar, and a card that settles at half height", async () => {
+    phone = true;
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
+    const user = userEvent.setup();
+    render(<App />);
+
+    const capsule = screen.getByRole("group", { name: "搜尋" });
+    expect(capsule.contains(screen.getByRole("searchbox", { name: "搜尋地點或地址" }))).toBe(true);
+    expect(capsule.contains(await screen.findByRole("button", { name: "地圖圖層" }))).toBe(true);
+    expect(screen.queryByRole("toolbar", { name: "工具列" })).toBeNull();
+
+    const card = screen.getByRole("region", { name: "控制面板" });
+    const tabs = screen.getByRole("tablist", { name: "模式" });
+    expect(card.contains(tabs)).toBe(false);
+    expect(screen.getByRole("tab", { name: "找集合點" }).querySelector("svg")).toBeTruthy();
+
+    await user.click(screen.getByRole("tab", { name: "到指定地點" }));
+    expect(screen.getByRole("tab", { name: "到指定地點" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("heading", { name: "① 目的地" })).toBeTruthy();
+    await user.click(screen.getByRole("tab", { name: "找集合點" }));
+
+    await user.click(screen.getByRole("button", { name: "調整面板高度" }));
+    expect(card.getAttribute("data-size")).toBe("expanded");
+    expect(mapState.props?.fitPadding).toEqual({ top: 96, bottom: 720, left: 24, right: 72 });
+
+    await finishMeeting(user);
+    expect(card.getAttribute("data-size")).toBe("half");
+    expect(mapState.props?.fitPadding).toEqual({ top: 96, bottom: 440, left: 24, right: 72 });
+
+    const summary = screen.getByRole("button", { name: /台北101/ });
+    const distanceRows = () =>
+      screen.queryAllByRole("listitem").filter((item) => (item.textContent ?? "").includes("0.50 公里"));
+    expect(summary.getAttribute("aria-expanded")).toBe("false");
+    expect(distanceRows()).toEqual([]);
+
+    await user.click(summary);
+    expect(summary.getAttribute("aria-expanded")).toBe("true");
+    expect(distanceRows().map((row) => row.textContent ?? "")).toEqual([
+      expect.stringContaining("朋友A"),
+      expect.stringContaining("朋友B"),
+    ]);
+    expect(distanceRows().every((row) => (row.textContent ?? "").includes("約 1 分鐘"))).toBe(true);
   });
 
   it("shows the network message when the backend is unreachable", async () => {
