@@ -677,6 +677,7 @@ export default function App() {
         labelResult={shownResult ?? undefined}
         focus={focus}
         viewboxRef={viewboxRef}
+        markerWarnings={warnings}
         pending={active.pending}
         pendingLabel={pendingLabel}
         onConfirmPending={() => dispatch({ type: "confirmPending" })}
