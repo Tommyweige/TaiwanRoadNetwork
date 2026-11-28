@@ -87,10 +87,11 @@ p {
   color: var(--muted);
 }
 .small {
-  font-size: 12px;
+  font-size: 14px;
   margin-top: 16px;
 }
 .hint {
+  font-size: 14px;
   color: var(--muted);
 }
 .warn {
@@ -104,7 +105,7 @@ p {
   padding: 6px 8px;
 }
 .note {
-  font-size: 12px;
+  font-size: 14px;
   color: var(--muted);
 }
 
@@ -126,12 +127,15 @@ button:hover:not(:disabled) {
 }
 button:focus-visible,
 input:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 5px rgba(7, 9, 15, 0.9);
 }
 button:disabled {
   opacity: 0.45;
-  cursor: default;
+  cursor: not-allowed;
+  border-style: dashed;
+  background: transparent;
 }
 button.primary {
   background: var(--accent);
@@ -141,6 +145,12 @@ button.primary {
 }
 button.primary:hover:not(:disabled) {
   background: #5ff0ff;
+}
+button.primary:disabled {
+  background: transparent;
+  border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: none;
 }
 button.link {
   min-width: var(--tap);
@@ -217,6 +227,39 @@ input {
   background: var(--accent);
   color: var(--accent-text);
   border-color: var(--accent);
+  font-weight: 700;
+}
+/* Mode tabs: underline bar. Option toggles stay segmented. */
+.toggle[role="tablist"] {
+  border-bottom: 1px solid var(--line);
+}
+.toggle[role="tablist"] button {
+  min-height: var(--tap);
+  background: transparent;
+  border-width: 0 0 3px;
+  border-color: transparent;
+  border-radius: 0;
+  color: var(--muted);
+  font-weight: 400;
+}
+.toggle[role="tablist"] button:first-child,
+.toggle[role="tablist"] button:last-child {
+  border-radius: 0;
+}
+.toggle[role="tablist"] button + button {
+  border-left: none;
+}
+.toggle[role="tablist"] button:hover:not(:disabled) {
+  background: transparent;
+}
+.toggle[role="tablist"] button.on,
+.toggle[role="tablist"] button[aria-selected="true"] {
+  background: transparent;
+  border-width: 0 0 3px;
+  border-color: transparent;
+  border-bottom-color: var(--accent);
+  border-radius: 0;
+  color: var(--text);
   font-weight: 700;
 }
 .speed {
