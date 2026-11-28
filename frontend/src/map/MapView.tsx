@@ -83,7 +83,10 @@ function markerPoints(markers: Friend[]): LngLat[] {
 function executeMove(map: maplibregl.Map, move: CameraMove, base: FitPadding): void {
   if (move.kind === "none") return;
   if (move.kind === "center") {
-    map.easeTo({ center: move.center, zoom: move.zoom, duration: move.duration });
+    // Offset (not padding, which MapLibre keeps and adds to later fits) centres the point in the
+    // part of the map the panel or sheet does not cover.
+    const offset: [number, number] = [(base.left - base.right) / 2, (base.top - base.bottom) / 2];
+    map.easeTo({ center: move.center, zoom: move.zoom, duration: move.duration, offset });
     return;
   }
   map.fitBounds(move.bounds, {
@@ -232,6 +235,8 @@ export default function MapView({
     });
     map.on("load", () => {
       if (alive) setMapLoaded(true);
+      // MapLibre opens the compact attribution until the first drag; start it folded (the ⓘ button opens it).
+      map.getContainer().querySelector(".maplibregl-compact-show")?.classList.remove("maplibregl-compact-show");
     });
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
     map.addControl(new maplibregl.AttributionControl({ compact: true }), "top-right");
@@ -403,6 +408,10 @@ export default function MapView({
       return;
     }
     const { player, prepared, result } = run;
+    const projectToScreen = (p: [number, number]): [number, number] => {
+      const q = mapRef.current?.project(p);
+      return q ? [q.x, q.y] : [0, 0];
+    };
     // Route draw-on progress: runs 0 -> 1 once the player finishes, back to 0 when it leaves finished.
     let reveal = 0;
     let revealStart: number | null = null;
@@ -416,8 +425,18 @@ export default function MapView({
           finished: player.status === "finished",
           reveal,
           endLabel: run.endLabel,
+          project: projectToScreen,
         }),
       });
+    // Label placement depends on the view, so re-place labels as the map moves (once per frame).
+    let moveFrame = 0;
+    const onMove = () => {
+      moveFrame ||= requestAnimationFrame(() => {
+        moveFrame = 0;
+        render();
+      });
+    };
+    mapRef.current?.on("move", onMove);
     const tick = (now: number) => {
       revealStart ??= now;
       reveal = easeOutCubic(Math.min(1, (now - revealStart) / REVEAL_MS));
@@ -467,6 +486,8 @@ export default function MapView({
       drawRef.current = null;
       unsubscribe();
       cancelReveal();
+      mapRef.current?.off("move", onMove);
+      if (moveFrame) cancelAnimationFrame(moveFrame);
     };
   }, [run]);
 
