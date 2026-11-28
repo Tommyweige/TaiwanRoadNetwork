@@ -1,4 +1,5 @@
 import type { Objective, RouteOk } from "../types/api";
+import { fixedCheckPoints, meetingCheckPoints, routeCheckPoints, type Checks } from "./checks";
 import { isDestinationId, type Destination } from "./destination";
 import { addFriend, moveFriend, removeFriend, renameFriend, type Friend } from "./friends";
 import { EMPTY_ENDPOINTS, moveEndpoint, placeEndpoint, replaceTarget, swapEndpoints, type Endpoints } from "./route";
@@ -25,6 +26,10 @@ export interface RunSlot<R> {
   stale: boolean;
   /** A map click waiting for confirmation (only created while run !== null). */
   pending: { lng: number; lat: number } | null;
+  /** Accepted snap checks. Only checkDone writes this; a moved point simply stops matching. */
+  checks: Checks;
+  /** Token of the snap check in flight; 0 = none. checkDone applies only when its token equals this. */
+  checkToken: number;
 }
 
 export interface MeetingTab<R> extends RunSlot<R> {
@@ -75,7 +80,9 @@ export type SessionAction<R> =
   | { type: "runStarted"; tab: Mode; token: number }
   | { type: "runSucceeded"; tab: Mode; token: number; run: R; routeResult?: RouteOk | null }
   | { type: "runFailed"; tab: Mode; token: number; error: string }
-  | { type: "runSettled"; tab: Mode; token: number };
+  | { type: "runSettled"; tab: Mode; token: number }
+  | { type: "checkStarted"; tab: Mode; token: number }
+  | { type: "checkDone"; tab: Mode; token: number; checks: Checks };
 
 function emptySlot<R>(): RunSlot<R> {
   return {
@@ -87,6 +94,8 @@ function emptySlot<R>(): RunSlot<R> {
     token: 0,
     stale: false,
     pending: null,
+    checks: {},
+    checkToken: 0,
   };
 }
 
@@ -149,6 +158,12 @@ function taken(friends: Friend[], id: string): { friend: Friend; index: number }
 function insertFriend(friends: Friend[], index: number, friend: Friend): Friend[] {
   const at = Math.min(index, friends.length);
   return [...friends.slice(0, at), friend, ...friends.slice(at)];
+}
+
+function pointIds<R>(s: Session<R>, tab: Mode): Set<string> {
+  if (tab === "meeting") return new Set(meetingCheckPoints(s.meeting.friends).map((p) => p.id));
+  if (tab === "route") return new Set(routeCheckPoints(s.route.endpoints).map((p) => p.id));
+  return new Set(fixedCheckPoints(s.fixed.destination, s.fixed.friends).map((p) => p.id));
 }
 
 function patch<R>(s: Session<R>, tab: Mode, fields: Partial<RunSlot<R>>): Session<R> {
@@ -356,5 +371,21 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
     case "runSettled":
       if (s[a.tab].token !== a.token) return s;
       return patch(s, a.tab, { solving: false, token: 0 });
+
+    case "checkStarted":
+      return patch(s, a.tab, { checkToken: a.token });
+
+    case "checkDone": {
+      if (s[a.tab].checkToken !== a.token) return s;
+      const merged: Checks = { ...s[a.tab].checks, ...a.checks };
+      const live = pointIds(s, a.tab);
+      const checks: Checks = {};
+      for (const id of Object.keys(merged)) {
+        if (!live.has(id)) continue;
+        const point = merged[id];
+        if (point !== undefined) checks[id] = point;
+      }
+      return patch(s, a.tab, { checks });
+    }
   }
 }
