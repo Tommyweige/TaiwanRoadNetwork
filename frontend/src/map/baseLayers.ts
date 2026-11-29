@@ -1,4 +1,7 @@
-/** Base-map layer groups the user can switch on/off, keyed by OpenFreeMap dark layer ids. */
+import { METRO_LAYER_ID } from "./metro";
+
+/** Base-map layer groups the user can switch on/off, keyed by OpenFreeMap dark layer ids.
+ *  `metro` is this app's 捷運 overlay, not a style layer from the basemap. */
 
 export type BaseGroup =
   | "water"
@@ -8,6 +11,7 @@ export type BaseGroup =
   | "green"
   | "roadNames"
   | "rail"
+  | "metro"
   | "buildings"
   | "boundaries";
 
@@ -19,6 +23,7 @@ export const BASE_GROUPS: { key: BaseGroup; label: string; defaultOn: boolean }[
   { key: "green", label: "山林綠地", defaultOn: false },
   { key: "roadNames", label: "道路名稱", defaultOn: true },
   { key: "rail", label: "鐵路", defaultOn: false },
+  { key: "metro", label: "捷運", defaultOn: false },
   { key: "buildings", label: "建築", defaultOn: false },
   { key: "boundaries", label: "行政界線", defaultOn: false },
 ];
@@ -45,6 +50,7 @@ const EXACT: Record<string, BaseGroup> = {
   place_suburb: "villages",
   place_other: "villages",
   building: "buildings",
+  [METRO_LAYER_ID]: "metro",
 };
 
 /** Checked in order: highway_name_ must win over highway_. */

@@ -2,6 +2,8 @@ import type {
   GeocodeResponse,
   GeocodeResult,
   GraphStatus,
+  MetroRoute,
+  MetroRoutesResponse,
   PlaceSuggestResponse,
   PlaceSuggestion,
   RouteRequest,
@@ -31,6 +33,8 @@ export interface Api {
   suggest(q: string, center: [number, number], viewbox?: ViewBox | null): Promise<PlaceSuggestion[]>;
   /** Whether each point lies on the road network. Errors are ApiError with the backend's message. */
   snapCheck(points: SnapCheckPoint[]): Promise<SnapCheckResult[]>;
+  /** 捷運 routes, each already colored with that line's official color. */
+  metroRoutes(): Promise<MetroRoute[]>;
 }
 
 async function send(url: string, init?: RequestInit): Promise<Response> {
@@ -110,6 +114,7 @@ export const httpApi: Api = {
         body: JSON.stringify({ points }),
       })
     ).points,
+  metroRoutes: async () => (await request<MetroRoutesResponse>("/api/metro/routes")).routes,
 };
 
 /** The mock is only bundled-in and used when VITE_MOCK_API=1. */
