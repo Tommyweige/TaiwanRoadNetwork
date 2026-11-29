@@ -60,7 +60,11 @@ from app.places.build import (
     load_places,
     locate,
     nearest_places,
+)
+from app.places.build import (
     suggest_admin_areas as rank_admin_areas,
+)
+from app.places.build import (
     suggest_places as rank_places,
 )
 from app.places.landmarks import suggest_landmarks
