@@ -1,54 +1,22 @@
 import { describe, expect, it } from "vitest";
 import { meetingCheckPoints, toChecks, type Checks } from "./checks";
 import { DESTINATION_ID } from "./destination";
-import { SOURCE_ID, TARGET_ID } from "./route";
 import { initialSession, sessionReducer, type Mode, type Session } from "./session";
-import type { RouteOk, SnapCheckResult } from "../types/api";
+import type { SnapCheckResult } from "../types/api";
 
 /** Stand-in for MapRun. The reducer never reads it. */
 type Run = { id: string };
 
 const MEETING_RUN: Run = { id: "meeting-run" };
-const ROUTE_RUN: Run = { id: "route-run" };
 const FIXED_RUN: Run = { id: "fixed-run" };
 
-const ROUTE_RESULT: RouteOk = {
-  status: "ok",
-  run_id: "route-1",
-  kind: "route",
-  region_bbox: [121, 24, 122, 26],
-  source: { snapped_lon: 121.5, snapped_lat: 25, snap_distance_m: 1 },
-  target: { snapped_lon: 121.6, snapped_lat: 25.1, snap_distance_m: 2 },
-  distance_m: 1000,
-  path: [
-    [121.5, 25],
-    [121.6, 25.1],
-  ],
-  visited_nodes: 3,
-  explored_edges: 2,
-  execution_time_ms: 4,
-  notes: [],
-};
-
-function succeed(
-  s: Session<Run>,
-  tab: Mode,
-  token: number,
-  run: Run,
-  routeResult?: RouteOk,
-): Session<Run> {
+function succeed(s: Session<Run>, tab: Mode, token: number, run: Run): Session<Run> {
   const started = sessionReducer(s, { type: "runStarted", tab, token });
-  return sessionReducer(started, { type: "runSucceeded", tab, token, run, routeResult });
+  return sessionReducer(started, { type: "runSucceeded", tab, token, run });
 }
 
-function settle(
-  s: Session<Run>,
-  tab: Mode,
-  token: number,
-  run: Run,
-  routeResult?: RouteOk,
-): Session<Run> {
-  const ran = succeed(s, tab, token, run, routeResult);
+function settle(s: Session<Run>, tab: Mode, token: number, run: Run): Session<Run> {
+  const ran = succeed(s, tab, token, run);
   return sessionReducer(ran, { type: "runSettled", tab, token });
 }
 
@@ -58,12 +26,6 @@ function meetingReady(): Session<Run> {
   s = sessionReducer(s, { type: "addFriend", lng: 121.6, lat: 25.1 });
   s = sessionReducer(s, { type: "addFriend", lng: 121.7, lat: 25.2 });
   return settle(s, "meeting", 1, MEETING_RUN);
-}
-
-function routeReady(): Session<Run> {
-  let s = initialSession<Run>();
-  s = sessionReducer(s, { type: "placeEndpoint", lng: 121.1, lat: 24.9 });
-  return settle(s, "route", 2, ROUTE_RUN, ROUTE_RESULT);
 }
 
 function fixedReady(): Session<Run> {
@@ -81,14 +43,11 @@ function loaded(): Session<Run> {
   let s = initialSession<Run>();
   s = sessionReducer(s, { type: "addFriend", lng: 121.5, lat: 25 });
   s = sessionReducer(s, { type: "setObjective", objective: "minimax" });
-  s = sessionReducer(s, { type: "placeEndpoint", lng: 121.1, lat: 24.9 });
   s = sessionReducer(s, { type: "fixedClick", lng: 121.7, lat: 25.2 });
   s = sessionReducer(s, { type: "fixedClick", lng: 121.8, lat: 25.3, name: "小美" });
   s = succeed(s, "meeting", 1, MEETING_RUN);
-  s = succeed(s, "route", 2, ROUTE_RUN, ROUTE_RESULT);
   s = succeed(s, "fixed", 3, FIXED_RUN);
   s = sessionReducer(s, { type: "runFailed", tab: "meeting", token: 1, error: "集合失敗" });
-  s = sessionReducer(s, { type: "runFailed", tab: "route", token: 2, error: "路線失敗" });
   s = sessionReducer(s, { type: "runFailed", tab: "fixed", token: 3, error: "目的地失敗" });
   return s;
 }
@@ -96,7 +55,6 @@ function loaded(): Session<Run> {
 function expectInvalidated(slot: {
   token: number;
   run: Run | null;
-  routeResult: RouteOk | null;
   error: string | null;
   solving: boolean;
   stale: boolean;
@@ -104,7 +62,6 @@ function expectInvalidated(slot: {
 }) {
   expect(slot.token).toBe(0);
   expect(slot.run).toBeNull();
-  expect(slot.routeResult).toBeNull();
   expect(slot.error).toBeNull();
   expect(slot.solving).toBe(false);
   expect(slot.stale).toBe(false);
@@ -112,24 +69,18 @@ function expectInvalidated(slot: {
 }
 
 describe("setMode", () => {
-  it("keeps every tab's points, run, routeResult and error", () => {
+  it("keeps every tab's points, run and error", () => {
     const before = loaded();
-    const next = sessionReducer(before, { type: "setMode", mode: "route" });
+    const next = sessionReducer(before, { type: "setMode", mode: "fixed" });
 
-    expect(next.mode).toBe("route");
+    expect(next.mode).toBe("fixed");
     expect(next.meeting).toBe(before.meeting);
-    expect(next.route).toBe(before.route);
     expect(next.fixed).toBe(before.fixed);
 
     expect(next.meeting.friends.map((f) => f.name)).toEqual(["朋友A"]);
     expect(next.meeting.objective).toBe("minimax");
     expect(next.meeting.run).toBe(MEETING_RUN);
     expect(next.meeting.error).toBe("集合失敗");
-
-    expect(next.route.endpoints).toEqual({ source: { lng: 121.1, lat: 24.9 }, target: null });
-    expect(next.route.run).toBe(ROUTE_RUN);
-    expect(next.route.routeResult).toBe(ROUTE_RESULT);
-    expect(next.route.error).toBe("路線失敗");
 
     expect(next.fixed.destination).toEqual({ lng: 121.7, lat: 25.2 });
     expect(next.fixed.friends.map((f) => f.name)).toEqual(["小美"]);
@@ -186,32 +137,6 @@ describe("input changes", () => {
       },
     },
     {
-      label: "placeEndpoint",
-      tab: "route",
-      apply: (s) => sessionReducer(s, { type: "placeEndpoint", lng: 121.2, lat: 25, direct: true }),
-      expectTab: (next) => {
-        expect(next.route.endpoints.target).toEqual({ lng: 121.2, lat: 25 });
-        expect(next.route.notice).toBeNull();
-      },
-    },
-    {
-      label: "moveEndpoint",
-      tab: "route",
-      apply: (s) => sessionReducer(s, { type: "moveEndpoint", id: SOURCE_ID, lng: 120.2, lat: 23.2 }),
-      expectTab: (next) => {
-        expect(next.route.endpoints.source).toEqual({ lng: 120.2, lat: 23.2 });
-      },
-    },
-    {
-      label: "clearEndpoints",
-      tab: "route",
-      apply: (s) => sessionReducer(s, { type: "clearEndpoints" }),
-      expectTab: (next) => {
-        expect(next.route.endpoints).toEqual({ source: null, target: null });
-        expect(next.route.notice).toBeNull();
-      },
-    },
-    {
       label: "fixedClick",
       tab: "fixed",
       apply: (s) => sessionReducer(s, { type: "fixedClick", lng: 122.2, lat: 26.2, direct: true }),
@@ -256,7 +181,7 @@ describe("input changes", () => {
     const next = apply(before);
     expectInvalidated(next[tab]);
     expectTab(next, before);
-    for (const other of (["meeting", "route", "fixed"] as const).filter((t) => t !== tab)) {
+    for (const other of (["meeting", "fixed"] as const).filter((t) => t !== tab)) {
       expect(next[other]).toBe(before[other]);
     }
   });
@@ -274,7 +199,6 @@ describe("input changes", () => {
     expect(meeting.meeting.token).toBe(before.meeting.token);
     expect(meeting.meeting.solving).toBe(true);
     expect(meeting.meeting.error).toBe("集合失敗");
-    expect(meeting.route).toBe(before.route);
     expect(meeting.fixed).toBe(before.fixed);
 
     const fixed = sessionReducer(before, {
@@ -287,7 +211,6 @@ describe("input changes", () => {
     expect(fixed.fixed.run).toBe(FIXED_RUN);
     expect(fixed.fixed.token).toBe(before.fixed.token);
     expect(fixed.meeting).toBe(before.meeting);
-    expect(fixed.route).toBe(before.route);
   });
 
   it("setObjective with the same objective changes nothing", () => {
@@ -295,7 +218,7 @@ describe("input changes", () => {
     expect(sessionReducer(before, { type: "setObjective", objective: "minimax" })).toBe(before);
   });
 
-  it("removeFriend and clearEndpoints clear a notice", () => {
+  it("removeFriend clears a notice", () => {
     let meeting = initialSession<Run>();
     for (let i = 0; i < 10; i++) meeting = sessionReducer(meeting, { type: "addFriend", lng: 121 + i * 0.01, lat: 25 });
     meeting = succeed(meeting, "meeting", 4, MEETING_RUN);
@@ -309,16 +232,6 @@ describe("input changes", () => {
     expect(removed.meeting.notice).toBeNull();
     expect(removed.meeting.friends).toHaveLength(9);
     expectInvalidated(removed.meeting);
-
-    let route = initialSession<Run>();
-    route = sessionReducer(route, { type: "placeEndpoint", lng: 121, lat: 25 });
-    route = sessionReducer(route, { type: "placeEndpoint", lng: 122, lat: 26 });
-    route = sessionReducer(route, { type: "placeEndpoint", lng: 123, lat: 27 });
-    expect(route.route.notice).toBe("起點和終點都放好了；要換位置請拖曳標記，或按「清除」");
-    const cleared = sessionReducer(route, { type: "clearEndpoints" });
-    expect(cleared.route.notice).toBeNull();
-    expect(cleared.route.endpoints).toEqual({ source: null, target: null });
-    expectInvalidated(cleared.route);
   });
 });
 
@@ -334,7 +247,6 @@ describe("addFriend", () => {
     expect(next.meeting.run).toBe(MEETING_RUN);
     expect(next.meeting.token).toBe(6);
     expect(next.meeting.solving).toBe(true);
-    expect(next.route).toBe(s.route);
     expect(next.fixed).toBe(s.fixed);
   });
 
@@ -351,19 +263,7 @@ describe("addFriend", () => {
     expectInvalidated(next.meeting);
   });
 
-  it("placeEndpoint at two endpoints sets notice and changes nothing else", () => {
-    let s = initialSession<Run>();
-    s = sessionReducer(s, { type: "placeEndpoint", lng: 121, lat: 25 });
-    s = sessionReducer(s, { type: "placeEndpoint", lng: 122, lat: 26 });
-    const next = sessionReducer(s, { type: "placeEndpoint", lng: 123, lat: 27 });
-    expect(next.route.notice).toBe("起點和終點都放好了；要換位置請拖曳標記，或按「清除」");
-    expect(next.route.endpoints).toBe(s.route.endpoints);
-    expect(next.route.run).toBeNull();
-    expect(next.route.routeResult).toBeNull();
-    expect(next.meeting).toBe(s.meeting);
-    expect(next.fixed).toBe(s.fixed);
   });
-});
 
 describe("fixedClick", () => {
   it("first click sets the destination and the second adds a named friend", () => {
@@ -395,7 +295,6 @@ describe("fixedClick", () => {
     expect(movedDest.fixed.friends).toBe(s.fixed.friends);
     expectInvalidated(movedDest.fixed);
     expect(movedDest.meeting).toBe(s.meeting);
-    expect(movedDest.route).toBe(s.route);
 
     const movedFriend = sessionReducer(s, {
       type: "moveFixed",
@@ -423,19 +322,6 @@ describe("runs", () => {
     expect(staleSuccess).toBe(current);
     expect(staleFail).toBe(current);
     expect(staleSettled).toBe(current);
-
-    let route = sessionReducer(initialSession<Run>(), { type: "runStarted", tab: "route", token: 5 });
-    route = sessionReducer(route, { type: "placeEndpoint", lng: 121, lat: 25 });
-    const late = sessionReducer(route, {
-      type: "runSucceeded",
-      tab: "route",
-      token: 5,
-      run: ROUTE_RUN,
-      routeResult: ROUTE_RESULT,
-    });
-    expect(late).toBe(route);
-    expect(late.route.run).toBeNull();
-    expect(late.route.token).toBe(0);
   });
 
   it("applies runSucceeded, runFailed and runSettled when the token is current", () => {
@@ -448,7 +334,6 @@ describe("runs", () => {
 
     s = sessionReducer(s, { type: "runSucceeded", tab: "fixed", token: 7, run: FIXED_RUN });
     expect(s.fixed.run).toBe(FIXED_RUN);
-    expect(s.fixed.routeResult).toBeNull();
     expect(s.fixed.token).toBe(7);
     expect(s.fixed.solving).toBe(true);
 
@@ -475,25 +360,22 @@ describe("runs", () => {
       tab: "meeting",
       token: 9,
       run: MEETING_RUN,
-      routeResult: ROUTE_RESULT,
     });
     s = sessionReducer(s, { type: "runSettled", tab: "meeting", token: 9 });
 
     expect(s.mode).toBe("fixed");
     expect(s.meeting.run).toBe(MEETING_RUN);
-    expect(s.meeting.routeResult).toBe(ROUTE_RESULT);
     expect(s.meeting.solving).toBe(false);
     expect(s.meeting.token).toBe(0);
     expect(s.meeting.friends).toHaveLength(1);
     expect(s.fixed.run).toBeNull();
-    expect(s.route.run).toBeNull();
   });
 });
 
 describe("initial session", () => {
   it("starts with nothing pending, stale, compared, or undoable", () => {
     const s = initialSession<Run>();
-    for (const tab of ["meeting", "route", "fixed"] as const) {
+    for (const tab of ["meeting", "fixed"] as const) {
       expect(s[tab].stale).toBe(false);
       expect(s[tab].pending).toBeNull();
     }
@@ -515,23 +397,10 @@ describe("map clicks while a run exists", () => {
     expect(next.meeting.objective).toBe(before.meeting.objective);
     expect(next.meeting.previous).toBe(before.meeting.previous);
     expect(next.meeting.lastRemoved).toBe(before.meeting.lastRemoved);
-    expect(next.route).toBe(before.route);
     expect(next.fixed).toBe(before.fixed);
   });
 
-  it("placeEndpoint only stores a pending point", () => {
-    const before = routeReady();
-    const next = sessionReducer(before, { type: "placeEndpoint", lng: 121.2, lat: 25 });
-    expect(next.route.pending).toEqual({ lng: 121.2, lat: 25 });
-    expect(next.route.endpoints).toBe(before.route.endpoints);
-    expect(next.route.run).toBe(ROUTE_RUN);
-    expect(next.route.routeResult).toBe(ROUTE_RESULT);
-    expect(next.route.stale).toBe(false);
-    expect(next.route.notice).toBeNull();
-    expect(next.meeting).toBe(before.meeting);
-    expect(next.fixed).toBe(before.fixed);
-  });
-
+  
   it("fixedClick only stores a pending point", () => {
     const before = fixedReady();
     const next = sessionReducer(before, { type: "fixedClick", lng: 122.2, lat: 26.2, name: "不該用" });
@@ -542,7 +411,6 @@ describe("map clicks while a run exists", () => {
     expect(next.fixed.stale).toBe(false);
     expect(next.fixed.notice).toBeNull();
     expect(next.meeting).toBe(before.meeting);
-    expect(next.route).toBe(before.route);
   });
 
   it("applies a direct click and marks the finished run stale", () => {
@@ -555,16 +423,7 @@ describe("map clicks while a run exists", () => {
     expect(added.meeting.pending).toBeNull();
     expect(added.meeting.error).toBeNull();
     expect(added.meeting.previous).toBeNull();
-    expect(added.route).toBe(meeting.route);
     expect(added.fixed).toBe(meeting.fixed);
-
-    const route = routeReady();
-    const placed = sessionReducer(route, { type: "placeEndpoint", lng: 121.2, lat: 25, direct: true });
-    expect(placed.route.endpoints).toEqual({ source: { lng: 121.1, lat: 24.9 }, target: { lng: 121.2, lat: 25 } });
-    expect(placed.route.run).toBe(ROUTE_RUN);
-    expect(placed.route.routeResult).toBe(ROUTE_RESULT);
-    expect(placed.route.stale).toBe(true);
-    expect(placed.route.pending).toBeNull();
 
     const fixed = fixedReady();
     const clicked = sessionReducer(fixed, { type: "fixedClick", lng: 122.2, lat: 26.2, name: "阿明", direct: true });
@@ -581,10 +440,6 @@ describe("map clicks while a run exists", () => {
     expect(meeting.meeting.friends).toHaveLength(1);
     expect(meeting.meeting.pending).toBeNull();
     expect(meeting.meeting.run).toBeNull();
-
-    const route = sessionReducer(initialSession<Run>(), { type: "placeEndpoint", lng: 121, lat: 25 });
-    expect(route.route.endpoints.source).toEqual({ lng: 121, lat: 25 });
-    expect(route.route.pending).toBeNull();
 
     const fixed = sessionReducer(initialSession<Run>(), { type: "fixedClick", lng: 121, lat: 25 });
     expect(fixed.fixed.destination).toEqual({ lng: 121, lat: 25 });
@@ -609,33 +464,6 @@ describe("map clicks while a run exists", () => {
     expect(confirmed.meeting.run).toBe(MEETING_RUN);
     expect(confirmed.meeting.stale).toBe(false);
   });
-
-  it("confirming a click when both endpoints are set replaces the end point", () => {
-    let s = initialSession<Run>();
-    s = sessionReducer(s, { type: "placeEndpoint", lng: 121, lat: 25, name: "台北車站" });
-    s = sessionReducer(s, { type: "placeEndpoint", lng: 122, lat: 26, name: "台北101" });
-    s = settle(s, "route", 8, ROUTE_RUN, ROUTE_RESULT);
-    s = sessionReducer(s, { type: "setMode", mode: "route" });
-    const held = sessionReducer(s, { type: "placeEndpoint", lng: 123, lat: 27 });
-    expect(held.route.pending).toEqual({ lng: 123, lat: 27 });
-    expect(held.route.notice).toBeNull();
-    expect(held.route.endpoints).toBe(s.route.endpoints);
-    expect(held.route.run).toBe(ROUTE_RUN);
-    expect(held.route.stale).toBe(false);
-
-    const confirmed = sessionReducer(held, { type: "confirmPending" });
-    expect(confirmed.route.endpoints).toEqual({
-      source: { lng: 121, lat: 25, name: "台北車站" },
-      target: { lng: 123, lat: 27 },
-    });
-    expect(confirmed.route.notice).toBeNull();
-    expect(confirmed.route.pending).toBeNull();
-    expect(confirmed.route.run).toBe(ROUTE_RUN);
-    expect(confirmed.route.routeResult).toBe(ROUTE_RESULT);
-    expect(confirmed.route.stale).toBe(true);
-    expect(confirmed.meeting).toBe(held.meeting);
-    expect(confirmed.fixed).toBe(held.fixed);
-  });
 });
 
 describe("confirmPending and cancelPending", () => {
@@ -648,21 +476,6 @@ describe("confirmPending and cancelPending", () => {
     expect(next.meeting.pending).toBeNull();
     expect(next.meeting.run).toBe(MEETING_RUN);
     expect(next.meeting.stale).toBe(true);
-    expect(next.route).toBe(s.route);
-    expect(next.fixed).toBe(s.fixed);
-  });
-
-  it("confirmPending places the pending endpoint on the route tab", () => {
-    let s = routeReady();
-    s = sessionReducer(s, { type: "setMode", mode: "route" });
-    s = sessionReducer(s, { type: "placeEndpoint", lng: 121.2, lat: 25 });
-    const next = sessionReducer(s, { type: "confirmPending" });
-    expect(next.route.endpoints).toEqual({ source: { lng: 121.1, lat: 24.9 }, target: { lng: 121.2, lat: 25 } });
-    expect(next.route.pending).toBeNull();
-    expect(next.route.run).toBe(ROUTE_RUN);
-    expect(next.route.routeResult).toBe(ROUTE_RESULT);
-    expect(next.route.stale).toBe(true);
-    expect(next.meeting).toBe(s.meeting);
     expect(next.fixed).toBe(s.fixed);
   });
 
@@ -701,7 +514,6 @@ describe("confirmPending and cancelPending", () => {
     expect(next.meeting.friends).toBe(s.meeting.friends);
     expect(next.meeting.run).toBe(MEETING_RUN);
     expect(next.meeting.stale).toBe(false);
-    expect(next.route).toBe(s.route);
     expect(next.fixed).toBe(s.fixed);
   });
 
@@ -710,13 +522,12 @@ describe("confirmPending and cancelPending", () => {
     s = sessionReducer(s, { type: "addFriend", lng: 122, lat: 26 });
     expect(sessionReducer(s, { type: "setMode", mode: "meeting" })).toBe(s);
 
-    const left = sessionReducer(s, { type: "setMode", mode: "route" });
-    expect(left.mode).toBe("route");
+    const left = sessionReducer(s, { type: "setMode", mode: "fixed" });
+    expect(left.mode).toBe("fixed");
     expect(left.meeting.pending).toBeNull();
     expect(left.meeting.run).toBe(MEETING_RUN);
     expect(left.meeting.friends).toBe(s.meeting.friends);
     expect(left.meeting.stale).toBe(false);
-    expect(left.route).toBe(s.route);
     expect(left.fixed).toBe(s.fixed);
     expect(sessionReducer(left, { type: "confirmPending" })).toBe(left);
   });
@@ -749,7 +560,6 @@ describe("edits against a finished run", () => {
     expect(moved.meeting.pending).toBeNull();
     expect(moved.meeting.solving).toBe(false);
     expect(moved.meeting.token).toBe(0);
-    expect(moved.route).toBe(s.route);
     expect(moved.fixed).toBe(s.fixed);
   });
 
@@ -764,29 +574,10 @@ describe("edits against a finished run", () => {
     expect(next.meeting.run).toBe(MEETING_RUN);
     expect(next.meeting.stale).toBe(true);
     expect(next.meeting.notice).toBeNull();
-    expect(next.route).toBe(before.route);
     expect(next.fixed).toBe(before.fixed);
   });
 
-  it("keeps the route run when an endpoint moves or both are cleared", () => {
-    const before = routeReady();
-    const moved = sessionReducer(before, { type: "moveEndpoint", id: SOURCE_ID, lng: 120.2, lat: 23.2 });
-    expect(moved.route.endpoints.source).toEqual({ lng: 120.2, lat: 23.2 });
-    expect(moved.route.run).toBe(ROUTE_RUN);
-    expect(moved.route.routeResult).toBe(ROUTE_RESULT);
-    expect(moved.route.stale).toBe(true);
-    expect(moved.route.pending).toBeNull();
-    expect(moved.meeting).toBe(before.meeting);
-    expect(moved.fixed).toBe(before.fixed);
-
-    const cleared = sessionReducer(before, { type: "clearEndpoints" });
-    expect(cleared.route.endpoints).toEqual({ source: null, target: null });
-    expect(cleared.route.notice).toBeNull();
-    expect(cleared.route.run).toBe(ROUTE_RUN);
-    expect(cleared.route.routeResult).toBe(ROUTE_RESULT);
-    expect(cleared.route.stale).toBe(true);
-  });
-
+  
   it("keeps the fixed run when the destination or a friend moves, or the destination is reset", () => {
     const before = fixedReady();
     const movedDest = sessionReducer(before, { type: "moveFixed", id: DESTINATION_ID, lng: 122, lat: 24 });
@@ -795,7 +586,6 @@ describe("edits against a finished run", () => {
     expect(movedDest.fixed.run).toBe(FIXED_RUN);
     expect(movedDest.fixed.stale).toBe(true);
     expect(movedDest.meeting).toBe(before.meeting);
-    expect(movedDest.route).toBe(before.route);
 
     const movedFriend = sessionReducer(before, {
       type: "moveFixed",
@@ -864,7 +654,6 @@ describe("objective comparison", () => {
     expect(next.meeting.previous).toEqual({ objective: "min_sum", ...COMPARE });
     expect(next.meeting.run).toBeNull();
     expect(next.meeting.friends).toBe(before.meeting.friends);
-    expect(next.route).toBe(before.route);
     expect(next.fixed).toBe(before.fixed);
 
     const started = sessionReducer(next, { type: "runStarted", tab: "meeting", token: 4 });
@@ -903,14 +692,12 @@ describe("objective comparison", () => {
     expect(noRun.meeting.previous).toBeNull();
   });
 
-  it("clears the comparison when a meeting point changes, and a route edit leaves it", () => {
+  it("clears the comparison when a meeting point changes", () => {
     const compared = sessionReducer(meetingReady(), {
       type: "setObjective",
       objective: "minimax",
       summary: COMPARE,
     });
-    const routed = sessionReducer(compared, { type: "placeEndpoint", lng: 121, lat: 25 });
-    expect(routed.meeting).toBe(compared.meeting);
 
     const moved = sessionReducer(compared, {
       type: "moveFriend",
@@ -942,55 +729,7 @@ describe("objective comparison", () => {
   });
 });
 
-describe("place names, replace end point, and swap", () => {
-  it("keeps a searched name on the start and the end", () => {
-    let s = initialSession<Run>();
-    s = sessionReducer(s, { type: "placeEndpoint", lng: 121, lat: 25, name: "台北車站" });
-    s = sessionReducer(s, { type: "placeEndpoint", lng: 122, lat: 26, name: "台北101" });
-    expect(s.route.endpoints).toEqual({
-      source: { lng: 121, lat: 25, name: "台北車站" },
-      target: { lng: 122, lat: 26, name: "台北101" },
-    });
-    expect(s.route.notice).toBeNull();
-  });
-
-  it("a direct search with both endpoints set replaces the end point and keeps that name", () => {
-    let s = initialSession<Run>();
-    s = sessionReducer(s, { type: "placeEndpoint", lng: 121, lat: 25, name: "台北車站" });
-    s = sessionReducer(s, { type: "placeEndpoint", lng: 122, lat: 26, name: "台北101" });
-    s = settle(s, "route", 8, ROUTE_RUN, ROUTE_RESULT);
-    const next = sessionReducer(s, {
-      type: "placeEndpoint",
-      lng: 123,
-      lat: 27,
-      name: "西門",
-      direct: true,
-    });
-    expect(next.route.endpoints).toEqual({
-      source: { lng: 121, lat: 25, name: "台北車站" },
-      target: { lng: 123, lat: 27, name: "西門" },
-    });
-    expect(next.route.notice).toBeNull();
-    expect(next.route.run).toBe(ROUTE_RUN);
-    expect(next.route.routeResult).toBe(ROUTE_RESULT);
-    expect(next.route.stale).toBe(true);
-    expect(next.route.pending).toBeNull();
-    expect(next.route.error).toBeNull();
-    expect(next.meeting).toBe(s.meeting);
-    expect(next.fixed).toBe(s.fixed);
-  });
-
-  it("moving an endpoint keeps its searched name", () => {
-    let s = initialSession<Run>();
-    s = sessionReducer(s, { type: "placeEndpoint", lng: 121, lat: 25, name: "台北車站" });
-    s = sessionReducer(s, { type: "placeEndpoint", lng: 122, lat: 26, name: "台北101" });
-    const next = sessionReducer(s, { type: "moveEndpoint", id: SOURCE_ID, lng: 120, lat: 23 });
-    expect(next.route.endpoints).toEqual({
-      source: { lng: 120, lat: 23, name: "台北車站" },
-      target: { lng: 122, lat: 26, name: "台北101" },
-    });
-  });
-
+describe("place names", () => {
   it("moving the destination keeps its searched name", () => {
     let s = sessionReducer(initialSession<Run>(), {
       type: "fixedClick",
@@ -1005,33 +744,6 @@ describe("place names, replace end point, and swap", () => {
     expect(moved.fixed.stale).toBe(true);
     expect(moved.fixed.pending).toBeNull();
     expect(moved.meeting).toBe(s.meeting);
-    expect(moved.route).toBe(s.route);
-  });
-
-  it("swaps start and end and marks a finished run stale", () => {
-    let s = initialSession<Run>();
-    s = sessionReducer(s, { type: "placeEndpoint", lng: 121, lat: 25, name: "台北車站" });
-    s = sessionReducer(s, { type: "placeEndpoint", lng: 122, lat: 26, name: "台北101" });
-    s = settle(s, "route", 8, ROUTE_RUN, ROUTE_RESULT);
-    const next = sessionReducer(s, { type: "swapEndpoints" });
-    expect(next.route.endpoints).toEqual({
-      source: { lng: 122, lat: 26, name: "台北101" },
-      target: { lng: 121, lat: 25, name: "台北車站" },
-    });
-    expect(next.route.run).toBe(ROUTE_RUN);
-    expect(next.route.routeResult).toBe(ROUTE_RESULT);
-    expect(next.route.stale).toBe(true);
-    expect(next.route.pending).toBeNull();
-    expect(next.route.error).toBeNull();
-    expect(next.meeting).toBe(s.meeting);
-    expect(next.fixed).toBe(s.fixed);
-  });
-
-  it("does nothing when swap is asked with fewer than two endpoints", () => {
-    const empty = initialSession<Run>();
-    expect(sessionReducer(empty, { type: "swapEndpoints" })).toBe(empty);
-    const one = sessionReducer(empty, { type: "placeEndpoint", lng: 121, lat: 25, name: "台北車站" });
-    expect(sessionReducer(one, { type: "swapEndpoints" })).toBe(one);
   });
 });
 
@@ -1201,7 +913,6 @@ describe("undo remove", () => {
     expect(dismissed.meeting.friends).toBe(removed.meeting.friends);
     expect(dismissed.meeting.run).toBe(MEETING_RUN);
     expect(dismissed.meeting.stale).toBe(true);
-    expect(dismissed.route).toBe(removed.route);
     expect(dismissed.fixed).toBe(removed.fixed);
   });
 });
@@ -1220,7 +931,7 @@ function checksFor(points: { id: string; lng: number; lat: number }[], island = 
 describe("placement checks", () => {
   it("starts with empty checks and checkToken 0", () => {
     const s = initialSession<Run>();
-    for (const tab of ["meeting", "route", "fixed"] as const) {
+    for (const tab of ["meeting", "fixed"] as const) {
       expect(s[tab].checks).toEqual({});
       expect(s[tab].checkToken).toBe(0);
     }
@@ -1233,7 +944,6 @@ describe("placement checks", () => {
     const started = sessionReducer(s, { type: "checkStarted", tab: "meeting", token: 3 });
     expect(started.meeting.checkToken).toBe(3);
     expect(started.meeting.checks).toBe(s.meeting.checks);
-    expect(started.route).toBe(s.route);
     expect(started.fixed).toBe(s.fixed);
 
     const late = sessionReducer(started, { type: "checkDone", tab: "meeting", token: 2, checks });
@@ -1242,7 +952,6 @@ describe("placement checks", () => {
     const done = sessionReducer(started, { type: "checkDone", tab: "meeting", token: 3, checks });
     expect(done.meeting.checks).toEqual(checks);
     expect(done.meeting.checkToken).toBe(3);
-    expect(done.route).toBe(started.route);
     expect(done.fixed).toBe(started.fixed);
   });
 
@@ -1272,11 +981,10 @@ describe("placement checks", () => {
     );
     expect(Object.keys(dropped.meeting.checks)).toEqual([first!.id]);
     expect(dropped.meeting.checks[first!.id]).toEqual(stalePayload[first!.id]);
-    expect(dropped.route.checks).toEqual({});
     expect(dropped.fixed.checks).toEqual({});
   });
 
-  it("drops a destination or route endpoint that is no longer placed", () => {
+  it("drops a destination that is no longer placed", () => {
     let fixed = sessionReducer(initialSession<Run>(), { type: "fixedClick", lng: 121.7, lat: 25.2 });
     fixed = sessionReducer(fixed, { type: "fixedClick", lng: 121.5, lat: 25 });
     const friendId = fixed.fixed.friends[0]!.id;
@@ -1293,24 +1001,6 @@ describe("placement checks", () => {
       { type: "checkDone", tab: "fixed", token: 5, checks: fixedChecks },
     );
     expect(Object.keys(afterReset.fixed.checks)).toEqual([friendId]);
-
-    let route = sessionReducer(initialSession<Run>(), { type: "placeEndpoint", lng: 121.1, lat: 24.9 });
-    route = sessionReducer(route, { type: "placeEndpoint", lng: 121.2, lat: 25 });
-    const routeChecks = checksFor([
-      { id: SOURCE_ID, lng: 121.1, lat: 24.9 },
-      { id: TARGET_ID, lng: 121.2, lat: 25 },
-    ]);
-    route = sessionReducer(route, { type: "checkStarted", tab: "route", token: 6 });
-    route = sessionReducer(route, { type: "checkDone", tab: "route", token: 6, checks: routeChecks });
-    const cleared = sessionReducer(route, { type: "clearEndpoints" });
-    expect(cleared.route.checks).toBe(route.route.checks);
-    const afterClear = sessionReducer(
-      sessionReducer(cleared, { type: "checkStarted", tab: "route", token: 7 }),
-      { type: "checkDone", tab: "route", token: 7, checks: routeChecks },
-    );
-    expect(afterClear.route.checks).toEqual({});
-    expect(afterClear.meeting).toBe(cleared.meeting);
-    expect(afterClear.fixed).toBe(cleared.fixed);
   });
 });
 
@@ -1331,17 +1021,6 @@ describe("runStarted", () => {
     expect(meeting.meeting.solving).toBe(true);
     expect(meeting.meeting.token).toBe(8);
     expect(meeting.meeting.friends).toHaveLength(2);
-
-    let route = routeReady();
-    route = sessionReducer(route, { type: "moveEndpoint", id: SOURCE_ID, lng: 120, lat: 23 });
-    route = sessionReducer(route, { type: "placeEndpoint", lng: 122, lat: 26 });
-    expect(route.route.stale).toBe(true);
-    expect(route.route.pending).toEqual({ lng: 122, lat: 26 });
-    expect(route.route.endpoints.target).toBeNull();
-    route = sessionReducer(route, { type: "runStarted", tab: "route", token: 9 });
-    expect(route.route.stale).toBe(false);
-    expect(route.route.pending).toBeNull();
-    expect(route.route.run).toBeNull();
 
     let fixed = fixedReady();
     fixed = sessionReducer(fixed, { type: "resetDestination" });
@@ -1378,7 +1057,6 @@ describe("search target placement", () => {
     expect(next.fixed.friends).toBe(s.fixed.friends);
     expect(next.fixed.notice).toBeNull();
     expect(next.meeting).toBe(s.meeting);
-    expect(next.route).toBe(s.route);
   });
 
   it("fixedClick as person adds a person when there is no destination", () => {
@@ -1422,27 +1100,6 @@ describe("search target placement", () => {
     expect(next.fixed.friends).toBe(s.fixed.friends);
     expect(next.fixed.destination).toBeNull();
     expect(next.meeting).toBe(s.meeting);
-    expect(next.route).toBe(s.route);
   });
 
-  it("placeEndpoint with end source replaces the start when both ends exist", () => {
-    let s = initialSession<Run>();
-    s = sessionReducer(s, { type: "placeEndpoint", lng: 121, lat: 25, name: "台北車站" });
-    s = sessionReducer(s, { type: "placeEndpoint", lng: 122, lat: 26, name: "台北101" });
-    const next = sessionReducer(s, {
-      type: "placeEndpoint",
-      lng: 120.3,
-      lat: 22.6,
-      name: "高雄駁二",
-      direct: true,
-      end: "source",
-    });
-    expect(next.route.endpoints).toEqual({
-      source: { lng: 120.3, lat: 22.6, name: "高雄駁二" },
-      target: { lng: 122, lat: 26, name: "台北101" },
-    });
-    expect(next.route.notice).toBeNull();
-    expect(next.meeting).toBe(s.meeting);
-    expect(next.fixed).toBe(s.fixed);
   });
-});

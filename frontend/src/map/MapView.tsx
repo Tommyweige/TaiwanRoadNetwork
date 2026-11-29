@@ -57,7 +57,7 @@ export interface MapRun {
 }
 
 interface Props {
-  /** Draggable markers to show (friends, or route endpoints). */
+  /** Draggable markers to show (friends, or the destination and the people leaving from it). */
   markers: Friend[];
   run: MapRun | null;
   onMapClick: (lng: number, lat: number) => void;

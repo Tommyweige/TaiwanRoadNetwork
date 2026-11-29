@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { FriendResult, RouteOk, SolveOk } from "../types/api";
+import type { FriendResult, SolveOk } from "../types/api";
 import { resultSummary } from "./resultSummary";
 
 function friend(name: string, distance_m: number): FriendResult {
@@ -41,7 +41,6 @@ describe("resultSummary", () => {
     const line = resultSummary({
       kind: "meeting",
       result: solve([friend("小華", 8_000), friend("阿明", 2_000)], "象山"),
-      route: null,
       destinationName: "不該用目的地",
     });
 
@@ -53,7 +52,6 @@ describe("resultSummary", () => {
     const line = resultSummary({
       kind: "meeting",
       result: solve([friend("小華", 8_000)], null),
-      route: null,
       destinationName: "目的地",
     });
 
@@ -64,33 +62,9 @@ describe("resultSummary", () => {
     const line = resultSummary({
       kind: "fixed",
       result: solve([friend("阿明", 2_000), friend("小華", 8_000)], "象山"),
-      route: null,
       destinationName: "公司",
     });
 
     expect(line).toEqual({ title: "公司", who: "小華", time: "約 12 分鐘" });
-  });
-
-  it("states the route distance and drive time", () => {
-    const route: RouteOk = {
-      status: "ok",
-      run_id: "route-1",
-      kind: "route",
-      region_bbox: [121, 24, 122, 26],
-      source: { snapped_lon: 121.5, snapped_lat: 25, snap_distance_m: 0 },
-      target: { snapped_lon: 121.6, snapped_lat: 25.1, snap_distance_m: 0 },
-      distance_m: 20_000,
-      path: [],
-      visited_nodes: 0,
-      explored_edges: 0,
-      execution_time_ms: 0,
-      notes: [],
-    };
-
-    expect(resultSummary({ kind: "route", result: null, route, destinationName: "" })).toEqual({
-      title: "路線",
-      who: "20.00 公里",
-      time: "約 30 分鐘",
-    });
   });
 });
