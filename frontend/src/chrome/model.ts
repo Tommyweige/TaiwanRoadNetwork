@@ -16,6 +16,9 @@ export interface ChromeModel {
   onMode: (mode: Mode) => void;
   graphText: string;
   searchNote: string | null;
+  /** A click or search result was outside Taiwan island. */
+  offIsland: boolean;
+  onOffIsland: (refused: boolean) => void;
   onSearchPick: (lng: number, lat: number, name: string, target: SearchTarget) => void;
   getViewbox: () => ViewBox | null;
   points: PointState;

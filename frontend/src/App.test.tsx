@@ -51,7 +51,7 @@ vi.mock("./map/MapView", () => ({
     mapState.props = props;
     return (
       <div>
-        <button type="button" data-testid="map-click" onClick={() => props.onMapClick(mapState.lng, mapState.lat)}>
+        <button type="button" onClick={() => props.onMapClick(mapState.lng, mapState.lat)}>
           地圖
         </button>
         {props.pending != null && (
@@ -266,7 +266,7 @@ function installDomStubs(): void {
 async function clickMap(user: UserEvent, lng: number, lat: number): Promise<void> {
   mapState.lng = lng;
   mapState.lat = lat;
-  await user.click(screen.getByTestId("map-click"));
+  await user.click(screen.getByRole("button", { name: "地圖" }));
 }
 
 async function addTwoFriends(user: UserEvent): Promise<void> {
@@ -1059,5 +1059,70 @@ describe("App", () => {
 
     await user.click(hint);
     expect(screen.getByRole("link", { name: /近的咖啡/ })).toBeTruthy();
+  });
+
+  const offIsland = "不在台灣本島，不能選，也不檢查";
+
+  it("refuses a map click off Taiwan island and does not check it", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await clickMap(user, 119.566, 23.569);
+
+    expect(screen.getByRole("alert").textContent).toBe(offIsland);
+    expect(screen.queryByRole("button", { name: "在這裡加人" })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "朋友名字" })).toBeNull();
+    expect(fakeApi.snapCheck).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("tab", { name: "A→B 路線" }));
+    await clickMap(user, 118.317, 24.449);
+
+    expect(screen.getByRole("alert").textContent).toBe(offIsland);
+    expect(screen.queryByText(/起點：/)).toBeNull();
+    expect(fakeApi.snapCheck).not.toHaveBeenCalled();
+  });
+
+  it("refuses a search result off Taiwan island and does not check it", async () => {
+    fakeApi.geocode.mockResolvedValue([{ name: "廈門", address: "福建省", lat: 24.479, lng: 118.089 }]);
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.type(screen.getByRole("searchbox", { name: "搜尋地點或地址" }), "廈門");
+    await user.click(screen.getByRole("button", { name: "搜尋" }));
+
+    expect((await screen.findByRole("alert")).textContent).toBe(offIsland);
+    expect(screen.queryByRole("textbox", { name: "朋友名字" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /廈門/ })).toBeNull();
+    expect(fakeApi.snapCheck).not.toHaveBeenCalled();
+  });
+
+  it("places the on-island search result and leaves out the one off the island", async () => {
+    fakeApi.geocode.mockResolvedValue([
+      { name: "馬公", address: "澎湖縣", lat: 23.569, lng: 119.566 },
+      { name: "台北車站", address: "臺北市中正區", lat: 25.0478, lng: 121.517 },
+    ]);
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.type(screen.getByRole("searchbox", { name: "搜尋地點或地址" }), "車站");
+    await user.click(screen.getByRole("button", { name: "搜尋" }));
+
+    expect(await screen.findByRole("textbox", { name: "朋友名字" })).toHaveProperty("value", "台北車站");
+    expect(screen.queryByText("馬公")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("does not offer a suggestion off Taiwan island", async () => {
+    fakeApi.suggest.mockResolvedValue([
+      { name: "南竿天后宮", category: "景點", lng: 119.95, lat: 26.16, county: "連江縣", district: "南竿鄉" },
+    ]);
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.type(screen.getByRole("searchbox", { name: "搜尋地點或地址" }), "南竿");
+
+    expect((await screen.findByRole("alert")).textContent).toBe(offIsland);
+    expect(screen.queryByRole("option", { name: /南竿天后宮/ })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "朋友名字" })).toBeNull();
   });
 });

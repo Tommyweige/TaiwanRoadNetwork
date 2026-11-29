@@ -11,6 +11,7 @@ import RoutePanel, { RouteDetails, RouteResult } from "../components/RoutePanel"
 import SolveControls from "../components/SolveControls";
 import SpeedPicker from "../components/SpeedPicker";
 import { DESTINATION_COLOR, DESTINATION_ID, destinationName } from "../components/destination";
+import { OFF_ISLAND_MESSAGE } from "../map/island";
 import type { ChromeModel } from "./model";
 
 export function ModeSegments({ model }: { model: ChromeModel }) {
@@ -45,8 +46,14 @@ export function SearchBlock({ model }: { model: ChromeModel }) {
         mode={model.mode}
         points={model.points}
         onPick={model.onSearchPick}
+        onOffIsland={model.onOffIsland}
         getViewbox={model.getViewbox}
       />
+      {model.offIsland && (
+        <p className="warn" role="alert">
+          {OFF_ISLAND_MESSAGE}
+        </p>
+      )}
       {model.searchNote && <p className="hint">{model.searchNote}</p>}
     </div>
   );
