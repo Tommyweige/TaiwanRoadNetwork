@@ -37,6 +37,7 @@ import { fitPadding } from "./chrome/fitPadding";
 import { graphStatusText, type ChromeModel } from "./chrome/model";
 import { prepareRun } from "./map/layers";
 import MapView, { type CameraRequest, type MapRun } from "./map/MapView";
+import { scrollBehavior } from "./map/motion";
 import { meetingTitle } from "./map/routeGeometry";
 import type { GraphStatus, Objective, RouteOk, SnapCheckResult, SolveOk, ViewBox } from "./types/api";
 import "./styles.css";
@@ -391,7 +392,7 @@ export default function App() {
   useEffect(() => {
     if (!run || !finished || scrolledForRun.current === run) return;
     scrolledForRun.current = run;
-    resultRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+    resultRef.current?.scrollIntoView({ block: "start", behavior: scrollBehavior() });
   }, [run, finished]);
 
   // Dismiss the undo toast for the tab that is showing it.
@@ -496,7 +497,7 @@ export default function App() {
     canRoute: toRouteRequest(endpoints) !== null,
     onRoute: () => void onRoute(),
     showOneMoreHint: mode === "meeting" && friends.length === 1,
-    onSkipToEnd: () => resultRef.current?.scrollIntoView({ block: "start", behavior: "smooth" }),
+    onSkipToEnd: () => resultRef.current?.scrollIntoView({ block: "start", behavior: scrollBehavior() }),
     summary,
     sheetSize,
     onSheet: dispatchSheet,

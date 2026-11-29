@@ -241,8 +241,10 @@
 
 /* Phones: 44px targets. The checklist stays two columns so it ends above the sheet. */
 @media (max-width: 767px) {
+  /* Below the search capsule, which spans the top of the screen (also when it shows a note). */
   .map-capsule {
     --ctrl: 44px;
+    top: calc(env(safe-area-inset-top, 0px) + 112px);
   }
   .map-capsule svg,
   .map-layers--hosted svg {
@@ -260,7 +262,8 @@
     max-width: calc(100vw - 72px);
   }
   .map-layers__item {
-    min-height: 40px;
+    min-height: 44px;
+    font-size: 1.0625rem;
   }
 }
 
