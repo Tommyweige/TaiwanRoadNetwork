@@ -14,6 +14,7 @@ import numpy as np
 
 from app.algorithms.base import Adjacency, ShortestPathAlgorithm, ShortestPathResult
 from app.algorithms.dijkstra import Dijkstra
+from app.algorithms.fast import SearchResult
 from app.algorithms.trace import Trace
 
 TIE_NOTE = "依規則選出的路口，可能有其他同樣好的路口"
@@ -83,17 +84,43 @@ def solve_meeting(
         else:
             results[fid] = algorithm.run(adjacency, source)
 
-    dists = [r.dist for r in results.values()]
-    common = set(min(dists, key=len))
-    for d in dists:
-        common.intersection_update(d.keys())
-    if candidates is not None:
-        common.intersection_update(candidates)
-    nodes = [n for n in common if n > 0]
-    if not nodes:
-        raise UnreachableFriendsError(_cut_off_friends(friend_sources, results))
+    return meeting_from_results(friend_sources, results, objective, candidates, traces)
 
-    node = _best_node(nodes, dists, objective)
+
+def meeting_from_results(
+    friend_sources: Mapping[str, int],
+    results: Mapping[str, ShortestPathResult | SearchResult],
+    objective: str = "min_sum",
+    candidates: set[int] | None = None,
+    traces: dict[str, Trace] | None = None,
+) -> MeetingResult:
+    """Pick the meeting intersection from finished per-friend searches (see ``solve_meeting``).
+
+    ``SearchResult``s over one shared graph take a vectorised path with the same choice.
+    """
+    if objective not in OBJECTIVES:
+        raise ValueError(f"unknown objective {objective!r}; expected one of {OBJECTIVES}")
+    found = list(results.values())
+    if candidates is None and found and all(
+        isinstance(r, SearchResult) and r.graph is found[0].graph for r in found
+    ):
+        picked = _best_node_arrays(found, objective)
+        if picked is None:
+            raise UnreachableFriendsError(_cut_off_friends(friend_sources, results))
+        node, candidate_count = picked
+    else:
+        dists = [r.dist for r in found]
+        common = set(min(dists, key=len))
+        for d in dists:
+            common.intersection_update(d.keys())
+        if candidates is not None:
+            common.intersection_update(candidates)
+        nodes = [n for n in common if n > 0]
+        if not nodes:
+            raise UnreachableFriendsError(_cut_off_friends(friend_sources, results))
+        node = _best_node(nodes, dists, objective)
+        candidate_count = len(nodes)
+
     per_friend: dict[str, FriendRoute] = {}
     for fid, source in friend_sources.items():
         path_nodes, path_edges, distance = results[fid].path(node)
@@ -105,10 +132,23 @@ def solve_meeting(
         total_distance_m=sum(distances),
         max_distance_m=max(distances),
         per_friend=per_friend,
-        candidate_count=len(nodes),
-        traces=traces,
-        results=results,
+        candidate_count=candidate_count,
+        traces=traces or {},
+        results=dict(results),
     )
+
+
+def _best_node_arrays(results: list[SearchResult], objective: str) -> tuple[int, int] | None:
+    """``_best_node`` over positions every search settled; None when there are none."""
+    ids = results[0].graph.node_ids
+    rows = [r.dist_by_pos for r in results]
+    keep = ids > 0
+    for row in rows:
+        keep &= np.isfinite(row)
+    if not keep.any():
+        return None
+    matrix = np.stack([row[keep] for row in rows])
+    return _pick(ids[keep], matrix, objective), int(keep.sum())
 
 
 def _best_node(nodes: list[int], dists: list[dict[int, float]], objective: str) -> int:
@@ -117,6 +157,11 @@ def _best_node(nodes: list[int], dists: list[dict[int, float]], objective: str) 
     matrix = np.empty((len(dists), n), dtype=np.float64)
     for row, d in zip(matrix, dists, strict=True):
         row[:] = np.fromiter(map(d.__getitem__, nodes), dtype=np.float64, count=n)
+    return _pick(ids, matrix, objective)
+
+
+def _pick(ids: np.ndarray, matrix: np.ndarray, objective: str) -> int:
+    """Row per friend, column per node: smallest primary, then secondary, then node id."""
     total = matrix.sum(axis=0)
     worst = matrix.max(axis=0)
     primary, secondary = (total, worst) if objective == "min_sum" else (worst, total)

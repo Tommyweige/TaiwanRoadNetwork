@@ -14,6 +14,10 @@ whole-Taiwan payload small; distances are never rounded. ``roads_bundle`` and
 ``playback_bundle`` carry the same data as array bundles (``app.bundle``), built straight
 from the numpy arrays; there coordinates and distances are float32 of the unrounded values.
 
+Searches run on ``app.algorithms.fast`` (the same search as ``Dijkstra``, compiled), one
+thread per friend. A run keeps only their arrays; the full event trace behind ``events``
+is rebuilt with the reference ``Dijkstra.generate_trace`` on first request.
+
 A run's ``_cache`` keeps only the encoded bundles; the JSON debug endpoints rebuild their
 dicts on each call. A solve keyed only by friend ids and positions (not names or colours)
 reuses the run and takes the request's names and colours.
@@ -28,16 +32,18 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+import os
 import threading
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 import shapely
 
-from app.algorithms.base import ShortestPathResult
 from app.algorithms.dijkstra import Dijkstra
+from app.algorithms.fast import SearchGraph, SearchResult, search, warm_up
 from app.algorithms.trace import Trace
 from app.bundle import encode_bundle
 from app.graph.snap import (
@@ -53,7 +59,7 @@ from app.optimization.meeting_point import (
     FriendRoute,
     MeetingResult,
     UnreachableFriendsError,
-    solve_meeting,
+    meeting_from_results,
 )
 from app.places.build import (
     cache_match_names,
@@ -102,6 +108,10 @@ _PLAYBACK_ARRAYS = {
     "discoverStep": np.int32,
 }
 
+# The compiled search releases the GIL, so friends' searches run side by side.
+_SEARCH_POOL = ThreadPoolExecutor(max_workers=min(10, os.cpu_count() or 1),
+                                  thread_name_prefix="search")
+
 
 class CacheMissingError(FileNotFoundError):
     """The cache directory lacks one of ``CACHE_FILES``."""
@@ -117,19 +127,25 @@ class _Run:
     result: dict
     region: Region
     overlay: SnapOverlay
-    traces: dict[str, Trace]
-    results: dict[str, ShortestPathResult]
+    index: _RunIndex
+    searches: dict[str, SearchResult]
     friend_colors: dict[str, str]
-    _index: _RunIndex | None = None
+    _traces: dict[str, Trace] = field(default_factory=dict)
     _cache: dict[str, bytes] = field(default_factory=dict)  # encoded bundles only
     lock: threading.RLock = field(default_factory=threading.RLock)
 
-    @property
-    def index(self) -> _RunIndex:
+    def trace(self, friend_id: str) -> Trace:
+        """The full event trace of one search, rebuilt with the reference ``Dijkstra``."""
+        res = self.searches.get(friend_id)
+        if res is None:
+            raise RunNotFoundError(friend_id)
         with self.lock:
-            if self._index is None:
-                self._index = _RunIndex(self.region, self.overlay)
-            return self._index
+            if friend_id not in self._traces:
+                adjacency = self.overlay.apply(self.region.adjacency())
+                _, self._traces[friend_id] = Dijkstra().generate_trace(
+                    adjacency, res.source, target=res.target, friend_id=friend_id
+                )
+            return self._traces[friend_id]
 
     def bundle(self, name: str, build) -> bytes:
         """The cached bundle ``name``, built once by ``build()`` under this run's lock."""
@@ -196,6 +212,29 @@ class _RunIndex:
         self.edge_pos = np.full(size, -1, dtype=np.int64)
         self.edge_pos[self.edge_ids] = np.arange(len(self.edge_ids), dtype=np.int64)
 
+        # The search graph uses these same node and edge positions.
+        frm = np.concatenate([g.edge_from[kept],
+                              np.array([e["from_node"] for e in added], dtype=np.int64)])
+        to = np.concatenate([g.edge_to[kept],
+                             np.array([e["to_node"] for e in added], dtype=np.int64)])
+        length = np.concatenate([g.edge_length[kept],
+                                 np.array([e["length_m"] for e in added], dtype=np.float64)])
+        self.edge_from_index = self.node_index(frm)
+        self.edge_to_index = self.node_index(to)
+        self.graph = SearchGraph.build(
+            np.concatenate([self.real_ids, self.virtual_ids]), self.edge_ids,
+            self.edge_from_index, self.edge_to_index, length,
+        )
+
+    def search(self, sources: dict[str, int], target: int | None = None
+               ) -> dict[str, SearchResult]:
+        """One search per friend (node ids), in parallel; stop at ``target`` when given."""
+        pos = {fid: int(self.node_index(np.array([n]))[0]) for fid, n in sources.items()}
+        stop = -1 if target is None else int(self.node_index(np.array([target]))[0])
+        futures = {fid: _SEARCH_POOL.submit(search, self.graph, p, stop)
+                   for fid, p in pos.items()}
+        return {fid: f.result() for fid, f in futures.items()}
+
     def node_index(self, ids: np.ndarray) -> np.ndarray:
         ids = np.asarray(ids, dtype=np.int64)
         out = np.empty(len(ids), dtype=np.int64)
@@ -228,6 +267,7 @@ class PlaygroundService:
         self.data_version = str(self.meta.get("pbf_mtime_iso"))
         self._runs: OrderedDict[str, _Run] = OrderedDict()  # run_id (== request key) -> run
         self._lock = threading.RLock()
+        warm_up()  # compile before searches run in parallel threads
 
     # --- status -----------------------------------------------------------------
 
@@ -385,10 +425,10 @@ class PlaygroundService:
             if cut_off:
                 unreachable = cut_off
                 break
-            adjacency = overlay.apply(region.adjacency())
+            index = _RunIndex(region, overlay)
             sources = {f["friend_id"]: overlay.results[f["friend_id"]].node_id for f in friends}
             try:
-                meeting = solve_meeting(adjacency, sources, objective=objective, trace=True)
+                meeting = meeting_from_results(sources, index.search(sources), objective)
             except UnreachableFriendsError as exc:
                 unreachable = exc.friend_ids
                 continue
@@ -396,8 +436,8 @@ class PlaygroundService:
                 shops = self._fair_shops(region, overlay, meeting, friends, categories, objective)
                 if not shops:
                     return {"status": "no_shop", "message": NO_SHOP_MESSAGE}
-                return self._store_run(key, friends, region, overlay, meeting, shops=shops)
-            return self._store_run(key, friends, region, overlay, meeting)
+                return self._store_run(key, friends, region, overlay, index, meeting, shops=shops)
+            return self._store_run(key, friends, region, overlay, index, meeting)
 
         return {
             "status": "unreachable",
@@ -437,14 +477,11 @@ class PlaygroundService:
             if cut_off:
                 unreachable = cut_off
                 break
-            adjacency = overlay.apply(region.adjacency())
+            index = _RunIndex(region, overlay)
             dst_node = overlay.results[DESTINATION_ID].node_id
-            results, traces = {}, {}
-            for fid in names:
-                results[fid], traces[fid] = Dijkstra().generate_trace(
-                    adjacency, overlay.results[fid].node_id, target=dst_node, friend_id=fid
-                )
-            unreachable = [fid for fid, res in results.items() if dst_node not in res.dist]
+            results = index.search({fid: overlay.results[fid].node_id for fid in names},
+                                   target=dst_node)
+            unreachable = [fid for fid, res in results.items() if not res.reaches(dst_node)]
             if unreachable:
                 continue
             per_friend = {}
@@ -456,10 +493,10 @@ class PlaygroundService:
             meeting = MeetingResult(
                 objective="fixed", meeting_node=dst_node, total_distance_m=sum(dists),
                 max_distance_m=max(dists), per_friend=per_friend, candidate_count=1,
-                traces=traces, results=results, tie_note="",
+                results=results, tie_note="",
             )
             snap = overlay.results[DESTINATION_ID]
-            return self._store_run(key, friends, region, overlay, meeting,
+            return self._store_run(key, friends, region, overlay, index, meeting,
                                    (snap.snapped_lon, snap.snapped_lat))
 
         return {
@@ -545,15 +582,13 @@ class PlaygroundService:
                 return self._snap_failed(failed, overlay)
             if self._other_islands(overlay, list(ROUTE_NAMES)):
                 break
-            adjacency = overlay.apply(region.adjacency())
+            index = _RunIndex(region, overlay)
             src_node = overlay.results["source"].node_id
             dst_node = overlay.results["target"].node_id
-            res, trace = Dijkstra().generate_trace(
-                adjacency, src_node, target=dst_node, friend_id="source"
-            )
-            if dst_node not in res.dist:
+            res = index.search({"source": src_node}, target=dst_node)["source"]
+            if not res.reaches(dst_node):
                 continue
-            return self._store_route(key, region, overlay, res, trace)
+            return self._store_route(key, region, overlay, index, res)
 
         return {
             "status": "unreachable",
@@ -566,7 +601,7 @@ class PlaygroundService:
         raw = json.dumps(["route", parts, self.data_version])
         return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
 
-    def _store_route(self, key, region, overlay, res: ShortestPathResult, trace: Trace) -> dict:
+    def _store_route(self, key, region, overlay, index: _RunIndex, res: SearchResult) -> dict:
         def end(fid: str) -> dict:
             snap = overlay.results[fid]
             return {"snapped_lon": snap.snapped_lon, "snapped_lat": snap.snapped_lat,
@@ -588,8 +623,9 @@ class PlaygroundService:
             "execution_time_ms": res.execution_time_ms,
             "notes": list(NOTES),
         }
-        return self._remember(_Run(key, result, region, overlay, {"source": trace},
-                                   {"source": res}, {"source": ROUTE_COLOR}))
+        res.release()
+        return self._remember(_Run(key, result, region, overlay, index, {"source": res},
+                                   {"source": ROUTE_COLOR}))
 
     def _remember(self, run: _Run) -> dict:
         """Store ``run`` (evicting the least recently used); returns a copy of its result.
@@ -690,7 +726,7 @@ class PlaygroundService:
             })
         return legs
 
-    def _store_run(self, key, friends, region, overlay, meeting: MeetingResult,
+    def _store_run(self, key, friends, region, overlay, index: _RunIndex, meeting: MeetingResult,
                    meeting_lonlat: tuple[float, float] | None = None,
                    shops: list[dict] | None = None) -> dict:
         """Store a solved run. ``meeting_lonlat`` overrides the meeting node's position
@@ -759,8 +795,10 @@ class PlaygroundService:
             "shops": public_shops,
             "notes": list(NOTES),
         }
-        return self._remember(_Run(key, result, region, overlay, meeting.traces,
-                                   meeting.results, {f["friend_id"]: f["color"] for f in friends}))
+        for res in meeting.results.values():
+            res.release()
+        return self._remember(_Run(key, result, region, overlay, index, meeting.results,
+                                   {f["friend_id"]: f["color"] for f in friends}))
 
     @staticmethod
     def _path_coords(overlay: SnapOverlay, edge_ids: list[int], end: tuple[float, float]):
@@ -892,44 +930,25 @@ class PlaygroundService:
 
     @staticmethod
     def _build_playback_arrays(run: _Run) -> list[dict]:
-        idx = run.index
+        # Search positions are the run's node and edge indices (see ``_RunIndex``).
         out = []
-        for fid, trace in run.traces.items():
-            res = run.results[fid]
-            settle_cols = trace.columns("NODE_SETTLED")
-            settled = settle_cols["node_id"]
-            pred = res.pred
-            pred_edge = np.fromiter(
-                (pred[n][1] if n in pred else -1 for n in settled.tolist()),
-                dtype=np.int64, count=len(settled),
-            )
-            pred_index = np.full(len(pred_edge), -1, dtype=np.int64)
-            has = pred_edge >= 0
-            pred_index[has] = idx.edge_index(pred_edge[has])
-
-            push_cols = trace.columns("QUEUE_PUSH")
-            pushed = push_cols["node_id"]
-            push_step = push_cols["step"]
-            _, first = np.unique(pushed, return_index=True)
-            first.sort()
+        for fid, res in run.searches.items():
+            n = res.visited_nodes
             out.append({
                 "friendId": fid,
                 "color": run.friend_colors[fid],
-                "stepCount": trace.step_count,
-                "settleNode": idx.node_index(settled),
-                "settleStep": np.asarray(settle_cols["step"]),
-                "settleDist": np.asarray(settle_cols["final_distance"]),
-                "settlePredEdge": pred_index,
-                "discoverNode": idx.node_index(pushed[first]),
-                "discoverStep": np.asarray(push_step[first]),
+                "stepCount": res.step_count,
+                "settleNode": res.settle_pos,
+                "settleStep": np.arange(1, n + 1, dtype=np.int64),
+                "settleDist": res.settle_dist,
+                "settlePredEdge": res.settle_edge,
+                "discoverNode": res.discover_pos,
+                "discoverStep": res.discover_step,
             })
         return out
 
     def events(self, run_id: str, friend_id: str, offset: int = 0, limit: int = 1000) -> dict:
-        run = self._run(run_id)
-        trace = run.traces.get(friend_id)
-        if trace is None:
-            raise RunNotFoundError(friend_id)
+        trace = self._run(run_id).trace(friend_id)
         return {"total": len(trace), "events": trace.events(offset, limit)}
 
 
