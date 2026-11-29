@@ -21,6 +21,7 @@ import {
 import { FriendMarkers } from "./friendMarkers";
 import { buildLayers, type PreparedRun } from "./layers";
 import { motionDuration } from "./motion";
+import { CoachTarget, useTeachableDisabled } from "../coach/Teaching";
 import { routeBounds } from "./routeGeometry";
 import {
   BASE_GROUPS,
@@ -522,12 +523,18 @@ export default function MapView({
     drawRef.current?.();
   }, [labelResult]);
 
+  const zoomInDisabled = useTeachableDisabled(zoomStop.max);
+  const zoomOutDisabled = useTeachableDisabled(zoomStop.min);
+  const locateDisabled = useTeachableDisabled(markers.length === 0);
+
   const layers = (
-    <BaseLayerControl
-      choice={choice}
-      hosted={layersHost != null}
-      onToggle={(key, on) => setChoice((c) => ({ ...c, [key]: on }))}
-    />
+    <CoachTarget id="layers">
+      <BaseLayerControl
+        choice={choice}
+        hosted={layersHost != null}
+        onToggle={(key, on) => setChoice((c) => ({ ...c, [key]: on }))}
+      />
+    </CoachTarget>
   );
   const locate = () => {
     const map = mapRef.current;
@@ -548,38 +555,44 @@ export default function MapView({
         </p>
       )}
       <div className="map-capsule">
-        <button
-          type="button"
-          aria-label="放大"
-          title="放大"
-          disabled={zoomStop.max}
-          onClick={() => mapRef.current?.zoomIn({ duration: motionDuration(ZOOM_MS) })}
-        >
-          <Plus aria-hidden />
-        </button>
-        <button
-          type="button"
-          aria-label="縮小"
-          title="縮小"
-          disabled={zoomStop.min}
-          onClick={() => mapRef.current?.zoomOut({ duration: motionDuration(ZOOM_MS) })}
-        >
-          <Minus aria-hidden />
-        </button>
-        {layersHost ? createPortal(layers, layersHost) : layers}
-        <button type="button" aria-label="對準標記" title="對準標記" disabled={markers.length === 0} onClick={locate}>
-          <Locate aria-hidden />
-        </button>
-        <div className="map-attrib">
+        <CoachTarget id="zoom">
           <button
             type="button"
-            className="map-capsule__info"
-            aria-label="地圖出處"
-            title="地圖出處"
-            aria-expanded={attribOpen}
-            aria-controls="map-attribution"
-            onClick={() => setAttribOpen((open) => !open)}
-          />
+            aria-label="放大"
+            title="放大"
+            disabled={zoomInDisabled}
+            onClick={() => mapRef.current?.zoomIn({ duration: motionDuration(ZOOM_MS) })}
+          >
+            <Plus aria-hidden />
+          </button>
+          <button
+            type="button"
+            aria-label="縮小"
+            title="縮小"
+            disabled={zoomOutDisabled}
+            onClick={() => mapRef.current?.zoomOut({ duration: motionDuration(ZOOM_MS) })}
+          >
+            <Minus aria-hidden />
+          </button>
+        </CoachTarget>
+        {layersHost ? createPortal(layers, layersHost) : layers}
+        <CoachTarget id="locate">
+          <button type="button" aria-label="對準標記" title="對準標記" disabled={locateDisabled} onClick={locate}>
+            <Locate aria-hidden />
+          </button>
+        </CoachTarget>
+        <div className="map-attrib">
+          <CoachTarget id="attrib">
+            <button
+              type="button"
+              className="map-capsule__info"
+              aria-label="地圖出處"
+              title="地圖出處"
+              aria-expanded={attribOpen}
+              aria-controls="map-attribution"
+              onClick={() => setAttribOpen((open) => !open)}
+            />
+          </CoachTarget>
           <div id="map-attribution" className="map-attrib__body" hidden={!attribOpen} ref={attribBodyRef} />
         </div>
       </div>

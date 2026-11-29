@@ -736,6 +736,81 @@ describe("App", () => {
     expect(screen.queryByRole("listbox", { name: "地點建議" })).toBeNull();
   });
 
+  it("teaches a map click from 用法 without placing a friend, then places one again after 關閉用法", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const toolbar = screen.getByRole("toolbar", { name: "工具列" });
+    expect(toolbar.contains(screen.getByRole("button", { name: "用法" }))).toBe(true);
+    expect(screen.queryByText("點一個控制，看它怎麼用")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    await user.click(screen.getByRole("tab", { name: "A→B 路線" }));
+    expect(screen.getByRole("heading", { name: "起點與終點" })).toBeTruthy();
+    await user.click(screen.getByRole("tab", { name: "找集合點" }));
+
+    await user.click(screen.getByRole("button", { name: "用法" }));
+    expect(screen.getByRole("button", { name: "關閉用法" })).toBeTruthy();
+    expect(screen.getByText("點一個控制，看它怎麼用")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "地圖" }));
+    expect(screen.queryByRole("textbox", { name: "朋友名字" })).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const note = screen.getByRole("note", { name: "在地圖上放位置" });
+    expect(note.textContent).toContain("點地圖放一位朋友");
+    expect(screen.getByRole("img", { name: "用法動畫：在地圖上放位置" }).textContent).toContain("朋友");
+
+    await user.click(screen.getByRole("tab", { name: "A→B 路線" }));
+    expect(screen.queryByRole("heading", { name: "起點與終點" })).toBeNull();
+    expect(screen.getByRole("note", { name: "模式" }).textContent).toContain("找集合點");
+
+    await user.click(screen.getByRole("radio", { name: "慢" }));
+    expect(screen.getByRole("radio", { name: "標準" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("note", { name: "動畫速度" }).textContent).toContain("路口");
+
+    await user.click(screen.getByRole("button", { name: "知道了" }));
+    expect(screen.queryByRole("note")).toBeNull();
+    expect(screen.getByText("點一個控制，看它怎麼用")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "關閉用法" }));
+    expect(screen.queryByText("點一個控制，看它怎麼用")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "地圖" }));
+    expect(await screen.findByRole("textbox", { name: "朋友名字" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: /^朋友（/ })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "起點與終點" })).toBeNull();
+  });
+
+  it("explains 找集合點 without calculating while 用法 is open", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(screen.getByRole("button", { name: "用法" }));
+    await user.click(screen.getByRole("button", { name: "找集合點" }));
+
+    expect(fakeApi.solve).not.toHaveBeenCalled();
+    expect(screen.getByRole("note", { name: "找集合點" }).textContent).toContain("至少兩位朋友");
+    expect(screen.getByRole("img", { name: "用法動畫：找集合點" })).toBeTruthy();
+  });
+
+  it("on a phone, explains the sheet handle without resizing the card", async () => {
+    phone = true;
+    const user = userEvent.setup();
+    render(<App />);
+
+    const capsule = screen.getByRole("group", { name: "搜尋" });
+    expect(capsule.contains(screen.getByRole("button", { name: "用法" }))).toBe(true);
+    const card = screen.getByRole("region", { name: "控制面板" });
+    expect(card.getAttribute("data-size")).toBe("half");
+
+    await user.click(screen.getByRole("button", { name: "用法" }));
+    await user.click(screen.getByRole("button", { name: "調整面板高度" }));
+
+    expect(card.getAttribute("data-size")).toBe("half");
+    expect(screen.getByRole("note", { name: "面板高度" }).textContent).toContain("地圖不會被蓋住");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("closes the suggestion list on Escape", async () => {
     fakeApi.suggest.mockResolvedValue(nearby);
     const user = userEvent.setup();
