@@ -182,7 +182,7 @@ def nearest_places(
 
 
 # OSM often maps one landmark twice (a node and a building); same name this close is one place.
-SAME_PLACE_M = 200.0
+SUGGEST_SAME_PLACE_M = 200.0
 
 
 def _metres(lon1: float, lat1: float, lon2: float, lat2: float) -> float:
@@ -256,7 +256,7 @@ def suggest_places(
     for i in idx:
         if len(kept) == limit:
             break
-        if any(names[k] == names[i] and _metres(lon[k], lat[k], lon[i], lat[i]) < SAME_PLACE_M for k in kept):
+        if any(names[k] == names[i] and _metres(lon[k], lat[k], lon[i], lat[i]) < SUGGEST_SAME_PLACE_M for k in kept):
             continue
         kept.append(int(i))
 
