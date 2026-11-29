@@ -20,6 +20,7 @@ import {
   fixedSummary,
   toFixedSolveRequest,
 } from "./components/destination";
+import NearbyPlacesPopup from "./components/NearbyPlacesPopup";
 import { DEFAULT_SPEED, formatKm, speedDurationMs, type Speed } from "./components/format";
 import { toFriendInputs, withFriendNames } from "./components/friends";
 import {
@@ -68,6 +69,8 @@ function useIsPhone(): boolean {
 
 export default function App() {
   const isPhone = useIsPhone();
+  /** run_id whose 附近地點 popup the user closed. A later 集合點 has a new id, so the popup shows again. */
+  const [dismissedPlacesRun, setDismissedPlacesRun] = useState<string | null>(null);
   const [sheetSize, dispatchSheet] = useReducer(sheetReducer, "half");
   const [layersHost, setLayersHost] = useState<HTMLElement | null>(null);
   const [session, dispatch] = useReducer(sessionReducer<MapRun>, undefined, initialSession);
@@ -382,6 +385,15 @@ export default function App() {
   );
 
   const finished = run?.player.status === "finished";
+  const placesPopupOpen =
+    mode === "meeting" &&
+    finished === true &&
+    shownResult !== null &&
+    !active.stale &&
+    dismissedPlacesRun !== shownResult.run_id;
+  const dismissPlacesPopup = useCallback(() => {
+    if (shownResult) setDismissedPlacesRun(shownResult.run_id);
+  }, [shownResult]);
 
   // On phones, bring the sheet to half once per run when its result appears, so the route draw-on is visible.
   const collapsedForRun = useRef<MapRun | null>(null);
@@ -527,6 +539,9 @@ export default function App() {
         onCancelPending={() => dispatch({ type: "cancelPending" })}
       />
       {isPhone ? <PhoneChrome model={model} onLayersHost={setLayersHost} /> : <DesktopChrome model={model} />}
+      {placesPopupOpen && shownResult && (
+        <NearbyPlacesPopup places={shownResult.nearby_places} onClose={dismissPlacesPopup} />
+      )}
     </div>
   );
 }

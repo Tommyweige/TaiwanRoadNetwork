@@ -396,6 +396,45 @@ input {
   gap: 8px;
 }
 
+/* 附近地點 popup after 找集合點. Sits above the phone sheet (z 26) and the layer menu (z 40). */
+.places-popup {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.45);
+}
+.places-popup__card {
+  width: min(360px, 100%);
+  max-height: min(70vh, 520px);
+  overflow: auto;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+}
+.places-popup__card h2 {
+  margin-top: 0;
+}
+.places-popup__card .search-results {
+  margin-bottom: 12px;
+}
+.places-popup__card button[aria-pressed="true"] {
+  background: var(--field-hover);
+}
+.places-popup__map {
+  display: flex;
+  align-items: center;
+  min-height: var(--tap);
+  padding: 4px 12px 8px;
+  color: var(--accent);
+  text-decoration: underline;
+}
+
 /* MapLibre controls, attribution and popups on the dark map. */
 .maplibregl-ctrl-group {
   background: var(--surface);
