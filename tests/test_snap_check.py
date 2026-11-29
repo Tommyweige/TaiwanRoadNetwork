@@ -19,11 +19,11 @@ _GEOD = Geod(ellps="WGS84")
 # A 3x3 grid of two-way roads, about 500 m apart, plus a separate road (an "island")
 # about 2 km east that no road connects to the grid. Same layout as tests/test_api.py.
 GRID = {
-    (i, j): (121.000 + 0.005 * i, 25.000 + 0.005 * j) for i in range(3) for j in range(3)
+    (i, j): (121.060 + 0.005 * i, 25.000 + 0.005 * j) for i in range(3) for j in range(3)
 }
-ISLAND = [(121.030, 25.000), (121.032, 25.000)]
-ON_GRID = (121.0025, 25.000)  # midpoint of the southern grid road
-ON_ISLAND = (121.031, 25.000)
+ISLAND = [(121.090, 25.000), (121.092, 25.000)]
+ON_GRID = (121.0625, 25.000)  # midpoint of the southern grid road
+ON_ISLAND = (121.091, 25.000)
 
 
 def _north_of(lon, lat, metres):

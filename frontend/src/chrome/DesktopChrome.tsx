@@ -25,6 +25,11 @@ export default function DesktopChrome({
       >
         <ModeSegments model={model} />
         <SearchBlock model={model} />
+        {!open && (
+          <button type="button" className="chrome-panel-toggle" aria-expanded={false} onClick={onToggle}>
+            展開控制面板
+          </button>
+        )}
       </div>
       {open ? (
         <aside id="desktop-inspector" className="chrome-inspector chrome-glass chrome-glass--readable" aria-label="控制面板">
@@ -46,11 +51,7 @@ export default function DesktopChrome({
             <Footnote model={model} />
           </div>
         </aside>
-      ) : (
-        <button type="button" className="chrome-panel-toggle chrome-glass chrome-glass--thin" aria-expanded={false} onClick={onToggle}>
-          展開控制面板
-        </button>
-      )}
+      ) : null}
     </>
   );
 }

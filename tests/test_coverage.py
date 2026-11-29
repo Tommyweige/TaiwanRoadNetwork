@@ -1,7 +1,11 @@
-"""The one coverage box: Taiwan island. Penghu, Kinmen, Matsu and the mainland are outside."""
+"""Selection follows the Taiwan main-island coastline.
+
+The bounding box is only a fast reject. Open sea inside that box, and Penghu,
+Kinmen, Matsu and the mainland, are outside the coastline.
+"""
 
 import pytest
-from app.coverage import bbox_string, contains
+from app.coverage import MAX_LAT, MAX_LNG, MIN_LAT, MIN_LNG, bbox_string, contains
 from app.main import app
 from fastapi.testclient import TestClient
 
@@ -15,8 +19,11 @@ INSIDE = [
     (121.5369, 25.2995),
     (120.8528, 21.9022),
 ]
-# Penghu, Kinmen, Matsu Nangan, Dongyin, Xiamen, and points beyond the box.
+# Ocean inside the old box, Penghu, Kinmen, Matsu, and the mainland.
 OUTSIDE = [
+    (120.2, 24.5),
+    (120.35, 24.25),
+    (120.05, 22.8),
     (119.566, 23.569),
     (118.317, 24.449),
     (119.95, 26.16),
@@ -37,8 +44,12 @@ def test_contains_rejects_points_outside_the_box(lng, lat):
     assert contains(lng, lat) is False
 
 
-def test_bbox_string_is_min_lng_min_lat_max_lng_max_lat():
-    assert bbox_string() == "120.0,21.85,122.06,25.35"
+def test_bbox_string_is_the_coastline_extent():
+    assert bbox_string() == f"{MIN_LNG},{MIN_LAT},{MAX_LNG},{MAX_LAT}"
+    # The strait west of Taichung is inside the extent and still not selectable.
+    assert MIN_LNG <= 120.2 <= MAX_LNG
+    assert MIN_LAT <= 24.5 <= MAX_LAT
+    assert contains(120.2, 24.5) is False
 
 
 @pytest.fixture

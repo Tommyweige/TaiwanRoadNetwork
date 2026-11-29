@@ -42,8 +42,9 @@
   border-radius: 22px;
 }
 
+/* Collapsed inspector: the toolbar keeps its own inset. Nothing else sits on the map. */
 .chrome-toolbar.is-panel-collapsed {
-  right: 156px;
+  right: 12px;
 }
 
 .chrome-inspector__toggle,
@@ -64,14 +65,13 @@
   padding: 6px 12px;
 }
 
-/* Collapsed: only this control, beside the toolbar. The inspector card is not in the page. */
-.chrome-panel-toggle {
-  position: fixed;
-  z-index: 25;
-  top: 12px;
-  right: 12px;
+/* Reopen control lives in the toolbar, so it does not cover the map or its edge. */
+.chrome-toolbar .chrome-panel-toggle {
+  flex: 0 0 auto;
+  align-self: center;
   min-height: 44px;
   padding: 8px 14px;
+  white-space: nowrap;
 }
 
 .chrome-inspector {

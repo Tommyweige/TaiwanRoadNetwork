@@ -596,14 +596,16 @@ describe("App", () => {
 
     await user.click(screen.getByRole("button", { name: "收合控制面板" }));
 
+    const toolbar = screen.getByRole("toolbar", { name: "工具列" });
+    const reopen = screen.getByRole("button", { name: "展開控制面板" });
     expect(screen.queryByRole("complementary", { name: "控制面板" })).toBeNull();
     expect(screen.queryByRole("heading", { name: /^朋友（/ })).toBeNull();
-    expect(mapState.props?.fitPadding).toEqual({ top: 96, bottom: 48, left: 48, right: 72 });
-    expect(screen.getByRole("toolbar", { name: "工具列" }).contains(screen.getByRole("tab", { name: "找集合點" }))).toBe(
-      true,
-    );
+    expect(toolbar.contains(reopen)).toBe(true);
+    expect(toolbar.contains(screen.getByRole("tab", { name: "找集合點" }))).toBe(true);
+    expect(toolbar.contains(screen.getByRole("searchbox", { name: "搜尋地點或地址" }))).toBe(true);
+    expect(mapState.props?.fitPadding).toEqual({ top: 96, bottom: 48, left: 48, right: 48 });
 
-    await user.click(screen.getByRole("button", { name: "展開控制面板" }));
+    await user.click(reopen);
 
     expect(screen.getByRole("complementary", { name: "控制面板" }).contains(screen.getByRole("heading", { name: /^朋友（/ }))).toBe(
       true,
@@ -1126,6 +1128,18 @@ describe("App", () => {
   });
 
   const offIsland = "不在台灣本島，不能選，也不檢查";
+
+  it("refuses a click in the sea west of Taiwan and does not check it", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await clickMap(user, 120.2, 24.5);
+
+    expect(screen.getByRole("alert").textContent).toBe(offIsland);
+    expect(screen.queryByRole("button", { name: "在這裡加人" })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "朋友名字" })).toBeNull();
+    expect(fakeApi.snapCheck).not.toHaveBeenCalled();
+  });
 
   it("refuses a map click off Taiwan island and does not check it", async () => {
     const user = userEvent.setup();
