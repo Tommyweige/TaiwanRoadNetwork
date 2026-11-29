@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { ChevronDown, Flag, Route, Users } from "lucide-react";
+import { CoachTarget, TeachingEntry } from "../coach/Teaching";
 import { destinationName } from "../components/destination";
 import type { SheetAction, SheetSize } from "../components/sheet";
 import { resultSummary } from "./resultSummary";
@@ -89,12 +90,14 @@ function ResultSummary({ model }: { model: ChromeModel }) {
 
   return (
     <div ref={model.resultRef} className={open ? "chrome-result is-open" : "chrome-result"}>
-      <button type="button" className="chrome-summary" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-        <span className="chrome-summary__title">{parts.title}</span>
-        {parts.who && <span className="chrome-summary__who">{parts.who}</span>}
-        {parts.time && <span className="chrome-summary__time">{parts.time}</span>}
-        <ChevronDown size={18} aria-hidden className="chrome-result__chevron" />
-      </button>
+      <CoachTarget id="result">
+        <button type="button" className="chrome-summary" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+          <span className="chrome-summary__title">{parts.title}</span>
+          {parts.who && <span className="chrome-summary__who">{parts.who}</span>}
+          {parts.time && <span className="chrome-summary__time">{parts.time}</span>}
+          <ChevronDown size={18} aria-hidden className="chrome-result__chevron" />
+        </button>
+      </CoachTarget>
       <div
         className="chrome-result__full"
         aria-hidden={open ? undefined : true}
@@ -153,11 +156,16 @@ export default function PhoneChrome({
   return (
     <>
       <div className="chrome-capsule chrome-glass chrome-glass--thin" role="group" aria-label="搜尋">
-        <SearchBlock model={model} />
+        <CoachTarget id="search">
+          <SearchBlock model={model} />
+        </CoachTarget>
         <LayersSlot onHost={onLayersHost} />
+        <TeachingEntry />
       </div>
       <section className="chrome-card chrome-glass chrome-glass--readable" data-size={model.sheetSize} aria-label="控制面板">
-        <Grabber size={model.sheetSize} onSheet={model.onSheet} />
+        <CoachTarget id="sheet">
+          <Grabber size={model.sheetSize} onSheet={model.onSheet} />
+        </CoachTarget>
         <div className="chrome-scroll">
           {model.run && model.shownResult ? <ResultSummary model={model} /> : <p className="chrome-card__status">{model.summary}</p>}
           <StaleBar model={model} />
@@ -166,7 +174,9 @@ export default function PhoneChrome({
           <Footnote model={model} />
         </div>
       </section>
-      <TabBar model={model} />
+      <CoachTarget id="mode">
+        <TabBar model={model} />
+      </CoachTarget>
     </>
   );
 }

@@ -295,6 +295,64 @@ describe("Player performance", () => {
   });
 });
 
+describe("Player one-node steps", () => {
+  it("advances exactly one expansion of the longest search and pauses", () => {
+    const player = new Player([smallSearch(), emptyFriend("longer", 8)]);
+    player.play(0);
+    player.stepNode(1);
+    expect(player.status).toBe("paused");
+    expect(player.timelineSteps()).toBe(8);
+    expect(player.timelineStep()).toBe(1);
+    expect(player.currentStep("amy")).toBe(0);
+    expect(player.currentStep("longer")).toBe(1);
+    player.stepNode(1);
+    expect(player.timelineStep()).toBe(2);
+    expect(player.currentStep("amy")).toBe(1);
+  });
+
+  it("steps back to the expansion just passed when progress is between steps", () => {
+    const player = new Player([smallSearch()]);
+    player.seek(0.3);
+    expect(player.timelineStep()).toBe(1);
+    player.stepNode(-1);
+    expect(player.timelineStep()).toBe(1);
+    expect(player.progress).toBeCloseTo(0.25, 6);
+    player.stepNode(-1);
+    expect(player.timelineStep()).toBe(0);
+    expect(player.progress).toBe(0);
+  });
+
+  it("clamps at both ends of the expansion timeline", () => {
+    const player = new Player([smallSearch()]);
+    player.stepNode(-1);
+    expect(player.progress).toBe(0);
+    expect(player.timelineStep()).toBe(0);
+    player.seek(1);
+    expect(player.status).toBe("finished");
+    expect(player.timelineStep()).toBe(4);
+    player.stepNode(1);
+    expect(player.progress).toBe(1);
+    expect(player.status).toBe("finished");
+  });
+
+  it("seeks, pausing unless the position is the end", () => {
+    const player = new Player([smallSearch()]);
+    player.play(0);
+    player.tick(1000);
+    player.seek(0.5);
+    expect(player.status).toBe("paused");
+    expect(player.progress).toBeCloseTo(0.5, 6);
+    player.tick(4000);
+    expect(player.progress).toBeCloseTo(0.5, 6);
+    player.seek(2);
+    expect(player.progress).toBe(1);
+    expect(player.status).toBe("finished");
+    player.seek(-1);
+    expect(player.progress).toBe(0);
+    expect(player.status).toBe("paused");
+  });
+});
+
 describe("Player timeline", () => {
   it("plays through the default 5 s duration and finishes", () => {
     const player = new Player([emptyFriend("a", 10)]);

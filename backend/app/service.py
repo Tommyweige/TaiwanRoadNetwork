@@ -52,6 +52,8 @@ from app.places.build import (
     load_places,
     locate,
     nearest_places,
+)
+from app.places.build import (
     suggest_places as rank_places,
 )
 

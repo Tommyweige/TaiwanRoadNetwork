@@ -6,6 +6,7 @@ export type Bounds = [number, number, number, number]; // minLng, minLat, maxLng
 export type CameraEvent =
   | { type: "point-added"; source: "map" | "search" | "drag" }
   | { type: "tab-switched" } // to a tab with no result
+  | { type: "compute-started" } // frame every point, even after the user has panned
   | { type: "result-ready"; bounds: Bounds }
   | { type: "viewport-resized" }
   | { type: "user-moved-map" };
@@ -86,6 +87,8 @@ export function planCamera(
       }
       return settle(memory, framePoints(view.points, view.zoom));
     case "tab-switched":
+      return settle(memory, framePoints(view.points, view.zoom));
+    case "compute-started":
       return settle(memory, framePoints(view.points, view.zoom));
     case "result-ready": {
       const [minLng, minLat, maxLng, maxLat] = event.bounds;

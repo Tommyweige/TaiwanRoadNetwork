@@ -24,6 +24,7 @@ function assertDuration(ms: number): void {
 }
 
 function clamp01(p: number): number {
+  if (!Number.isFinite(p)) return 0;
   return p < 0 ? 0 : p > 1 ? 1 : p;
 }
 
@@ -175,6 +176,50 @@ export class Player {
 
   stepBackward(): void {
     this.stepBy(-STEP_FRACTION);
+  }
+
+  /** Expansion count of the longest search. Zero when there is nothing to play. */
+  timelineSteps(): number {
+    let max = 0;
+    for (const friend of this.friends.values()) if (friend.stepCount > max) max = friend.stepCount;
+    return max;
+  }
+
+  /** How many expansions of the longest search are done at the current progress. */
+  timelineStep(): number {
+    const total = this.timelineSteps();
+    if (total === 0 || this._progress >= 1) return total;
+    return Math.min(total, Math.floor(this._progress * total + STEP_EPSILON));
+  }
+
+  /** Jump to a progress in 0..1 and pause. Progress 1 finishes. */
+  seek(progress: number): void {
+    const snapped = Math.round(clamp01(progress) * PROGRESS_GRID) / PROGRESS_GRID;
+    this._progress = snapped;
+    this._status = snapped >= 1 ? "finished" : "paused";
+    this.emit();
+  }
+
+  /**
+   * Move one expansion of the longest search.
+   * Stepping backward from between two expansions returns to the one just passed.
+   */
+  stepNode(direction: 1 | -1): void {
+    const total = this.timelineSteps();
+    if (total <= 0) {
+      if (this._status === "playing") this.pause(this.lastTickMs);
+      return;
+    }
+    const current = this.timelineStep();
+    const onBoundary = this._progress >= 1 || Math.abs(this._progress * total - current) <= 1e-6;
+    const target =
+      direction > 0 ? Math.min(total, current + 1) : !onBoundary ? current : Math.max(0, current - 1);
+    const next = target / total;
+    if (Math.abs(next - this._progress) <= 1e-12) {
+      if (this._status === "playing") this.pause(this.lastTickMs);
+      return;
+    }
+    this.seek(next);
   }
 
   /** Jump back to the start and play from there, whatever the current status. */

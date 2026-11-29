@@ -1,5 +1,6 @@
 import { MapLibreOverlay } from "@deck.gl/maplibre";
 import type { PickingInfo } from "@deck.gl/core";
+import { ScatterplotLayer } from "@deck.gl/layers";
 import { Layers, Locate, Minus, Plus } from "lucide-react";
 import { maplibregl } from "./maplibreSetup";
 import "maplibre-gl/dist/maplibre-gl.css";
@@ -8,7 +9,7 @@ import { createPortal } from "react-dom";
 import type { Player } from "../animation/player";
 import type { Friend } from "../components/friends";
 import { formatMeters } from "../components/format";
-import type { NearbyPlace, SolveOk, ViewBox } from "../types/api";
+import type { MetroRoute, NearbyPlace, SolveOk, ViewBox } from "../types/api";
 import {
   INITIAL_CAMERA_MEMORY,
   boundsOf,
@@ -21,6 +22,9 @@ import {
 import { FriendMarkers } from "./friendMarkers";
 import { buildLayers, type PreparedRun } from "./layers";
 import { motionDuration } from "./motion";
+import { CoachTarget, useTeachableDisabled } from "../coach/Teaching";
+import { shouldAnnounceRouteDraw } from "./routeDraw";
+import { searchPulse } from "./searchMotion";
 import { routeBounds } from "./routeGeometry";
 import {
   BASE_GROUPS,
@@ -30,6 +34,7 @@ import {
   type BaseGroup,
   type BaseLayerChoice,
 } from "./baseLayers";
+import { metroBeforeId, metroGeoJSON, metroLayerSpec, METRO_SOURCE_ID } from "./metro";
 import "./mapLayers.css";
 import { BASE_STYLE_URL, TAIWAN_CENTER, TAIWAN_ZOOM } from "./style";
 
@@ -63,6 +68,12 @@ interface Props {
   viewboxRef?: MutableRefObject<(() => ViewBox | null) | null>;
   /** Reasons a marker cannot be used, keyed by friend id. */
   markerWarnings?: Record<string, string>;
+  /** 捷運 routes. Empty until they load; the layer toggle still shows. */
+  metroRoutes?: MetroRoute[];
+  /** True while a finished search is still drawing its routes. */
+  onDrawingRoutes?: (drawing: boolean) => void;
+  /** True while the route is still being computed. The map pulses from each point. */
+  searching?: boolean;
   /**
    * When set, the layers button and its menu render into this element.
    * Otherwise they sit inline in the map capsule.
@@ -71,7 +82,7 @@ interface Props {
 }
 
 export interface CameraRequest {
-  event: "search-pick" | "tab-switched";
+  event: "search-pick" | "tab-switched" | "compute-started";
   seq: number;
 }
 
@@ -83,6 +94,36 @@ export interface FitPadding {
 }
 
 const DEFAULT_FIT_PADDING: FitPadding = { top: 40, bottom: 40, left: 40, right: 40 };
+
+function pulseColor(hex: string, opacity: number): [number, number, number, number] {
+  const n = Number.parseInt(hex.replace("#", ""), 16);
+  const alpha = Math.round(255 * opacity);
+  if (!Number.isFinite(n)) return [10, 132, 255, alpha];
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255, alpha];
+}
+
+function pulseLayers(markers: Friend[], elapsedMs: number) {
+  const pulse = searchPulse(elapsedMs);
+  return [
+    new ScatterplotLayer<Friend>({
+      id: "search-pulse",
+      data: markers,
+      getPosition: (marker) => [marker.lng, marker.lat],
+      getFillColor: (marker) => pulseColor(marker.color, pulse.opacity),
+      getRadius: pulse.radiusM,
+      radiusUnits: "meters",
+      parameters: {
+        blend: true,
+        blendColorOperation: "add",
+        blendColorSrcFactor: "src-alpha",
+        blendColorDstFactor: "one",
+        blendAlphaOperation: "add",
+        blendAlphaSrcFactor: "src-alpha",
+        blendAlphaDstFactor: "one",
+      },
+    }),
+  ];
+}
 
 function markerPoints(markers: Friend[]): LngLat[] {
   return markers.map((marker): LngLat => [marker.lng, marker.lat]);
@@ -170,6 +211,19 @@ function applyChoice(map: maplibregl.Map, choice: BaseLayerChoice): void {
   }
 }
 
+/** Add or refresh the 捷運 lines. Visibility of an existing layer is applyChoice's job. */
+function syncMetro(map: maplibregl.Map, choice: BaseLayerChoice, routes: MetroRoute[]): void {
+  const data = metroGeoJSON(routes);
+  const source = map.getSource(METRO_SOURCE_ID);
+  if (source?.type === "geojson") {
+    (source as maplibregl.GeoJSONSource).setData(data);
+    return;
+  }
+  if (data.features.length === 0) return;
+  map.addSource(METRO_SOURCE_ID, { type: "geojson", data });
+  map.addLayer(metroLayerSpec(choice.metro ? "visible" : "none"), metroBeforeId(map.getStyle().layers));
+}
+
 function placeText(p: NearbyPlace): string {
   return `${p.name}（${p.category}，${formatMeters(p.distance_m)}）`;
 }
@@ -189,6 +243,9 @@ export default function MapView({
   viewboxRef,
   markerWarnings,
   layersHost = null,
+  metroRoutes = [],
+  onDrawingRoutes,
+  searching = false,
 }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -216,6 +273,8 @@ export default function MapView({
   runDataRef.current = run;
   const cameraRef = useRef(camera);
   cameraRef.current = camera;
+  const onDrawingRef = useRef(onDrawingRoutes);
+  onDrawingRef.current = onDrawingRoutes;
   const paddingKeySeen = useRef<string | null>(null);
   const paddingNow = paddingKey(fitPadding);
   // Read on every draw, so a rename relabels the routes without restarting the run.
@@ -230,6 +289,8 @@ export default function MapView({
   const attribBodyRef = useRef<HTMLDivElement>(null);
   const choiceRef = useRef(choice);
   choiceRef.current = choice;
+  const metroRef = useRef(metroRoutes);
+  metroRef.current = metroRoutes;
   /** Set once the style's layers exist. Not isStyleLoaded(): that stays false while tiles load, which would drop toggles. */
   const styleReadyRef = useRef(false);
 
@@ -249,6 +310,7 @@ export default function MapView({
       styleReadyRef.current = true;
       applyLocalNames(map);
       applyChoice(map, choiceRef.current);
+      syncMetro(map, choiceRef.current, metroRef.current);
     });
     map.on("load", () => {
       if (alive) setMapLoaded(true);
@@ -373,7 +435,11 @@ export default function MapView({
     // A tab that already has a run is framed by the run effect.
     if (request.event === "tab-switched" && runDataRef.current) return;
     const event: CameraEvent =
-      request.event === "search-pick" ? { type: "point-added", source: "search" } : { type: "tab-switched" };
+      request.event === "search-pick"
+        ? { type: "point-added", source: "search" }
+        : request.event === "compute-started"
+          ? { type: "compute-started" }
+          : { type: "tab-switched" };
     planAndRun(
       map,
       memoryRef,
@@ -413,8 +479,17 @@ export default function MapView({
   useEffect(() => {
     saveChoice(choice);
     const map = mapRef.current;
-    if (map && styleReadyRef.current) applyChoice(map, choice);
+    if (map && styleReadyRef.current) {
+      applyChoice(map, choice);
+      syncMetro(map, choice, metroRef.current);
+    }
   }, [choice]);
+
+  // Routes often arrive after the style. Draw them without waiting for another toggle.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (map && styleReadyRef.current) syncMetro(map, choiceRef.current, metroRoutes);
+  }, [metroRoutes]);
 
   useEffect(() => {
     markersRef.current?.setMoveHandler(onMoveMarker);
@@ -463,9 +538,17 @@ export default function MapView({
       });
     };
     mapRef.current?.on("move", onMove);
+    let drawing = false;
+    const announce = (next: boolean) => {
+      if (drawing === next) return;
+      drawing = next;
+      onDrawingRef.current?.(next);
+    };
     const tick = (now: number) => {
       revealStart ??= now;
-      reveal = easeOutCubic(Math.min(1, (now - revealStart) / REVEAL_MS));
+      const ms = motionDuration(REVEAL_MS);
+      reveal = ms <= 0 ? 1 : easeOutCubic(Math.min(1, (now - revealStart) / ms));
+      announce(shouldAnnounceRouteDraw(true, reveal, ms));
       render();
       frame = reveal < 1 ? requestAnimationFrame(tick) : 0;
     };
@@ -474,6 +557,19 @@ export default function MapView({
       frame = 0;
       revealStart = null;
       reveal = 0;
+      announce(false);
+    };
+    const frameRoutes = () => {
+      const map = mapRef.current;
+      if (!map) return;
+      // The search covered the whole region; the result is the routes, so frame those as they draw on.
+      planAndRun(
+        map,
+        memoryRef,
+        { type: "result-ready", bounds: routeBounds(result) },
+        markersDataRef.current,
+        fitPaddingRef.current ?? DEFAULT_FIT_PADDING,
+      );
     };
     const fitTo = ([minLon, minLat, maxLon, maxLat]: [number, number, number, number], duration: number) =>
       mapRef.current?.fitBounds(
@@ -484,28 +580,28 @@ export default function MapView({
         { padding: fitPaddingRef.current ?? DEFAULT_FIT_PADDING, maxZoom: 16, duration: motionDuration(duration) },
       );
     const draw = () => {
+      const ms = motionDuration(REVEAL_MS);
       if (player.status !== "finished") cancelReveal();
-      else if (reveal < 1 && !frame) {
+      else if (ms <= 0) {
+        if (frame) cancelAnimationFrame(frame);
+        frame = 0;
+        const first = reveal === 0;
+        reveal = 1;
+        announce(false);
+        if (first) frameRoutes();
+      } else if (reveal < 1 && !frame) {
+        announce(true);
         frame = requestAnimationFrame(tick);
-        // The search covered the whole region; the result is the routes, so frame those as they draw on.
-        if (reveal === 0) {
-          const map = mapRef.current;
-          if (map) {
-            planAndRun(
-              map,
-              memoryRef,
-              { type: "result-ready", bounds: routeBounds(result) },
-              markersDataRef.current,
-              fitPaddingRef.current ?? DEFAULT_FIT_PADDING,
-            );
-          }
-        }
+        if (reveal === 0) frameRoutes();
       }
       render();
     };
-    // Region first, so a run that is already finished still ends framed on its routes.
-    fitTo(result.region_bbox, 600);
-    draw();
+    // A finished run draws its route on this same frame. An idle run shows the region first.
+    if (player.status === "finished") draw();
+    else {
+      fitTo(result.region_bbox, 600);
+      draw();
+    }
     const unsubscribe = player.subscribe(draw);
     drawRef.current = draw;
     return () => {
@@ -517,17 +613,42 @@ export default function MapView({
     };
   }, [run]);
 
+  // While the route is still computing, pulse outward from each point so the map is not frozen.
+  useEffect(() => {
+    const overlay = overlayRef.current;
+    if (!searching || !overlay || run) return;
+    const paint = (elapsedMs: number) => {
+      overlay.setProps({ layers: pulseLayers(markersDataRef.current, elapsedMs) });
+    };
+    if (motionDuration(1800) <= 0) {
+      paint(900);
+      return;
+    }
+    const started = performance.now();
+    let frame = requestAnimationFrame(function tick(now: number) {
+      paint(now - started);
+      frame = requestAnimationFrame(tick);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [searching, run]);
+
   // New labels: redraw the current frame (no refit, reveal keeps going).
   useEffect(() => {
     drawRef.current?.();
   }, [labelResult]);
 
+  const zoomInDisabled = useTeachableDisabled(zoomStop.max);
+  const zoomOutDisabled = useTeachableDisabled(zoomStop.min);
+  const locateDisabled = useTeachableDisabled(markers.length === 0);
+
   const layers = (
-    <BaseLayerControl
-      choice={choice}
-      hosted={layersHost != null}
-      onToggle={(key, on) => setChoice((c) => ({ ...c, [key]: on }))}
-    />
+    <CoachTarget id="layers">
+      <BaseLayerControl
+        choice={choice}
+        hosted={layersHost != null}
+        onToggle={(key, on) => setChoice((c) => ({ ...c, [key]: on }))}
+      />
+    </CoachTarget>
   );
   const locate = () => {
     const map = mapRef.current;
@@ -548,38 +669,44 @@ export default function MapView({
         </p>
       )}
       <div className="map-capsule">
-        <button
-          type="button"
-          aria-label="放大"
-          title="放大"
-          disabled={zoomStop.max}
-          onClick={() => mapRef.current?.zoomIn({ duration: motionDuration(ZOOM_MS) })}
-        >
-          <Plus aria-hidden />
-        </button>
-        <button
-          type="button"
-          aria-label="縮小"
-          title="縮小"
-          disabled={zoomStop.min}
-          onClick={() => mapRef.current?.zoomOut({ duration: motionDuration(ZOOM_MS) })}
-        >
-          <Minus aria-hidden />
-        </button>
-        {layersHost ? createPortal(layers, layersHost) : layers}
-        <button type="button" aria-label="對準標記" title="對準標記" disabled={markers.length === 0} onClick={locate}>
-          <Locate aria-hidden />
-        </button>
-        <div className="map-attrib">
+        <CoachTarget id="zoom">
           <button
             type="button"
-            className="map-capsule__info"
-            aria-label="地圖出處"
-            title="地圖出處"
-            aria-expanded={attribOpen}
-            aria-controls="map-attribution"
-            onClick={() => setAttribOpen((open) => !open)}
-          />
+            aria-label="放大"
+            title="放大"
+            disabled={zoomInDisabled}
+            onClick={() => mapRef.current?.zoomIn({ duration: motionDuration(ZOOM_MS) })}
+          >
+            <Plus aria-hidden />
+          </button>
+          <button
+            type="button"
+            aria-label="縮小"
+            title="縮小"
+            disabled={zoomOutDisabled}
+            onClick={() => mapRef.current?.zoomOut({ duration: motionDuration(ZOOM_MS) })}
+          >
+            <Minus aria-hidden />
+          </button>
+        </CoachTarget>
+        {layersHost ? createPortal(layers, layersHost) : layers}
+        <CoachTarget id="locate">
+          <button type="button" aria-label="對準標記" title="對準標記" disabled={locateDisabled} onClick={locate}>
+            <Locate aria-hidden />
+          </button>
+        </CoachTarget>
+        <div className="map-attrib">
+          <CoachTarget id="attrib">
+            <button
+              type="button"
+              className="map-capsule__info"
+              aria-label="地圖出處"
+              title="地圖出處"
+              aria-expanded={attribOpen}
+              aria-controls="map-attribution"
+              onClick={() => setAttribOpen((open) => !open)}
+            />
+          </CoachTarget>
           <div id="map-attribution" className="map-attrib__body" hidden={!attribOpen} ref={attribBodyRef} />
         </div>
       </div>

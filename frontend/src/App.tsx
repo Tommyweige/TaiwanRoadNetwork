@@ -20,6 +20,7 @@ import {
   fixedSummary,
   toFixedSolveRequest,
 } from "./components/destination";
+import NearbyPlacesPopup from "./components/NearbyPlacesPopup";
 import { DEFAULT_SPEED, formatKm, speedDurationMs, type Speed } from "./components/format";
 import { toFriendInputs, withFriendNames } from "./components/friends";
 import {
@@ -34,13 +35,14 @@ import type { SearchTarget } from "./components/search";
 import { initialSession, sessionReducer, type Mode } from "./components/session";
 import DesktopChrome from "./chrome/DesktopChrome";
 import PhoneChrome from "./chrome/PhoneChrome";
+import { CoachTarget, TeachingNote, TeachingProvider } from "./coach/Teaching";
 import { fitPadding } from "./chrome/fitPadding";
 import { graphStatusText, type ChromeModel } from "./chrome/model";
 import { prepareRun } from "./map/layers";
 import MapView, { type CameraRequest, type MapRun } from "./map/MapView";
 import { scrollBehavior } from "./map/motion";
 import { meetingTitle } from "./map/routeGeometry";
-import type { GraphStatus, Objective, RouteOk, SnapCheckResult, SolveOk, ViewBox } from "./types/api";
+import type { GraphStatus, MetroRoute, Objective, RouteOk, SnapCheckResult, SolveOk, ViewBox } from "./types/api";
 import "./styles.css";
 
 function objectiveLabel(objective: Objective): string {
@@ -68,6 +70,8 @@ function useIsPhone(): boolean {
 
 export default function App() {
   const isPhone = useIsPhone();
+  /** run_id whose 附近地點 popup the user closed. A later 集合點 has a new id, so the popup shows again. */
+  const [dismissedPlacesRun, setDismissedPlacesRun] = useState<string | null>(null);
   const [sheetSize, dispatchSheet] = useReducer(sheetReducer, "half");
   const [layersHost, setLayersHost] = useState<HTMLElement | null>(null);
   const [session, dispatch] = useReducer(sessionReducer<MapRun>, undefined, initialSession);
@@ -78,12 +82,15 @@ export default function App() {
   /** Current animation length, read when a run's Player is created (after the fetches). */
   const durationMsRef = useRef(speedDurationMs(DEFAULT_SPEED));
   const [graph, setGraph] = useState<GraphStatus | "unreachable" | null>(null);
+  const [metroRoutes, setMetroRoutes] = useState<MetroRoute[]>([]);
   /** Monotonic id of each run. A tab stores the one it is waiting on. */
   const counter = useRef(0);
   /** Monotonic id of each placement check, separate from the run counter. */
   const checkCounter = useRef(0);
   /** Camera planner request; seq makes a repeat of the same kind of event run again. */
   const [camera, setCamera] = useState<CameraRequest | null>(null);
+  const [drawingRoutes, setDrawingRoutes] = useState(false);
+  const [waitSeconds, setWaitSeconds] = useState(0);
   /** Note when a search pick was moved onto a nearby road. */
   const [searchNote, setSearchNote] = useState<string | null>(null);
   const viewboxRef = useRef<(() => ViewBox | null) | null>(null);
@@ -100,6 +107,22 @@ export default function App() {
   const notice = active.notice;
   const error = active.error;
   const solving = active.solving;
+  useEffect(() => {
+    if (!solving) {
+      setWaitSeconds(0);
+      return;
+    }
+    const started = performance.now();
+    const id = window.setInterval(() => {
+      setWaitSeconds(Math.floor((performance.now() - started) / 1000));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [solving]);
+  const waitMessage = !solving
+    ? null
+    : waitSeconds >= 1
+      ? `正在計算最短路徑…已等待 ${waitSeconds} 秒`
+      : "正在計算最短路徑…";
   const run = active.run;
   const routeResult = active.routeResult;
   const lastRemoved =
@@ -112,6 +135,21 @@ export default function App() {
       .then((api) => api.graphStatus())
       .then(setGraph)
       .catch(() => setGraph("unreachable"));
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    getApi()
+      .then((api) => api.metroRoutes())
+      .then((routes) => {
+        if (alive) setMetroRoutes(routes);
+      })
+      .catch(() => {
+        if (alive) setMetroRoutes([]);
+      });
+    return () => {
+      alive = false;
+    };
   }, []);
 
   const onMode = (m: Mode) => {
@@ -257,6 +295,7 @@ export default function App() {
   const beginRun = (tab: Mode): number => {
     const token = ++counter.current;
     dispatch({ type: "runStarted", tab, token });
+    setCamera((prev) => ({ event: "compute-started", seq: (prev?.seq ?? 0) + 1 }));
     return token;
   };
 
@@ -276,14 +315,15 @@ export default function App() {
     const [roads, playback] = await Promise.all([api.roads(result.run_id), api.playback(result.run_id)]);
     if (sessionRef.current[tab].token !== token) return;
     const player = new Player(playback, durationMsRef.current);
+    // The route is ready: draw it at once. 重播 is what plays the search trace.
+    player.skipToEnd();
     dispatch({
       type: "runSucceeded",
       tab,
       token,
-      run: { result, prepared: prepareRun(roads, playback), player, endLabel },
+      run: { result, prepared: prepareRun(roads, playback, result.region_bbox), player, endLabel },
       routeResult: routeOk,
     });
-    player.play(performance.now());
   };
 
   const onRunError = (tab: Mode, token: number, e: unknown) => {
@@ -382,6 +422,15 @@ export default function App() {
   );
 
   const finished = run?.player.status === "finished";
+  const placesPopupOpen =
+    mode === "meeting" &&
+    finished === true &&
+    shownResult !== null &&
+    !active.stale &&
+    dismissedPlacesRun !== shownResult.run_id;
+  const dismissPlacesPopup = useCallback(() => {
+    if (shownResult) setDismissedPlacesRun(shownResult.run_id);
+  }, [shownResult]);
 
   // On phones, bring the sheet to half once per run when its result appears, so the route draw-on is visible.
   const collapsedForRun = useRef<MapRun | null>(null);
@@ -502,6 +551,8 @@ export default function App() {
     onRoute: () => void onRoute(),
     showOneMoreHint: mode === "meeting" && friends.length === 1,
     onSkipToEnd: () => resultRef.current?.scrollIntoView({ block: "start", behavior: scrollBehavior() }),
+    drawingRoutes,
+    waitMessage,
     summary,
     sheetSize,
     onSheet: dispatchSheet,
@@ -509,24 +560,35 @@ export default function App() {
 
 
   return (
-    <div className="app">
-      <MapView
-        markers={isRoute ? routeMarkers : isFixed ? fixedMarkers : friends}
-        run={run}
-        onMapClick={isRoute ? onPlaceEndpoint : isFixed ? onFixedMapClick : onAddFriend}
-        onMoveMarker={isRoute ? onMoveEndpoint : isFixed ? onFixedMove : onMoveFriend}
-        fitPadding={fitPadding(isPhone, sheetSize, window.innerHeight)}
-        layersHost={isPhone ? layersHost : null}
-        labelResult={shownResult ?? undefined}
-        camera={camera}
-        viewboxRef={viewboxRef}
-        markerWarnings={warnings}
-        pending={active.pending}
-        pendingLabel={pendingLabel}
-        onConfirmPending={() => dispatch({ type: "confirmPending" })}
-        onCancelPending={() => dispatch({ type: "cancelPending" })}
-      />
-      {isPhone ? <PhoneChrome model={model} onLayersHost={setLayersHost} /> : <DesktopChrome model={model} />}
-    </div>
+    <TeachingProvider>
+      <div className="app">
+        <CoachTarget id="map">
+          <MapView
+            markers={isRoute ? routeMarkers : isFixed ? fixedMarkers : friends}
+            run={run}
+            onMapClick={isRoute ? onPlaceEndpoint : isFixed ? onFixedMapClick : onAddFriend}
+            onMoveMarker={isRoute ? onMoveEndpoint : isFixed ? onFixedMove : onMoveFriend}
+            fitPadding={fitPadding(isPhone, sheetSize, window.innerHeight)}
+            layersHost={isPhone ? layersHost : null}
+            labelResult={shownResult ?? undefined}
+            camera={camera}
+            searching={solving}
+            onDrawingRoutes={setDrawingRoutes}
+            viewboxRef={viewboxRef}
+            markerWarnings={warnings}
+            metroRoutes={metroRoutes}
+            pending={active.pending}
+            pendingLabel={pendingLabel}
+            onConfirmPending={() => dispatch({ type: "confirmPending" })}
+            onCancelPending={() => dispatch({ type: "cancelPending" })}
+          />
+        </CoachTarget>
+        {isPhone ? <PhoneChrome model={model} onLayersHost={setLayersHost} /> : <DesktopChrome model={model} />}
+        <TeachingNote />
+        {placesPopupOpen && shownResult && (
+          <NearbyPlacesPopup places={shownResult.nearby_places} onClose={dismissPlacesPopup} />
+        )}
+      </div>
+    </TeachingProvider>
   );
 }

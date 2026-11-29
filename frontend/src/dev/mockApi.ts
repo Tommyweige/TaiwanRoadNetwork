@@ -10,6 +10,7 @@
  *   (those inside the viewbox when any are there). A typed query is a case-insensitive
  *   name match, ranked by prefix, then 景點, then distance, at most 8.
  * - snapCheck(): nearest grid node; farther than 2 km is off the network, within 300 m is ok.
+ * - metroRoutes(): one short 文湖線 segment in that line's published color (#b57a25).
  */
 import type { Api } from "../api/client";
 import { toPlayback, toRoads } from "../api/convert";
@@ -18,6 +19,7 @@ import type {
   FriendPlaybackJson,
   GeocodeResult,
   GraphStatus,
+  MetroRoute,
   PlaceSuggestion,
   PlaybackJson,
   RoadsJson,
@@ -467,12 +469,33 @@ async function snapCheck(points: SnapCheckPoint[]): Promise<SnapCheckResult[]> {
   });
 }
 
+/** 文湖線 color published by 臺北捷運公司 (LineColor #b57a25), on a short segment of the mock grid. */
+async function metroRoutes(): Promise<MetroRoute[]> {
+  await delay(30);
+  return [
+    {
+      id: "TRTC-BR",
+      system: "臺北捷運",
+      line_id: "BR",
+      name: "文湖線",
+      color: "#b57a25",
+      paths: [
+        [
+          [ORIGIN_LON, ORIGIN_LAT],
+          [ORIGIN_LON + STEP * 4, ORIGIN_LAT + STEP * 2],
+        ],
+      ],
+    },
+  ];
+}
+
 export const mockApi: Api = {
   solve,
   route,
   geocode,
   suggest,
   snapCheck,
+  metroRoutes,
   async roads() {
     await delay(100);
     return toRoads(roadsJson());

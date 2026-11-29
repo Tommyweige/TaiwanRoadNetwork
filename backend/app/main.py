@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field, field_validator, model_validator
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
 
-from app import coverage
+from app import coverage, metro
 from app.geocode import Geocoder, GeocodeUnavailable
 from app.service import (
     DATA_SOURCE,
@@ -263,6 +263,19 @@ class PlaceSuggestResponse(BaseModel):
     suggestions: list[PlaceSuggestion]
 
 
+class MetroRouteOut(BaseModel):
+    id: str
+    system: str
+    line_id: str
+    name: str
+    color: str
+    paths: list[list[list[float]]]
+
+
+class MetroRoutesResponse(BaseModel):
+    routes: list[MetroRouteOut]
+
+
 # --- dependencies -------------------------------------------------------------------
 
 
@@ -293,6 +306,12 @@ def _not_found(exc: RunNotFoundError) -> HTTPException:
 @app.get("/api/health", response_model=Health)
 def health() -> Health:
     return Health(ok=True)
+
+
+@app.get("/api/metro/routes", response_model=MetroRoutesResponse)
+def metro_routes() -> MetroRoutesResponse:
+    """捷運 routes drawn on the map, each in its operator's published line color."""
+    return MetroRoutesResponse(routes=metro.metro_routes())
 
 
 @app.get("/api/graph/status", response_model=GraphStatus)

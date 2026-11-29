@@ -1,30 +1,73 @@
+import { useEffect, useState } from "react";
 import type { Player } from "../animation/player";
+import { useTeachableDisabled } from "../coach/Teaching";
 
 const TOGGLE_LABEL = { idle: "▶ 播放", playing: "❚❚ 暫停", paused: "▶ 繼續", finished: "▶ 播放" } as const;
+
+type StepMode = "node" | "segment";
+
+function moveStep(player: Player, mode: StepMode, direction: 1 | -1): void {
+  if (mode === "node") player.stepNode(direction);
+  else if (direction > 0) player.stepForward();
+  else player.stepBackward();
+}
+
+function ignoresPlaybackKey(target: EventTarget | null, key: string): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable) return true;
+  return tag === "BUTTON" && (key === " " || key === "Spacebar");
+}
 
 export default function PlaybackControls({
   player,
   onSkipToEnd,
+  drawingRoutes = false,
 }: {
   player: Player;
   onSkipToEnd?: () => void;
+  /** The search has finished and the routes are still being drawn. */
+  drawingRoutes?: boolean;
 }) {
+  const skipDisabled = useTeachableDisabled(player.status === "finished");
+  const [mode, setMode] = useState<StepMode>("node");
   const toggle = () => {
     const now = performance.now();
     if (player.status === "playing") player.pause(now);
     else player.play(now);
   };
-  const pct = Math.round(player.progress * 1000) / 10;
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (ignoresPlaybackKey(event.target, event.key)) return;
+      if (event.key === " " || event.key === "Spacebar") {
+        event.preventDefault();
+        const now = performance.now();
+        if (player.status === "playing") player.pause(now);
+        else player.play(now);
+      } else if (event.key === "ArrowRight") {
+        event.preventDefault();
+        moveStep(player, mode, 1);
+      } else if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        moveStep(player, mode, -1);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [player, mode]);
+
+  const stepLabel = `第 ${player.timelineStep().toLocaleString()}／${player.timelineSteps().toLocaleString()} 步`;
   return (
     <div className="playback">
       <div className="buttons">
         <button type="button" className="primary" onClick={toggle}>
           {TOGGLE_LABEL[player.status]}
         </button>
-        <button type="button" className="icon" aria-label="上一步" title="上一步" onClick={() => player.stepBackward()}>
+        <button type="button" className="icon" aria-label="上一步" title="上一步" onClick={() => moveStep(player, mode, -1)}>
           ‹
         </button>
-        <button type="button" className="icon" aria-label="下一步" title="下一步" onClick={() => player.stepForward()}>
+        <button type="button" className="icon" aria-label="下一步" title="下一步" onClick={() => moveStep(player, mode, 1)}>
           ›
         </button>
         <button type="button" onClick={() => player.restart(performance.now())}>
@@ -32,7 +75,7 @@ export default function PlaybackControls({
         </button>
         <button
           type="button"
-          disabled={player.status === "finished"}
+          disabled={skipDisabled}
           onClick={() => {
             player.skipToEnd();
             onSkipToEnd?.();
@@ -41,16 +84,36 @@ export default function PlaybackControls({
           看結果
         </button>
       </div>
-      <div
-        className="progress"
-        role="progressbar"
-        aria-label="播放進度"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={pct}
-      >
-        <div className="bar" style={{ width: `${pct}%` }} />
+      <div className="toggle" role="radiogroup" aria-label="步長">
+        <button type="button" role="radio" aria-checked={mode === "node"} className={mode === "node" ? "on" : ""} onClick={() => setMode("node")}>
+          逐路口
+        </button>
+        <button
+          type="button"
+          role="radio"
+          aria-checked={mode === "segment"}
+          className={mode === "segment" ? "on" : ""}
+          onClick={() => setMode("segment")}
+        >
+          一段
+        </button>
       </div>
+      <p className="step-count">{stepLabel}</p>
+      <input
+        type="range"
+        className="progress"
+        aria-label="播放進度"
+        min={0}
+        max={1000}
+        step={1}
+        value={Math.round(player.progress * 1000)}
+        onChange={(event) => player.seek(Number(event.target.value) / 1000)}
+      />
+      {drawingRoutes && (
+        <p className="hint" role="status">
+          正在畫路線…
+        </p>
+      )}
     </div>
   );
 }
