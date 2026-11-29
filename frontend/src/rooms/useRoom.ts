@@ -14,6 +14,7 @@ import { onTaiwanIsland } from "../map/island";
 import {
   ROOM_CODE_MESSAGE,
   ROOM_DISCONNECTED,
+  ROOM_RECONNECTING,
   ROOM_SERVER_DOWN,
   normalizeRoomCode,
   roomSocketUrl,
@@ -34,6 +35,10 @@ export interface RoomPanelModel {
   /** Bumped when chrome asks to expand the room form. */
   openNonce: number;
   roomExpired: boolean;
+  /** The socket dropped and we are rejoining the same seat. Friends and results stay. */
+  reconnecting: boolean;
+  /** Shown while `reconnecting`. */
+  reconnectMessage: string | null;
   onStartNewRoom: () => void;
   onCreate: (name: string, password: string) => void;
   onJoin: (code: string, password: string, name: string) => void;
@@ -51,6 +56,11 @@ export interface RoomApi {
   renameIfSelf: (id: string, name: string) => void;
 }
 
+/** Waits before each rejoin after an unexpected drop: about 30 s in total. */
+export const ROOM_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 8000, 8000] as const;
+/** A rejoin that has not answered by then counts as failed. */
+export const ROOM_ATTEMPT_TIMEOUT_MS = 8000;
+
 /**
  * Opens the room socket only when someone creates or joins.
  * Not being in a room leaves the single-player meeting flow untouched.
@@ -67,6 +77,7 @@ export function useRoom<R>(
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [openNonce, setOpenNonce] = useState(0);
+  const [reconnecting, setReconnecting] = useState(false);
   const dispatchRef = useRef(dispatch);
   dispatchRef.current = dispatch;
   const selfIdRef = useRef(selfId);
@@ -77,6 +88,23 @@ export function useRoom<R>(
   const generation = useRef(0);
   const autoJoinDone = useRef(false);
   const pendingCreds = useRef<{ password: string; name: string } | null>(null);
+  /** Next index into ROOM_RETRY_DELAYS_MS, or null when not reconnecting. */
+  const retryIndex = useRef<number | null>(null);
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const attemptTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearTimers = useCallback(() => {
+    if (retryTimer.current !== null) clearTimeout(retryTimer.current);
+    if (attemptTimer.current !== null) clearTimeout(attemptTimer.current);
+    retryTimer.current = null;
+    attemptTimer.current = null;
+  }, []);
+
+  const stopRetrying = useCallback(() => {
+    clearTimers();
+    retryIndex.current = null;
+    setReconnecting(false);
+  }, [clearTimers]);
 
   const rememberSelfPoint = useCallback((lng: number, lat: number) => {
     const tab = loadRoomTab();
@@ -96,6 +124,7 @@ export function useRoom<R>(
       hello.lng = tab.lng;
       hello.lat = tab.lat;
     }
+    if (tab?.code === code && tab.resume !== undefined) hello.resume = tab.resume;
     return hello;
   }, []);
 
@@ -108,10 +137,13 @@ export function useRoom<R>(
   useEffect(() => {
     return () => {
       generation.current += 1;
+      clearTimers();
       connRef.current?.close();
       connRef.current = null;
+      // StrictMode remounts in dev: let the /r/<code> auto-join run again.
+      autoJoinDone.current = false;
     };
-  }, []);
+  }, [clearTimers]);
 
   const onGoHome = useCallback(() => {
     setLinkError(null);
@@ -128,8 +160,30 @@ export function useRoom<R>(
     setOpenNonce((value) => value + 1);
   }, []);
 
-  const begin = useCallback((hello: (conn: RoomConnection) => void) => {
+  /** Out of retries, or the room said no: back to playing alone. */
+  const giveUp = useCallback(
+    (message: string) => {
+      stopRetrying();
+      connRef.current = null;
+      selfIdRef.current = null;
+      dispatchRef.current({ type: "roomLeft" });
+      setError(message);
+      setConnecting(false);
+      pushHomePath();
+    },
+    [stopRetrying],
+  );
+
+  // Assigned below; begin() and the retry loop call each other.
+  const scheduleRetryRef = useRef<() => void>(() => {});
+
+  const begin = useCallback((hello: (conn: RoomConnection) => void, resuming = false) => {
     const current = ++generation.current;
+    clearTimers();
+    if (!resuming) {
+      retryIndex.current = null;
+      setReconnecting(false);
+    }
     setConnecting(true);
     setError(null);
     connRef.current?.close();
@@ -137,16 +191,27 @@ export function useRoom<R>(
     try {
       socket = new WebSocket(roomSocketUrl(window.location));
     } catch {
+      if (resuming) {
+        scheduleRetryRef.current();
+        return;
+      }
       setConnecting(false);
       setError(ROOM_SERVER_DOWN);
       return;
     }
     let failed = false;
     let leftOnPurpose = false;
+    let answered = false;
     const conn = new RoomConnection(socket, {
       onRoom: (message) => {
         if (current !== generation.current) return;
+        answered = true;
+        if (attemptTimer.current !== null) clearTimeout(attemptTimer.current);
+        attemptTimer.current = null;
+        const sameSeat = selfIdRef.current === message.selfId;
         selfIdRef.current = message.selfId;
+        retryIndex.current = null;
+        setReconnecting(false);
         setConnecting(false);
         setError(null);
         setLinkError(null);
@@ -158,9 +223,15 @@ export function useRoom<R>(
           password: creds?.password ?? "",
           name: creds?.name ?? "",
           ...(self !== undefined && self.placed !== false ? { lng: self.lng, lat: self.lat } : prior?.lng !== undefined ? { lng: prior.lng, lat: prior.lat } : {}),
+          ...(message.resume !== undefined ? { resume: message.resume } : {}),
         });
         pendingCreds.current = null;
         pushRoomPath(message.code);
+        if (resuming && sameSeat) {
+          // Same seat back: keep the meeting run and this browser's pin.
+          dispatchRef.current({ type: "roomFriends", friends: message.friends });
+          return;
+        }
         dispatchRef.current({
           type: "roomEntered",
           code: message.code,
@@ -179,6 +250,13 @@ export function useRoom<R>(
       },
       onError: (message) => {
         if (current !== generation.current) return;
+        if (resuming && !answered) {
+          // The room is gone, the password changed, or it is full.
+          failed = true;
+          conn.close();
+          giveUp(message);
+          return;
+        }
         failed = true;
         setError(message);
         if (selfIdRef.current === null) {
@@ -203,19 +281,66 @@ export function useRoom<R>(
           return;
         }
         if (selfIdRef.current !== null) {
-          selfIdRef.current = null;
-          dispatchRef.current({ type: "roomLeft" });
-          setError(ROOM_DISCONNECTED);
-          pushHomePath();
-        } else {
-          setError(ROOM_SERVER_DOWN);
+          // Not on purpose: keep friends and results, rejoin the same seat.
+          if (!resuming || answered) retryIndex.current = 0;
+          scheduleRetryRef.current();
+          return;
         }
+        setError(ROOM_SERVER_DOWN);
         setConnecting(false);
       },
     });
     connRef.current = conn;
+    if (resuming) {
+      attemptTimer.current = setTimeout(() => {
+        attemptTimer.current = null;
+        if (current === generation.current && !answered) conn.close();
+      }, ROOM_ATTEMPT_TIMEOUT_MS);
+    }
     hello(conn);
-  }, [rememberSelfPoint]);
+  }, [clearTimers, giveUp, rememberSelfPoint]);
+
+  const attemptResume = useCallback(() => {
+    retryTimer.current = null;
+    const tab = loadRoomTab();
+    if (tab === null) {
+      giveUp(ROOM_DISCONNECTED);
+      return;
+    }
+    pendingCreds.current = { password: tab.password, name: tab.name };
+    begin((conn) => conn.join(joinHello(tab.code, tab.name, tab.password)), true);
+  }, [begin, giveUp, joinHello]);
+
+  useEffect(() => {
+    scheduleRetryRef.current = () => {
+      const index = retryIndex.current ?? 0;
+      if (index >= ROOM_RETRY_DELAYS_MS.length) {
+        giveUp(ROOM_DISCONNECTED);
+        return;
+      }
+      retryIndex.current = index + 1;
+      connRef.current = null;
+      setReconnecting(true);
+      setConnecting(false);
+      clearTimers();
+      retryTimer.current = setTimeout(attemptResume, ROOM_RETRY_DELAYS_MS[index]);
+    };
+  }, [attemptResume, clearTimers, giveUp]);
+
+  // Phones: back online or back in front, retry now instead of waiting out the backoff.
+  useEffect(() => {
+    const now = () => {
+      if (retryTimer.current === null || document.visibilityState === "hidden") return;
+      clearTimeout(retryTimer.current);
+      attemptResume();
+    };
+    window.addEventListener("online", now);
+    document.addEventListener("visibilitychange", now);
+    return () => {
+      window.removeEventListener("online", now);
+      document.removeEventListener("visibilitychange", now);
+    };
+  }, [attemptResume]);
 
   const onCreate = useCallback(
     (name: string, password: string) => {
@@ -239,6 +364,7 @@ export function useRoom<R>(
         ...(prior?.code === normalized && prior.lng !== undefined && prior.lat !== undefined
           ? { lng: prior.lng, lat: prior.lat }
           : {}),
+        ...(prior?.code === normalized && prior.resume !== undefined ? { resume: prior.resume } : {}),
       });
       pushRoomPath(normalized);
       begin((conn) => conn.join(joinHello(normalized, name, password)));
@@ -248,16 +374,21 @@ export function useRoom<R>(
 
   const onLeave = useCallback(() => {
     const conn = connRef.current;
+    const wasReconnecting = retryIndex.current !== null;
+    stopRetrying();
     clearRoomTab();
     pushHomePath();
-    if (conn === null) {
+    if (conn === null || wasReconnecting) {
+      generation.current += 1;
+      conn?.close();
+      connRef.current = null;
       selfIdRef.current = null;
       dispatchRef.current({ type: "roomLeft" });
       setConnecting(false);
       return;
     }
     conn.leave();
-  }, []);
+  }, [stopRetrying]);
 
   const onCopy = useCallback(async (url: string) => {
     try {
@@ -321,6 +452,8 @@ export function useRoom<R>(
       needsHomeLink,
       openNonce,
       roomExpired,
+      reconnecting,
+      reconnectMessage: reconnecting ? ROOM_RECONNECTING : null,
       onStartNewRoom,
       onCreate,
       onJoin,

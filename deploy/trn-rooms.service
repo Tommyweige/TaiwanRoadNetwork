@@ -1,0 +1,18 @@
+[Unit]
+Description=TaiwanRoadNetwork rooms server (port 8001)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=trn
+Group=trn
+WorkingDirectory=/srv/trn/app
+Environment=PYTHONUTF8=1
+ExecStart=/srv/trn/app/backend/.venv/bin/python -m uvicorn app.rooms:app --app-dir backend --host 127.0.0.1 --port 8001 --proxy-headers --ws-ping-interval 25 --ws-ping-timeout 60
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

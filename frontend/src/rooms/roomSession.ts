@@ -9,6 +9,8 @@ export interface RoomTabState {
   /** Last known self position in this room (survives refresh). */
   lng?: number;
   lat?: number;
+  /** Seat token from the room program, so a refresh or reconnect is not a new friend. */
+  resume?: string;
 }
 
 export function loadRoomTab(): RoomTabState | null {
@@ -21,6 +23,7 @@ export function loadRoomTab(): RoomTabState | null {
     }
     if (parsed.lng !== undefined && (typeof parsed.lng !== "number" || !Number.isFinite(parsed.lng))) return null;
     if (parsed.lat !== undefined && (typeof parsed.lat !== "number" || !Number.isFinite(parsed.lat))) return null;
+    if (parsed.resume !== undefined && typeof parsed.resume !== "string") return null;
     return parsed;
   } catch {
     return null;

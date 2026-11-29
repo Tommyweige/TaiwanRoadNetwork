@@ -6,11 +6,12 @@ export const ROOM_MOVE_INTERVAL_MS = 50;
 
 export const ROOM_SERVER_DOWN = "房間伺服器沒有啟動。沒有加入房間時，還是可以自己放朋友。";
 export const ROOM_DISCONNECTED = "和房間的連線中斷了。沒有加入房間時，還是可以自己放朋友。";
+export const ROOM_RECONNECTING = "重新連線中…";
 export const ROOM_CODE_MESSAGE = "房間代碼要 4 位數字";
 export const MSG_NO_ROOM = "沒有這個房間";
 
 export type ServerMessage =
-  | { op: "room"; code: string; selfId: string; friends: Friend[] }
+  | { op: "room"; code: string; selfId: string; friends: Friend[]; resume?: string }
   | { op: "friends"; friends: Friend[] }
   | { op: "error"; message: string }
   | { op: "left" };
@@ -20,6 +21,8 @@ export interface RoomHello {
   password: string;
   lng?: number;
   lat?: number;
+  /** Secret from an earlier `room` reply. Takes the same seat back after a drop or refresh. */
+  resume?: string;
 }
 
 /** Same-origin socket. The dev server forwards `/rooms` to the room program on port 8001. */
@@ -77,7 +80,11 @@ export function parseServerMessage(value: unknown): ServerMessage | null {
     if (typeof message.code !== "string" || normalizeRoomCode(message.code) === null) return null;
     if (typeof message.self_id !== "string" || message.self_id.length === 0) return null;
     if (!friends.some((friend) => friend.id === message.self_id)) return null;
-    return { op: "room", code: message.code, selfId: message.self_id, friends };
+    const room: Extract<ServerMessage, { op: "room" }> = { op: "room", code: message.code, selfId: message.self_id, friends };
+    if (typeof message.resume === "string" && message.resume.length > 0 && message.resume.length <= 64) {
+      room.resume = message.resume;
+    }
+    return room;
   }
   return null;
 }

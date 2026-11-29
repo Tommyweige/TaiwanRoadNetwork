@@ -206,8 +206,102 @@ def test_leave_and_disconnect_remove_only_that_friend():
     run(hub.handle(guest, {"op": "leave"}))
     assert guest.sent[-1] == {"op": "left"}
     assert [friend["name"] for friend in host.sent[-1]["friends"]] == ["小明"]
-    run(hub.disconnect(host))
+    run(hub.handle(host, {"op": "leave"}))
     assert opened["code"] not in hub.rooms
+
+
+def test_dropped_socket_keeps_its_seat_until_the_grace_period_ends():
+    clock = {"t": 0.0}
+    hub = RoomHub(now=lambda: clock["t"], grace_s=60)
+    host = FakeWS()
+    opened = _create(hub, host)
+    guest = FakeWS()
+    run(hub.handle(guest, {"op": "join", "code": opened["code"], "name": "小華", "lng": 121.5, "lat": 25.0}))
+    run(hub.disconnect(host))
+    assert opened["code"] in hub.rooms
+    clock["t"] = 59
+    run(hub.reap())
+    assert len(hub.rooms[opened["code"]].members) == 2
+    clock["t"] = 61
+    run(hub.reap())
+    assert [friend["name"] for friend in guest.sent[-1]["friends"]] == ["小華"]
+    run(hub.disconnect(guest))
+    clock["t"] = 200
+    run(hub.reap())
+    assert opened["code"] not in hub.rooms
+
+
+def test_resume_token_takes_back_the_same_seat():
+    clock = {"t": 0.0}
+    hub = RoomHub(now=lambda: clock["t"])
+    host = FakeWS()
+    opened = _create(hub, host, password="pw")
+    assert isinstance(opened["resume"], str) and len(opened["resume"]) >= 16
+    guest = FakeWS()
+    run(hub.handle(guest, {"op": "join", "code": opened["code"], "name": "小華", "password": "pw"}))
+    assert "resume" not in host.sent[-1]
+    assert all("resume" not in friend for friend in host.sent[-1]["friends"])
+    run(hub.disconnect(host))
+    clock["t"] = 30
+    again = FakeWS()
+    run(
+        hub.handle(
+            again,
+            {"op": "join", "code": opened["code"], "password": "pw", "resume": opened["resume"], "lng": 121.6, "lat": 25.05},
+        )
+    )
+    back = again.sent[-1]
+    assert back["op"] == "room"
+    assert back["self_id"] == opened["self_id"]
+    assert back["resume"] == opened["resume"]
+    assert len(back["friends"]) == 2
+    me = next(friend for friend in back["friends"] if friend["id"] == opened["self_id"])
+    assert (me["slot"], me["name"], me["lng"], me["lat"]) == (0, "小明", 121.6, 25.05)
+    # The resumed socket moves the same pin, and the old one is no longer bound.
+    run(hub.handle(again, {"op": "move", "lng": 121.7, "lat": 25.1}))
+    assert guest.sent[-1]["friends"][0]["lng"] == 121.7
+    clock["t"] = 500
+    run(hub.reap())
+    assert len(hub.rooms[opened["code"]].members) == 2
+
+
+def test_resume_before_the_server_noticed_the_drop_does_not_add_a_friend():
+    hub = RoomHub()
+    host = FakeWS()
+    opened = _create(hub, host)
+    again = FakeWS()
+    run(hub.handle(again, {"op": "join", "code": opened["code"], "resume": opened["resume"]}))
+    assert again.sent[-1]["self_id"] == opened["self_id"]
+    # The stale socket's late disconnect must not free the resumed seat.
+    run(hub.disconnect(host))
+    assert len(hub.rooms[opened["code"]].members) == 1
+    assert hub.rooms[opened["code"]].members[opened["self_id"]].away_since is None
+
+
+def test_wrong_resume_token_is_a_normal_join_and_password_still_applies():
+    hub = RoomHub()
+    host = FakeWS()
+    opened = _create(hub, host, password="pw")
+    thief = FakeWS()
+    run(hub.handle(thief, {"op": "join", "code": opened["code"], "resume": opened["resume"], "password": "nope"}))
+    assert thief.sent[-1]["message"] == MSG_PASSWORD
+    other = FakeWS()
+    run(hub.handle(other, {"op": "join", "code": opened["code"], "resume": "guess", "password": "pw"}))
+    assert other.sent[-1]["self_id"] != opened["self_id"]
+    assert len(other.sent[-1]["friends"]) == 2
+
+
+def test_resume_into_a_full_room_still_works():
+    hub = RoomHub()
+    host = FakeWS()
+    opened = _create(hub, host)
+    for _ in range(9):
+        run(hub.handle(FakeWS(), {"op": "join", "code": opened["code"]}))
+    run(hub.disconnect(host))
+    again = FakeWS()
+    run(hub.handle(again, {"op": "join", "code": opened["code"], "resume": opened["resume"]}))
+    assert again.sent[-1]["op"] == "room"
+    assert len(again.sent[-1]["friends"]) == 10
 
 
 def test_second_create_on_the_same_connection_is_rejected():
@@ -264,3 +358,15 @@ def test_oversized_and_invalid_text_are_rejected_on_the_socket():
         assert ws.receive_json()["message"] == MSG_TOO_BIG
         ws.send_text("not-json")
         assert ws.receive_json()["message"] == MSG_BAD
+
+
+def test_socket_reconnect_with_resume_keeps_one_friend():
+    with TestClient(app) as client:
+        with client.websocket_connect("/rooms/ws") as host:
+            host.send_json({"op": "create", "name": "小明", "lng": 121.5, "lat": 25.0})
+            opened = host.receive_json()
+        with client.websocket_connect("/rooms/ws") as again:
+            again.send_json({"op": "join", "code": opened["code"], "resume": opened["resume"]})
+            back = again.receive_json()
+            assert back["self_id"] == opened["self_id"]
+            assert [friend["name"] for friend in back["friends"]] == ["小明"]

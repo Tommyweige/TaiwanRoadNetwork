@@ -5,6 +5,9 @@ Start::
     python -m uvicorn app.rooms:app --app-dir backend --port 8001
 
 Rooms live only in this process. There is no account and no cloud store.
+A dropped socket keeps its seat for ``RESUME_GRACE_S`` seconds. Joining
+again with the secret ``resume`` token from the ``room`` reply takes the
+same seat back, so a reconnect or a page refresh is not a new friend.
 A blank password means anyone with the 4-digit code can join. Each
 connection can move only its own friend pin. The road network and the
 meeting-point search stay on the existing backend (port 8000).
@@ -12,6 +15,8 @@ meeting-point search stay on the existing backend (port 8000).
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import hashlib
 import hmac
 import json
@@ -47,6 +52,9 @@ NAME_MAX = 20
 PASSWORD_MAX = 64
 MAX_MESSAGE_CHARS = 4096
 ROOM_TTL_S = 12 * 60 * 60
+# Longer than the browser's ~30 s retry window.
+RESUME_GRACE_S = 60.0
+REAP_EVERY_S = 5.0
 
 # About a few hundred metres, so pins that join on the same view do not stack.
 _OFFSETS: tuple[tuple[float, float], ...] = (
@@ -153,6 +161,10 @@ class Member:
     lat: float
     placed: bool
     ws: Any
+    # Secret. Only the member's own socket ever sees it.
+    resume: str = ""
+    # When the socket dropped without "leave". None while connected.
+    away_since: float | None = None
 
 
 @dataclass
@@ -186,11 +198,13 @@ class RoomHub:
         self,
         now: Callable[[], float] = time.monotonic,
         ttl_s: float = ROOM_TTL_S,
+        grace_s: float = RESUME_GRACE_S,
     ) -> None:
         self.rooms: dict[str, Room] = {}
         self.socket_room: dict[int, str] = {}
         self.now = now
         self.ttl_s = ttl_s
+        self.grace_s = grace_s
         self._closing: set[int] = set()
 
     def sweep(self) -> None:
@@ -198,7 +212,26 @@ class RoomHub:
         for code in expired:
             room = self.rooms.pop(code)
             for member in room.members.values():
-                self.socket_room.pop(id(member.ws), None)
+                if member.ws is not None:
+                    self.socket_room.pop(id(member.ws), None)
+
+    async def reap(self) -> None:
+        """Drop seats whose socket has been gone longer than the grace period."""
+        now = self.now()
+        for code, room in list(self.rooms.items()):
+            gone = [
+                member_id
+                for member_id, member in room.members.items()
+                if member.away_since is not None and now - member.away_since > self.grace_s
+            ]
+            if not gone:
+                continue
+            for member_id in gone:
+                room.members.pop(member_id, None)
+            if not room.members:
+                self.rooms.pop(code, None)
+                continue
+            await self._broadcast(room, {"op": "friends", "friends": public_friends(room)})
 
     def _new_code(self) -> str | None:
         if len(self.rooms) >= 10000:
@@ -234,7 +267,7 @@ class RoomHub:
     async def _broadcast(self, room: Room, payload: dict[str, Any], exclude: Any = None) -> None:
         dead: list[Any] = []
         for member in list(room.members.values()):
-            if member.ws is exclude:
+            if member.ws is None or member.ws is exclude:
                 continue
             try:
                 await member.ws.send_json(payload)
@@ -270,6 +303,7 @@ class RoomHub:
             lat=lat,
             placed=placed,
             ws=ws,
+            resume=secrets.token_urlsafe(16),
         )
         room.members[member.member_id] = member
         room.by_ws[id(ws)] = member.member_id
@@ -277,11 +311,45 @@ class RoomHub:
         room.touched = self.now()
         return member
 
+    def _resumable(self, room: Room, token: object) -> Member | None:
+        if not isinstance(token, str) or token == "" or len(token) > 64:
+            return None
+        for member in room.members.values():
+            if hmac.compare_digest(member.resume.encode(), token.encode()):
+                return member
+        return None
+
+    def _rebind(self, room: Room, member: Member, ws: Any, point: tuple[float, float] | None) -> None:
+        old = member.ws
+        if old is not None and old is not ws:
+            # The browser noticed the drop before the server did. Its late
+            # disconnect then finds nothing to remove.
+            room.by_ws.pop(id(old), None)
+            self.socket_room.pop(id(old), None)
+        member.ws = ws
+        member.away_since = None
+        if point is not None:
+            member.lng, member.lat = point
+            member.placed = True
+        room.by_ws[id(ws)] = member.member_id
+        self.socket_room[id(ws)] = room.code
+        room.touched = self.now()
+
+    def _room_reply(self, room: Room, member: Member) -> dict[str, Any]:
+        return {
+            "op": "room",
+            "code": room.code,
+            "self_id": member.member_id,
+            "resume": member.resume,
+            "friends": public_friends(room),
+        }
+
     async def create(self, ws: Any, msg: dict[str, Any]) -> None:
         if id(ws) in self.socket_room:
             await self._send(ws, {"op": "error", "message": MSG_IN_ROOM})
             return
         self.sweep()
+        await self.reap()
         password = clean_password(msg.get("password", ""))
         if password is None:
             await self._send(ws, {"op": "error", "message": MSG_PASSWORD_LONG})
@@ -297,21 +365,14 @@ class RoomHub:
         room = Room(code=code, password=password, touched=self.now())
         self.rooms[code] = room
         member = self._add_member(room, ws, msg.get("name"), point)
-        await self._send(
-            ws,
-            {
-                "op": "room",
-                "code": code,
-                "self_id": member.member_id,
-                "friends": public_friends(room),
-            },
-        )
+        await self._send(ws, self._room_reply(room, member))
 
     async def join(self, ws: Any, msg: dict[str, Any]) -> None:
         if id(ws) in self.socket_room:
             await self._send(ws, {"op": "error", "message": MSG_IN_ROOM})
             return
         self.sweep()
+        await self.reap()
         code = clean_code(msg.get("code"))
         if code is None:
             await self._send(ws, {"op": "error", "message": MSG_CODE})
@@ -327,20 +388,16 @@ class RoomHub:
         if not password_matches(room.password, password):
             await self._send(ws, {"op": "error", "message": MSG_PASSWORD})
             return
-        if len(room.members) >= MAX_FRIENDS:
-            await self._send(ws, {"op": "error", "message": MSG_FULL})
-            return
         point = clean_point(msg)
-        member = self._add_member(room, ws, msg.get("name"), point)
-        await self._send(
-            ws,
-            {
-                "op": "room",
-                "code": code,
-                "self_id": member.member_id,
-                "friends": public_friends(room),
-            },
-        )
+        member = self._resumable(room, msg.get("resume"))
+        if member is not None:
+            self._rebind(room, member, ws, point)
+        else:
+            if len(room.members) >= MAX_FRIENDS:
+                await self._send(ws, {"op": "error", "message": MSG_FULL})
+                return
+            member = self._add_member(room, ws, msg.get("name"), point)
+        await self._send(ws, self._room_reply(room, member))
         await self._broadcast(
             room,
             {"op": "friends", "friends": public_friends(room)},
@@ -382,10 +439,11 @@ class RoomHub:
         )
 
     async def leave(self, ws: Any) -> None:
-        await self.disconnect(ws)
+        await self.disconnect(ws, keep_seat=False)
         await self._send(ws, {"op": "left"})
 
-    async def disconnect(self, ws: Any) -> None:
+    async def disconnect(self, ws: Any, keep_seat: bool = True) -> None:
+        """Unbind a socket. Without an explicit leave the seat waits for a resume."""
         key = id(ws)
         if key in self._closing:
             return
@@ -398,9 +456,15 @@ class RoomHub:
             if room is None:
                 return
             member_id = room.by_ws.pop(key, None)
+            room.touched = self.now()
+            if member_id is not None and keep_seat:
+                member = room.members.get(member_id)
+                if member is not None:
+                    member.ws = None
+                    member.away_since = self.now()
+                return
             if member_id is not None:
                 room.members.pop(member_id, None)
-            room.touched = self.now()
             if not room.members:
                 self.rooms.pop(code, None)
                 return
@@ -429,9 +493,22 @@ class RoomHub:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    app.state.hub = RoomHub()
-    yield
-    app.state.hub = None
+    hub = RoomHub()
+    app.state.hub = hub
+
+    async def reap_forever() -> None:
+        while True:
+            await asyncio.sleep(REAP_EVERY_S)
+            await hub.reap()
+
+    task = asyncio.create_task(reap_forever())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        app.state.hub = None
 
 
 app = FastAPI(title="台灣道路網路演算法遊樂場房間", lifespan=lifespan)

@@ -79,6 +79,8 @@ backend\.venv\Scripts\python.exe -m uvicorn app.rooms:app --app-dir backend --po
 
 這個程式只記住房間裡每位朋友的位置，不算路、也不用道路快取。沒有啟動時，一個人自己放朋友、找集合點都不受影響。關掉這個視窗，房間和位置就消失，不會寫進檔案，也不會上傳到別處。
 
+連線意外中斷時，瀏覽器會自動用同一個座位重新加入（約 30 秒內重試），房間會替斷線的人保留座位 60 秒。正式站的 systemd 設定在 `deploy/`。
+
 ### 7. 另開一個 PowerShell 視窗，安裝並啟動前端
 
 ```powershell

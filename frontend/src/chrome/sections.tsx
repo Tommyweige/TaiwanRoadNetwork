@@ -52,6 +52,15 @@ export function RoomExpiredCallout({ model }: { model: ChromeModel }) {
   );
 }
 
+export function RoomReconnecting({ model }: { model: ChromeModel }) {
+  if (!model.room.reconnectMessage) return null;
+  return (
+    <p className="room-reconnecting" role="status">
+      {model.room.reconnectMessage}
+    </p>
+  );
+}
+
 export function SearchBlock({ model }: { model: ChromeModel }) {
   return (
     <div className="chrome-search">
@@ -76,6 +85,7 @@ export function SearchBlock({ model }: { model: ChromeModel }) {
         )}
       </div>
       <div className="status-rail" aria-live="polite">
+        <RoomReconnecting model={model} />
         {model.offIsland && (
           <p className="warn" role="alert">
             {OFF_ISLAND_MESSAGE}
