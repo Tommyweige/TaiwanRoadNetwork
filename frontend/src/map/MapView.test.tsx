@@ -184,6 +184,7 @@ vi.mock("./maplibreSetup", () => {
       return this;
     }
     addTo() {
+      document.body.appendChild(this.el);
       return this;
     }
     on() {
@@ -195,7 +196,9 @@ vi.mock("./maplibreSetup", () => {
     getLngLat() {
       return { lng: this.lng, lat: this.lat };
     }
-    remove() {}
+    remove() {
+      this.el.remove();
+    }
   }
 
   class NavigationControl {
@@ -281,6 +284,29 @@ describe("map capsule", () => {
   afterEach(() => {
     cleanup();
     Reflect.deleteProperty(window, "matchMedia");
+  });
+
+  it("labels the selected point with its coordinates and district, and opens Google Maps there", () => {
+    render(
+      <MapView
+        markers={[]}
+        run={null}
+        onMapClick={() => {}}
+        onMoveMarker={() => {}}
+        pointLabel={{
+          text: "25.04000, 121.55000 · 臺北市 信義區",
+          href: "https://www.google.com/maps/search/?api=1&query=25.04,121.55",
+          lon: 121.55,
+          lat: 25.04,
+        }}
+      />,
+    );
+
+    const link = screen.getByRole("link", { name: /25\.04000, 121\.55000/ });
+    expect(link.textContent).toContain("臺北市");
+    expect(link.textContent).toContain("信義區");
+    expect(link.getAttribute("href")).toBe("https://www.google.com/maps/search/?api=1&query=25.04,121.55");
+    expect(link.getAttribute("target")).toBe("_blank");
   });
 
   it("names every control in Chinese and starts with attribution folded", () => {
