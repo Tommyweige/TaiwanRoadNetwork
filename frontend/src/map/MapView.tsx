@@ -1,5 +1,4 @@
-import { MapLibreOverlay } from "@deck.gl/maplibre";
-import { IconLayer } from "@deck.gl/layers";
+import type { MapLibreOverlay } from "@deck.gl/maplibre";
 import { Layers, Locate, Minus, Plus } from "lucide-react";
 import { maplibregl } from "./maplibreSetup";
 import "maplibre-gl/dist/maplibre-gl.css";
@@ -12,7 +11,6 @@ import {
   INITIAL_CAMERA_MEMORY,
   boundsOf,
   planCamera,
-  type Bounds,
   type CameraEvent,
   type CameraMemory,
   type CameraMove,
@@ -20,17 +18,12 @@ import {
 } from "./camera";
 import { FriendMarkers } from "./friendMarkers";
 import { googleMapsIcon } from "./googleMapsIcon";
-import { buildLayers, type PreparedRun } from "./layers";
+import type { PreparedRun } from "./prepare";
 import { motionDuration } from "./motion";
 import { shouldAnnounceRouteDraw } from "./routeDraw";
-import {
-  SPREAD_BLEND,
-  SPREAD_MASK_STOPS,
-  SPREAD_MS,
-  coverRadiusM,
-  spreadOpacity,
-  spreadRadiusM,
-} from "./searchMotion";
+import { SPREAD_MS } from "./searchMotion";
+
+type DeckRuntime = typeof import("./deckRuntime");
 import { routeBounds } from "./routeGeometry";
 import {
   BASE_GROUPS,
@@ -126,66 +119,6 @@ export interface FitPadding {
 }
 
 const DEFAULT_FIT_PADDING: FitPadding = { top: 40, bottom: 40, left: 40, right: 40 };
-
-function pulseColor(hex: string, opacity: number): [number, number, number, number] {
-  const n = Number.parseInt(hex.replace("#", ""), 16);
-  const alpha = Math.round(255 * opacity);
-  if (!Number.isFinite(n)) return [10, 132, 255, alpha];
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255, alpha];
-}
-
-/**
- * Alpha mask for the search wave. White is only the mask; the friend colour tints it.
- * The middle is clear, so the dark basemap shows through. One image, reused every frame.
- */
-let softDisk: { url: string; width: number; height: number } | null = null;
-
-function softDiskIcon(): { url: string; width: number; height: number } | null {
-  if (softDisk) return softDisk.url === "" ? null : softDisk;
-  const size = 128;
-  const canvas = document.createElement("canvas");
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) {
-    softDisk = { url: "", width: size, height: size };
-    return null;
-  }
-  const mid = size / 2;
-  const grad = ctx.createRadialGradient(mid, mid, 0, mid, mid, mid);
-  for (const stop of SPREAD_MASK_STOPS) {
-    grad.addColorStop(stop.at, `rgba(255,255,255,${stop.alpha})`);
-  }
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, size, size);
-  softDisk = { url: canvas.toDataURL(), width: size, height: size };
-  return softDisk;
-}
-
-/** A soft ring from each point. The diameter reaches the farther edge of the view; the inside stays clear. */
-function spreadLayers(markers: Friend[], elapsedMs: number, view: Bounds) {
-  const icon = softDiskIcon();
-  if (!icon) return [];
-  const opacity = spreadOpacity(elapsedMs);
-  return [
-    new IconLayer<Friend>({
-      id: "search-spread",
-      data: markers,
-      getPosition: (marker) => [marker.lng, marker.lat],
-      getIcon: () => icon,
-      getColor: (marker) => pulseColor(marker.color, opacity),
-      getSize: (marker) => 2 * spreadRadiusM(elapsedMs, coverRadiusM([marker.lng, marker.lat], view)),
-      sizeUnits: "meters",
-      alphaCutoff: 0,
-      pickable: false,
-      parameters: SPREAD_BLEND,
-      updateTriggers: {
-        getSize: elapsedMs,
-        getColor: opacity,
-      },
-    }),
-  ];
-}
 
 function markerPoints(markers: Friend[]): LngLat[] {
   return markers.map((marker): LngLat => [marker.lng, marker.lat]);
@@ -331,6 +264,7 @@ export default function MapView({
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const overlayRef = useRef<MapLibreOverlay | null>(null);
+  const [deck, setDeck] = useState<DeckRuntime | null>(null);
   const markersRef = useRef<FriendMarkers | null>(null);
   const pendingPopupRef = useRef<maplibregl.Popup | null>(null);
   const clickRef = useRef(onMapClick);
@@ -425,11 +359,14 @@ export default function MapView({
       if (ignoreCloseRef.current) return;
       cancelRef.current?.();
     });
-    const overlay = new MapLibreOverlay({
-      interleaved: false,
-      layers: [],
+    // deck.gl loads after the map: placing friends does not need it.
+    void import("./deckRuntime").then((rt) => {
+      if (!alive) return;
+      const overlay = new rt.MapLibreOverlay({ interleaved: false, layers: [] });
+      map.addControl(overlay);
+      overlayRef.current = overlay;
+      setDeck(rt);
     });
-    map.addControl(overlay);
     map.on("click", (e: maplibregl.MapMouseEvent) => {
       if (pendingRef.current != null) {
         cancelRef.current?.();
@@ -449,7 +386,6 @@ export default function MapView({
       );
     });
     mapRef.current = map;
-    overlayRef.current = overlay;
     pendingPopupRef.current = pendingPopup;
     markersRef.current = new FriendMarkers(
       map,
@@ -656,7 +592,7 @@ export default function MapView({
   // Redraw deck layers on every player change (each frame while playing).
   useEffect(() => {
     const overlay = overlayRef.current;
-    if (!overlay) return;
+    if (!overlay || !deck) return;
     if (!run) {
       overlay.setProps({ layers: [] });
       return;
@@ -687,7 +623,7 @@ export default function MapView({
         exploreStart = null;
       }
       overlay.setProps({
-        layers: buildLayers({
+        layers: deck.buildLayers({
           run: prepared,
           result: labelResultRef.current ?? result,
           stepOf: (id) => player.currentStep(id),
@@ -801,13 +737,13 @@ export default function MapView({
       mapRef.current?.off("move", onMove);
       if (moveFrame) cancelAnimationFrame(moveFrame);
     };
-  }, [run]);
+  }, [run, deck]);
 
   // While the route is still computing, grow a soft search across the current view.
   useEffect(() => {
     const overlay = overlayRef.current;
     const map = mapRef.current;
-    if (!overlay || !map) return;
+    if (!overlay || !map || !deck) return;
     if (!searching || run) {
       overlay.setProps({ layers: [] });
       return;
@@ -815,7 +751,7 @@ export default function MapView({
     const paint = (elapsedMs: number) => {
       const bounds = map.getBounds();
       overlay.setProps({
-        layers: spreadLayers(markersDataRef.current, elapsedMs, [
+        layers: deck.spreadLayers(markersDataRef.current, elapsedMs, [
           bounds.getWest(),
           bounds.getSouth(),
           bounds.getEast(),
@@ -836,7 +772,7 @@ export default function MapView({
       cancelAnimationFrame(frame);
       overlay.setProps({ layers: [] });
     };
-  }, [searching, run]);
+  }, [searching, run, deck]);
 
   // New labels: redraw the current frame (no refit, reveal keeps going).
   useEffect(() => {
