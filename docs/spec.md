@@ -165,7 +165,7 @@ Geofabrik 的台灣完整資料：https://download.geofabrik.de/asia/taiwan.html
 | --- | --- | --- |
 | `hotpot` | 火鍋 | `amenity=restaurant`，且 `cuisine` 含 `hotpot` |
 | `yakiniku` | 燒肉 | `amenity=restaurant`，且 `cuisine` 含 `yakiniku`、`barbecue` 或 `korean_barbecue` |
-| `cafe` | 咖啡廳 | `amenity=cafe`，或 `shop=coffee` |
+| `cafe` | 咖啡廳 | `amenity=cafe`，或 `shop=coffee`；不含 `cuisine=bubble_tea` 與常見手搖飲品牌 |
 | `convenience` | 便利商店 | `shop=convenience` |
 | `restaurant` | 餐廳 | `amenity=restaurant` 或 `amenity=fast_food` |
 

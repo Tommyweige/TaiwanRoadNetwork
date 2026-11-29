@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ChevronDown } from "lucide-react";
+import { ROOM_LINK_HOME_LABEL } from "../rooms/roomLink";
 import type { RoomPanelModel } from "../rooms/useRoom";
 
 /** Survives inspector remounts for this tab. Closed until someone opens it. */
@@ -25,12 +26,13 @@ function writeOpen(open: boolean): void {
 export default function RoomPanel({ room }: { room: RoomPanelModel }) {
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
-  const [code, setCode] = useState("");
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
-  const [open, setOpen] = useState(readOpen);
+  const [open, setOpen] = useState(() => readOpen() || room.preferOpen);
+  const [code, setCode] = useState(() => room.pathCode ?? "");
   const busy = room.phase === "connecting";
   const inRoom = room.selfId !== null && room.code !== null;
+  const banner = room.linkError ?? (room.needsHomeLink ? room.error : null);
 
   function toggle() {
     setOpen((value) => {
@@ -70,19 +72,24 @@ export default function RoomPanel({ room }: { room: RoomPanelModel }) {
               <button
                 type="button"
                 onClick={() => {
-                  void room.onCopy(room.code ?? "").then((ok) => {
+                  const url = room.shareUrl ?? room.code ?? "";
+                  void room.onCopy(url).then((ok) => {
                     setCopied(ok);
                     setCopyFailed(!ok);
                   });
                 }}
               >
-                {copied ? "已複製" : "複製代碼"}
+                {copied ? "已複製" : "複製連結"}
               </button>
               <button type="button" onClick={room.onLeave}>
                 離開房間
               </button>
             </div>
-            {copyFailed && <p className="warn">請自己選取上面的代碼。</p>}
+            {copyFailed && room.shareUrl && (
+              <p className="warn">
+                請自己選取連結：<span className="room-code">{room.shareUrl}</span>
+              </p>
+            )}
           </>
         ) : (
           <>
@@ -122,7 +129,20 @@ export default function RoomPanel({ room }: { room: RoomPanelModel }) {
             </div>
           </>
         )}
-        {room.error && (
+        {banner && (
+          <p className="warn" role="alert">
+            {banner}
+            {room.needsHomeLink && (
+              <>
+                {" "}
+                <button type="button" className="link" onClick={room.onGoHome}>
+                  {ROOM_LINK_HOME_LABEL}
+                </button>
+              </>
+            )}
+          </p>
+        )}
+        {room.error && !room.needsHomeLink && (
           <p className="warn" role="alert">
             {room.error}
           </p>

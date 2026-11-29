@@ -7,6 +7,7 @@ export const ROOM_MOVE_INTERVAL_MS = 50;
 export const ROOM_SERVER_DOWN = "房間伺服器沒有啟動。沒有加入房間時，還是可以自己放朋友。";
 export const ROOM_DISCONNECTED = "和房間的連線中斷了。沒有加入房間時，還是可以自己放朋友。";
 export const ROOM_CODE_MESSAGE = "房間代碼要 4 位數字";
+export const MSG_NO_ROOM = "沒有這個房間";
 
 export type ServerMessage =
   | { op: "room"; code: string; selfId: string; friends: Friend[] }

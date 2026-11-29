@@ -3,7 +3,7 @@
 import geopandas as gpd
 import pandas as pd
 from app.places.build import SNAP_MAX_M, build_places, snap_places_to_nodes
-from app.places.categories import matching_shop_ids
+from app.places.categories import is_bubble_tea_cafe, matching_shop_ids
 from app.places.rank import rank_shops
 from shapely.geometry import Point
 
@@ -19,6 +19,17 @@ def _pois(rows):
         "geometry": Point(121.5, 25.0),
     }
     return gpd.GeoDataFrame([{**base, **row} for row in rows], geometry="geometry", crs="EPSG:4326")
+
+
+def test_bubble_tea_is_not_a_cafe():
+    assert is_bubble_tea_cafe("清心福全 台大店", None) is True
+    assert is_bubble_tea_cafe("50嵐 台北車站", None) is True
+    assert is_bubble_tea_cafe("CoCo都可", "coffee") is True
+    assert is_bubble_tea_cafe("路易莎", "bubble_tea") is True
+    assert matching_shop_ids("cafe", None, "bubble_tea", "任意") == []
+    assert matching_shop_ids("cafe", None, None, "50嵐 信義") == []
+    assert matching_shop_ids("cafe", None, None, "路易莎咖啡") == ["cafe"]
+    assert matching_shop_ids(None, "coffee", None, "星巴克") == ["cafe"]
 
 
 def test_shop_table_matches_osm_tags():

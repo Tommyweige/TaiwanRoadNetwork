@@ -12,10 +12,16 @@ function room(overrides: Partial<RoomPanelModel> = {}): RoomPanelModel {
     selfId: null,
     phase: "idle",
     error: null,
+    linkError: null,
+    pathCode: null,
+    shareUrl: null,
+    preferOpen: false,
+    needsHomeLink: false,
     onCreate: vi.fn(),
     onJoin: vi.fn(),
     onLeave: vi.fn(),
     onCopy: vi.fn().mockResolvedValue(true),
+    onGoHome: vi.fn(),
     ...overrides,
   };
 }
@@ -95,7 +101,12 @@ describe("RoomPanel", () => {
 
   it("collapses an open room the same way, and copy and leave still run", async () => {
     const user = userEvent.setup();
-    const model = room({ code: "0042", selfId: "me", phase: "in" });
+    const model = room({
+      code: "0042",
+      selfId: "me",
+      phase: "in",
+      shareUrl: "https://taiwannetworkroad.tommypan.com/r/0042",
+    });
     render(<RoomPanel room={model} />);
 
     const toggle = screen.getByRole("button", { name: "房間 0042" });
@@ -104,13 +115,26 @@ describe("RoomPanel", () => {
 
     await user.click(toggle);
     expect(screen.getByText("你只能移動自己的朋友。其他人的位置會即時更新。找集合點仍在這台電腦計算。")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "複製代碼" }));
-    expect(model.onCopy).toHaveBeenCalledWith("0042");
+    await user.click(screen.getByRole("button", { name: "複製連結" }));
+    expect(model.onCopy).toHaveBeenCalledWith("https://taiwannetworkroad.tommypan.com/r/0042");
     expect(await screen.findByRole("button", { name: "已複製" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "離開房間" }));
     expect(model.onLeave).toHaveBeenCalledTimes(1);
 
     await user.click(toggle);
     expect(screen.queryByRole("button", { name: "離開房間" })).toBeNull();
+  });
+
+  it("shows a home link for a bad room URL", async () => {
+    const user = userEvent.setup();
+    const model = room({
+      linkError: "這個房間連結不正確。",
+      needsHomeLink: true,
+      preferOpen: true,
+    });
+    render(<RoomPanel room={model} />);
+    expect(screen.getByRole("alert").textContent).toContain("這個房間連結不正確。");
+    await user.click(screen.getByRole("button", { name: "回到首頁" }));
+    expect(model.onGoHome).toHaveBeenCalledTimes(1);
   });
 });
