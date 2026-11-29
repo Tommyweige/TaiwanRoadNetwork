@@ -350,8 +350,9 @@ export default function App() {
     const [roads, playback] = await Promise.all([api.roads(result.run_id), api.playback(result.run_id)]);
     if (sessionRef.current[tab].token !== token) return;
     const player = new Player(playback, durationMsRef.current);
-    // The route is ready: draw it at once. 重播 is what plays the search trace.
-    player.skipToEnd();
+    // Start the search now. The camera is already moving from compute-started, and
+    // the route draws on the frame the trace finishes. 看結果 is what skips ahead.
+    player.play(performance.now());
     dispatch({
       type: "runSucceeded",
       tab,

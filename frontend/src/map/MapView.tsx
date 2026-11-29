@@ -1,6 +1,6 @@
 import { MapLibreOverlay } from "@deck.gl/maplibre";
 import type { PickingInfo } from "@deck.gl/core";
-import { ScatterplotLayer } from "@deck.gl/layers";
+import { IconLayer } from "@deck.gl/layers";
 import { Layers, Locate, Minus, Plus } from "lucide-react";
 import { maplibregl } from "./maplibreSetup";
 import "maplibre-gl/dist/maplibre-gl.css";
@@ -14,6 +14,7 @@ import {
   INITIAL_CAMERA_MEMORY,
   boundsOf,
   planCamera,
+  type Bounds,
   type CameraEvent,
   type CameraMemory,
   type CameraMove,
@@ -23,7 +24,7 @@ import { FriendMarkers } from "./friendMarkers";
 import { buildLayers, type PreparedRun } from "./layers";
 import { motionDuration } from "./motion";
 import { shouldAnnounceRouteDraw } from "./routeDraw";
-import { searchPulse } from "./searchMotion";
+import { SPREAD_MS, coverRadiusM, spreadOpacity, spreadRadiusM } from "./searchMotion";
 import { routeBounds } from "./routeGeometry";
 import {
   BASE_GROUPS,
@@ -83,7 +84,7 @@ interface Props {
   metroRoutes?: MetroRoute[];
   /** True while a finished search is still drawing its routes. */
   onDrawingRoutes?: (drawing: boolean) => void;
-  /** True while the route is still being computed. The map pulses from each point. */
+  /** True while the route is still being computed. The search spreads across the view. */
   searching?: boolean;
   /** Coordinates and 縣市/區 of the selected point. A click opens Google Maps there. */
   pointLabel?: { text: string; href: string; lon: number; lat: number } | null;
@@ -115,24 +116,61 @@ function pulseColor(hex: string, opacity: number): [number, number, number, numb
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255, alpha];
 }
 
-function pulseLayers(markers: Friend[], elapsedMs: number) {
-  const pulse = searchPulse(elapsedMs);
+/** White disk fading to nothing at the rim. Tinted per friend. One image, reused every frame. */
+let softDisk: { url: string; width: number; height: number } | null = null;
+
+function softDiskIcon(): { url: string; width: number; height: number } | null {
+  if (softDisk) return softDisk.url === "" ? null : softDisk;
+  const size = 128;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    softDisk = { url: "", width: size, height: size };
+    return null;
+  }
+  const mid = size / 2;
+  const grad = ctx.createRadialGradient(mid, mid, 0, mid, mid, mid);
+  grad.addColorStop(0, "rgba(255,255,255,1)");
+  grad.addColorStop(0.42, "rgba(255,255,255,0.5)");
+  grad.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  softDisk = { url: canvas.toDataURL(), width: size, height: size };
+  return softDisk;
+}
+
+const SOFT_EDGE = {
+  blend: true,
+  blendColorOperation: "add",
+  blendColorSrcFactor: "src-alpha",
+  blendColorDstFactor: "one",
+  blendAlphaOperation: "add",
+  blendAlphaSrcFactor: "src-alpha",
+  blendAlphaDstFactor: "one",
+} as const;
+
+/** A soft disk from each point. The diameter reaches the farther edge of the view, so the fade sits on the screen, not inside it. */
+function spreadLayers(markers: Friend[], elapsedMs: number, view: Bounds) {
+  const icon = softDiskIcon();
+  if (!icon) return [];
+  const opacity = spreadOpacity(elapsedMs);
   return [
-    new ScatterplotLayer<Friend>({
-      id: "search-pulse",
+    new IconLayer<Friend>({
+      id: "search-spread",
       data: markers,
       getPosition: (marker) => [marker.lng, marker.lat],
-      getFillColor: (marker) => pulseColor(marker.color, pulse.opacity),
-      getRadius: pulse.radiusM,
-      radiusUnits: "meters",
-      parameters: {
-        blend: true,
-        blendColorOperation: "add",
-        blendColorSrcFactor: "src-alpha",
-        blendColorDstFactor: "one",
-        blendAlphaOperation: "add",
-        blendAlphaSrcFactor: "src-alpha",
-        blendAlphaDstFactor: "one",
+      getIcon: () => icon,
+      getColor: (marker) => pulseColor(marker.color, opacity),
+      getSize: (marker) => 2 * spreadRadiusM(elapsedMs, coverRadiusM([marker.lng, marker.lat], view)),
+      sizeUnits: "meters",
+      alphaCutoff: 0,
+      pickable: false,
+      parameters: SOFT_EDGE,
+      updateTriggers: {
+        getSize: elapsedMs,
+        getColor: opacity,
       },
     }),
   ];
@@ -688,15 +726,24 @@ export default function MapView({
     };
   }, [run]);
 
-  // While the route is still computing, pulse outward from each point so the map is not frozen.
+  // While the route is still computing, grow a soft search across the current view.
   useEffect(() => {
     const overlay = overlayRef.current;
-    if (!searching || !overlay || run) return;
+    const map = mapRef.current;
+    if (!searching || !overlay || !map || run) return;
     const paint = (elapsedMs: number) => {
-      overlay.setProps({ layers: pulseLayers(markersDataRef.current, elapsedMs) });
+      const bounds = map.getBounds();
+      overlay.setProps({
+        layers: spreadLayers(markersDataRef.current, elapsedMs, [
+          bounds.getWest(),
+          bounds.getSouth(),
+          bounds.getEast(),
+          bounds.getNorth(),
+        ]),
+      });
     };
-    if (motionDuration(1800) <= 0) {
-      paint(900);
+    if (motionDuration(SPREAD_MS) <= 0) {
+      paint(SPREAD_MS);
       return;
     }
     const started = performance.now();
