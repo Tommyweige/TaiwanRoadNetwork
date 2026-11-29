@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
+from app.chinese import match_key
+
 _ROUTES_PATH = Path(__file__).with_name("metro_routes.json")
 
 
@@ -389,3 +391,52 @@ def _stored_routes() -> tuple[MetroRoute, ...]:
 def metro_routes() -> list[dict[str, object]]:
     """Routes to draw, in official-line order, each with that line's published color."""
     return [route.as_dict() for route in _stored_routes()]
+
+
+def _station_search_keys(name: str) -> tuple[str, ...]:
+    base = name.strip()
+    if base.endswith("站"):
+        return (base, f"捷運{base}")
+    return (base, f"{base}站", f"捷運{base}站", f"捷運{base}")
+
+
+@lru_cache(maxsize=1)
+def _metro_station_index() -> dict[str, MetroStation]:
+    """One entry per match_key(name); first route wins on duplicates."""
+    index: dict[str, MetroStation] = {}
+    for route in _stored_routes():
+        for station in route.stations:
+            index.setdefault(match_key(station.name), station)
+    return index
+
+
+def suggest_metro_stations(q: str, center_lon: float, center_lat: float, limit: int = 8) -> list[dict]:
+    """Local 捷運站 matches, ranked by distance to ``center``."""
+    collapsed = " ".join(q.split())
+    if collapsed == "":
+        return []
+    norm = match_key(collapsed)
+    lat0 = math.radians(center_lat)
+    cos_lat = math.cos(lat0)
+    hits: list[tuple[float, dict]] = []
+    for station in _metro_station_index().values():
+        keys = {match_key(label) for label in _station_search_keys(station.name)}
+        if not any(k.startswith(norm) or norm in k for k in keys):
+            continue
+        dx = math.radians(station.lon - center_lon) * cos_lat
+        dy = math.radians(station.lat - center_lat)
+        dist = dx * dx + dy * dy
+        display = station.name if station.name.endswith("站") else f"{station.name}站"
+        hits.append(
+            (
+                dist,
+                {
+                    "name": display,
+                    "category": "捷運站",
+                    "lng": station.lon,
+                    "lat": station.lat,
+                },
+            )
+        )
+    hits.sort(key=lambda row: row[0])
+    return [row[1] for row in hits[:limit]]

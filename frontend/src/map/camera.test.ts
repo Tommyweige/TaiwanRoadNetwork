@@ -108,7 +108,7 @@ describe("planCamera", () => {
     const move: CameraMove = {
       kind: "fit",
       bounds: [120.5, 24.8, 121.2, 25.1],
-      maxZoom: 15,
+      maxZoom: 14,
       extraTop: 0,
       duration: 800,
     };
@@ -129,7 +129,7 @@ describe("planCamera", () => {
     const move: CameraMove = {
       kind: "fit",
       bounds: [121, 24, 122, 26],
-      maxZoom: 15,
+      maxZoom: 14,
       extraTop: 0,
       duration: 800,
     };
@@ -143,9 +143,9 @@ describe("planCamera", () => {
     const move: CameraMove = {
       kind: "fit",
       bounds: [120.1, 23.5, 121.8, 25.4],
-      maxZoom: 16,
+      maxZoom: 14,
       extraTop: 40,
-      duration: 1200,
+      duration: 800,
     };
     expect(
       planCamera(occupied, { type: "result-ready", bounds: [120.1, 23.5, 121.8, 25.4] }, view),
@@ -173,7 +173,7 @@ describe("planCamera", () => {
     const last: CameraMove = {
       kind: "fit",
       bounds: [120.5, 24.8, 121.2, 25.1],
-      maxZoom: 15,
+      maxZoom: 14,
       extraTop: 0,
       duration: 800,
     };
@@ -182,7 +182,7 @@ describe("planCamera", () => {
       move: {
         kind: "fit",
         bounds: [120.5, 24.8, 121.2, 25.1],
-        maxZoom: 15,
+        maxZoom: 14,
         extraTop: 0,
         duration: 300,
       },
@@ -191,7 +191,7 @@ describe("planCamera", () => {
         last: {
           kind: "fit",
           bounds: [120.5, 24.8, 121.2, 25.1],
-          maxZoom: 15,
+          maxZoom: 14,
           extraTop: 0,
           duration: 800,
         },
@@ -210,7 +210,7 @@ describe("planCamera", () => {
     const fit: CameraMove = {
       kind: "fit",
       bounds: [121, 25, 121.4, 25.2],
-      maxZoom: 15,
+      maxZoom: 14,
       extraTop: 0,
       duration: 800,
     };
@@ -260,7 +260,7 @@ describe("planCamera", () => {
       last: {
         kind: "fit",
         bounds: [120, 24, 122, 26],
-        maxZoom: 15,
+        maxZoom: 14,
         extraTop: 0,
         duration: 800,
       },

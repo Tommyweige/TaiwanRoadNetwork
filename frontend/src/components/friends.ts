@@ -27,6 +27,12 @@ export interface Friend {
   color: string;
   lng: number;
   lat: number;
+  /** False in a shared room until the member sets a location. */
+  placed?: boolean;
+}
+
+export function friendPlaced(friend: Friend): boolean {
+  return friend.placed !== false;
 }
 
 export type AddResult = { ok: true; friends: Friend[] } | { ok: false; message: string };
@@ -46,6 +52,7 @@ export function addFriend(friends: Friend[], lng: number, lat: number): AddResul
     color: FRIEND_COLORS[slot] as string,
     lng,
     lat,
+    placed: true,
   };
   return { ok: true, friends: [...friends, friend] };
 }
@@ -59,11 +66,13 @@ export function renameFriend(friends: Friend[], id: string, name: string): Frien
 }
 
 export function moveFriend(friends: Friend[], id: string, lng: number, lat: number): Friend[] {
-  return friends.map((f) => (f.id === id ? { ...f, lng, lat } : f));
+  return friends.map((f) => (f.id === id ? { ...f, lng, lat, placed: true } : f));
 }
 
 export function toFriendInputs(friends: Friend[]): FriendInput[] {
-  return friends.map((f) => ({ friend_id: f.id, name: f.name, lat: f.lat, lng: f.lng, color: f.color }));
+  return friends
+    .filter(friendPlaced)
+    .map((f) => ({ friend_id: f.id, name: f.name, lat: f.lat, lng: f.lng, color: f.color }));
 }
 
 /** `result` with each friend's name taken from `friends` (matched by friend_id); unmatched entries unchanged. Returns the same object when nothing changes. */

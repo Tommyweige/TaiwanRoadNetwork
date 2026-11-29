@@ -65,6 +65,16 @@ export class RoomConnection {
     }, wait);
   }
 
+  /** Send the final position immediately (drag end, search pick). */
+  moveNow(lng: number, lat: number): void {
+    if (this.timer !== null) {
+      this.cancel(this.timer);
+      this.timer = null;
+    }
+    this.pendingMove = { lng, lat };
+    this.flushMove();
+  }
+
   rename(name: string): void {
     this.send({ op: "rename", name });
   }

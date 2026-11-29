@@ -307,16 +307,16 @@ def test_solve_rejects_bad_requests(client):
 
 
 def test_friend_far_from_roads_is_named_in_snap_failed(client):
-    far = _friend("f_far", "阿遠", 121.005, 25.010 + 0.0037)  # about 410 m north of the grid
+    far = _friend("f_far", "阿遠", 121.005, 25.010 + 0.02)  # about 2.2 km north of the grid
     body = client.post("/api/meeting/solve", json=_request([THREE[0], far])).json()
 
     assert body["status"] == "snap_failed"
     assert [f["friend_id"] for f in body["friends"]] == ["f_far"]
     failed = body["friends"][0]
     assert failed["name"] == "阿遠" and failed["reason"] == "too_far"
-    assert 380 < failed["snap_distance_m"] < 440
+    assert 2000 < failed["snap_distance_m"] < 2400
     d = round(failed["snap_distance_m"])
-    assert body["message"] == f"「阿遠」離最近的道路 {d} 公尺，超過 300 公尺，請把位置移近道路"
+    assert body["message"] == "「阿遠」的位置不在路邊，請他重新放一次"
 
 
 def test_friend_on_island_is_unreachable(client):
@@ -592,12 +592,12 @@ def test_route_respects_one_way(loop_client):
 
 
 def test_route_snap_failed_names_source_or_target(client):
-    far = (121.005, 25.010 + 0.0037)
+    far = (121.005, 25.010 + 0.02)
     body = _route(client, NEAR_SRC, far).json()
     assert body["status"] == "snap_failed"
     assert [f["friend_id"] for f in body["friends"]] == ["target"]
     assert body["friends"][0]["name"] == "終點"
-    assert body["message"].startswith("「終點」離最近的道路")
+    assert body["message"] == "「終點」的位置不在路邊，請他重新放一次"
 
     body = _route(client, far, NEAR_SRC).json()
     assert body["friends"][0]["name"] == "起點"
@@ -930,11 +930,11 @@ def test_fixed_destination_allows_one_friend_but_not_zero_or_eleven(client):
 
 
 def test_fixed_destination_far_from_roads_is_snap_failed(client):
-    body = client.post("/api/meeting/solve", json=_fixed(THREE, (121.005, 25.0137))).json()
+    body = client.post("/api/meeting/solve", json=_fixed(THREE, (121.005, 25.030))).json()
     assert body["status"] == "snap_failed"
     assert [f["friend_id"] for f in body["friends"]] == ["destination"]
     assert body["friends"][0]["name"] == "目的地"
-    assert body["message"].startswith("「目的地」離最近的道路")
+    assert body["message"] == "「目的地」的位置不在路邊，請他重新放一次"
 
 
 def test_fixed_destination_friend_on_island_is_unreachable(client):

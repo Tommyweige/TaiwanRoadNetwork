@@ -151,6 +151,7 @@ class Member:
     color: str
     lng: float
     lat: float
+    placed: bool
     ws: Any
 
 
@@ -171,6 +172,7 @@ def public_friend(member: Member) -> dict[str, Any]:
         "color": member.color,
         "lng": member.lng,
         "lat": member.lat,
+        "placed": member.placed,
     }
 
 
@@ -241,21 +243,32 @@ class RoomHub:
         for ws in dead:
             await self.disconnect(ws)
 
-    def _add_member(self, room: Room, ws: Any, lng: float, lat: float, name: object) -> Member:
+    def _add_member(
+        self,
+        room: Room,
+        ws: Any,
+        name: object,
+        point: tuple[float, float] | None,
+    ) -> Member:
         used = {member.slot for member in room.members.values()}
         slot = next(index for index in range(MAX_FRIENDS) if index not in used)
-        placed_lng, placed_lat = place_pin(lng, lat, slot)
         fallback = f"朋友{LETTERS[slot]}"
         chosen = clean_name(name, fallback)
         if chosen == "":
             chosen = fallback
+        if point is None:
+            lng, lat, placed = 121.5654, 25.033, False
+        else:
+            lng, lat = place_pin(point[0], point[1], slot)
+            placed = True
         member = Member(
             member_id=f"f{secrets.token_hex(4)}",
             slot=slot,
             name=chosen,
             color=FRIEND_COLORS[slot],
-            lng=placed_lng,
-            lat=placed_lat,
+            lng=lng,
+            lat=lat,
+            placed=placed,
             ws=ws,
         )
         room.members[member.member_id] = member
@@ -274,7 +287,7 @@ class RoomHub:
             await self._send(ws, {"op": "error", "message": MSG_PASSWORD_LONG})
             return
         point = clean_point(msg)
-        if point is None:
+        if point is None and "lng" in msg:
             await self._send(ws, {"op": "error", "message": MSG_OFF_ISLAND})
             return
         code = self._new_code()
@@ -283,7 +296,7 @@ class RoomHub:
             return
         room = Room(code=code, password=password, touched=self.now())
         self.rooms[code] = room
-        member = self._add_member(room, ws, point[0], point[1], msg.get("name"))
+        member = self._add_member(room, ws, msg.get("name"), point)
         await self._send(
             ws,
             {
@@ -318,10 +331,7 @@ class RoomHub:
             await self._send(ws, {"op": "error", "message": MSG_FULL})
             return
         point = clean_point(msg)
-        if point is None:
-            await self._send(ws, {"op": "error", "message": MSG_OFF_ISLAND})
-            return
-        member = self._add_member(room, ws, point[0], point[1], msg.get("name"))
+        member = self._add_member(room, ws, msg.get("name"), point)
         await self._send(
             ws,
             {
@@ -349,6 +359,7 @@ class RoomHub:
             return
         # The socket owns the pin. A friend id in the message is ignored.
         member.lng, member.lat = point
+        member.placed = True
         room.touched = self.now()
         await self._broadcast(
             room,

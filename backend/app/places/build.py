@@ -398,6 +398,50 @@ def suggest_places(
     ]
 
 
+def suggest_admin_areas(
+    admin_areas: gpd.GeoDataFrame,
+    q: str,
+    center_lon: float,
+    center_lat: float,
+    limit: int = 3,
+) -> list[dict]:
+    """Match county or district names for map search."""
+    if len(admin_areas) == 0:
+        return []
+    norm_q = _normalize_query(q)
+    if norm_q == "":
+        return []
+
+    counties = admin_areas["county"].astype(str).to_numpy()
+    districts = admin_areas["district"].astype(str).to_numpy()
+    points = admin_areas.geometry.representative_point()
+    lon = points.x.to_numpy(dtype=np.float64)
+    lat = points.y.to_numpy(dtype=np.float64)
+    lat0 = np.deg2rad(center_lat)
+    dx = np.deg2rad(lon - center_lon) * np.cos(lat0)
+    dy = np.deg2rad(lat - center_lat)
+    dist = dx * dx + dy * dy
+
+    hits: list[tuple[float, dict]] = []
+    for i in range(len(admin_areas)):
+        keys = {match_key(counties[i]), match_key(districts[i]), match_key(f"{counties[i]}{districts[i]}")}
+        if not any(norm_q in key or key.startswith(norm_q) for key in keys):
+            continue
+        hits.append(
+            (
+                float(dist[i]),
+                {
+                    "name": f"{counties[i]}{districts[i]}",
+                    "category": "區域",
+                    "lng": float(lon[i]),
+                    "lat": float(lat[i]),
+                },
+            )
+        )
+    hits.sort(key=lambda row: row[0])
+    return [row[1] for row in hits[:limit]]
+
+
 def _save(frame: gpd.GeoDataFrame, path: str | Path) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)

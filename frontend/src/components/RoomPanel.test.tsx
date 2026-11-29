@@ -3,6 +3,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { roomInviteCopyText } from "../rooms/roomLink";
 import type { RoomPanelModel } from "../rooms/useRoom";
 import RoomPanel from "./RoomPanel";
 
@@ -17,11 +18,14 @@ function room(overrides: Partial<RoomPanelModel> = {}): RoomPanelModel {
     shareUrl: null,
     preferOpen: false,
     needsHomeLink: false,
+    openNonce: 0,
     onCreate: vi.fn(),
     onJoin: vi.fn(),
     onLeave: vi.fn(),
     onCopy: vi.fn().mockResolvedValue(true),
     onGoHome: vi.fn(),
+    roomExpired: false,
+    onStartNewRoom: vi.fn(),
     ...overrides,
   };
 }
@@ -116,7 +120,9 @@ describe("RoomPanel", () => {
     await user.click(toggle);
     expect(screen.getByText("你只能移動自己的朋友。其他人的位置會即時更新。找集合點仍在這台電腦計算。")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "複製連結" }));
-    expect(model.onCopy).toHaveBeenCalledWith("https://taiwannetworkroad.tommypan.com/r/0042");
+    expect(model.onCopy).toHaveBeenCalledWith(
+      roomInviteCopyText("http://localhost:3000", "0042"),
+    );
     expect(await screen.findByRole("button", { name: "已複製" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "離開房間" }));
     expect(model.onLeave).toHaveBeenCalledTimes(1);

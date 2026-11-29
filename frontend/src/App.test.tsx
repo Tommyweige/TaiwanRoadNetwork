@@ -320,27 +320,35 @@ describe("App", () => {
   it("names the meeting goals in plain language and still sends min_sum or minimax", async () => {
     const user = userEvent.setup();
     render(<App />);
+    await clickMap(user, 121.52, 25.05);
+    await clickMap(user, 121.53, 25.06);
+    await clickMap(user, 121.54, 25.07);
 
-    const sum = screen.getByRole("radio", { name: "大家都近" });
-    const farthest = screen.getByRole("radio", { name: "沒人太遠" });
-    expect(sum.getAttribute("aria-checked")).toBe("true");
-    expect(farthest.getAttribute("aria-checked")).toBe("false");
+    const sum = screen.getByRole("radio", { name: "省時" });
+    const farthest = screen.getByRole("radio", { name: "公平" });
+    expect(sum.getAttribute("aria-checked")).toBe("false");
+    expect(farthest.getAttribute("aria-checked")).toBe("true");
     expect(screen.queryByRole("radio", { name: "總距離最短" })).toBeNull();
     expect(screen.queryByRole("radio", { name: "最遠那位最短" })).toBeNull();
     expect(screen.queryByRole("radio", { name: "大家加起來最近" })).toBeNull();
     expect(screen.queryByRole("radio", { name: "不要有人特別遠" })).toBeNull();
 
-    await finishMeeting(user);
-    expect((fakeApi.solve.mock.calls[0]![0] as SolveRequest).objective).toBe("min_sum");
-
-    fakeApi.solve.mockClear();
-    await user.click(farthest);
+    await chooseRestaurant(user);
     await waitFor(() => expect(fakeApi.solve).toHaveBeenCalledTimes(1));
     expect((fakeApi.solve.mock.calls[0]![0] as SolveRequest).objective).toBe("minimax");
-    expect(farthest.getAttribute("aria-checked")).toBe("true");
+    fakeApi.solve.mockClear();
+    await user.click(screen.getByRole("button", { name: "找集合點" }));
+    await waitFor(() => expect(fakeApi.solve).toHaveBeenCalledTimes(1));
+    expect((fakeApi.solve.mock.calls[0]![0] as SolveRequest).objective).toBe("minimax");
+
+    fakeApi.solve.mockClear();
+    await user.click(sum);
+    await waitFor(() => expect(fakeApi.solve).toHaveBeenCalledTimes(1));
+    expect((fakeApi.solve.mock.calls[0]![0] as SolveRequest).objective).toBe("min_sum");
+    expect(sum.getAttribute("aria-checked")).toBe("true");
 
     await user.click(await screen.findByRole("button", { name: "看結果" }));
-    expect(await screen.findByText("改用「大家都近」時：總距離 1.00 公里，最遠那位 0.80 公里")).toBeTruthy();
+    expect(await screen.findByText("改用「公平」時：總距離 1.00 公里，最遠那位 0.80 公里")).toBeTruthy();
   });
 
   it("scrolls to the result every time 看結果 is pressed", async () => {
@@ -433,7 +441,7 @@ describe("App", () => {
   });
 
   it("shows a placement warning on the destination row", async () => {
-    const warning = "離道路太遠（超過 2 公里），請移近道路";
+    const warning = "目的地的位置不在路邊，請他重新放一次";
     fakeApi.snapCheck.mockImplementation((points: SnapCheckPoint[]) =>
       Promise.resolve(
         points.map((point) =>
@@ -461,9 +469,9 @@ describe("App", () => {
     const user = userEvent.setup();
     render(<App />);
     await user.click(screen.getByRole("tab", { name: "到指定地點" }));
-    await clickMap(user, 120.2, 23.0);
+    await clickMap(user, 121.56, 25.05);
 
-    expect(await screen.findByText(warning)).toBeTruthy();
+    await waitFor(() => expect(screen.getAllByText(warning).length).toBeGreaterThan(0), { timeout: 3000 });
     const row = screen.getByText("目的地").closest("li");
     expect(row?.classList.contains("has-warning")).toBe(true);
     expect(row?.textContent ?? "").toContain(warning);
@@ -552,7 +560,7 @@ describe("App", () => {
 
   it("pads a fitted run clear of the toolbar and the inspector", () => {
     render(<App />);
-    expect(mapState.props?.fitPadding).toEqual({ top: 96, bottom: 48, left: 48, right: 392 });
+    expect(mapState.props?.fitPadding).toEqual({ top: 100, bottom: 60, left: 40, right: 380 });
   });
 
   it("collapses the desktop panel so it no longer covers the map, then expands it", async () => {
@@ -574,14 +582,14 @@ describe("App", () => {
     expect(toolbar.contains(search)).toBe(true);
     expect(search.closest(".chrome-search")?.contains(reopen)).toBe(false);
     expect(reopen.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
-    expect(mapState.props?.fitPadding).toEqual({ top: 96, bottom: 48, left: 48, right: 48 });
+    expect(mapState.props?.fitPadding).toEqual({ top: 100, bottom: 60, left: 40, right: 40 });
 
     await user.click(reopen);
 
     expect(screen.getByRole("complementary", { name: "控制面板" }).contains(screen.getByRole("heading", { name: /^朋友（/ }))).toBe(
       true,
     );
-    expect(mapState.props?.fitPadding).toEqual({ top: 96, bottom: 48, left: 48, right: 392 });
+    expect(mapState.props?.fitPadding).toEqual({ top: 100, bottom: 60, left: 40, right: 380 });
   });
 
   it("puts the shared-map room at the bottom of the inspector and keeps it collapsed until opened", async () => {
@@ -653,6 +661,10 @@ describe("App", () => {
     }
     await user.click(more);
 
+    await clickMap(user, 121.52, 25.05);
+    await clickMap(user, 121.53, 25.06);
+    await clickMap(user, 121.54, 25.07);
+
     const card = screen.getByRole("region", { name: "控制面板" });
     expect(card.getAttribute("data-size")).toBe("collapsed");
     expect(within(card).getByRole("heading", { name: /^朋友（/ })).toBeTruthy();
@@ -677,19 +689,22 @@ describe("App", () => {
     await user.click(handle);
     expect(card.getAttribute("data-size")).toBe("expanded");
     expect(handle.getAttribute("aria-expanded")).toBe("true");
-    expect(mapState.props?.fitPadding).toEqual({ top: 96, bottom: 504, left: 24, right: 24 });
+    expect(mapState.props?.fitPadding).toEqual({ top: 100, bottom: 504, left: 24, right: 24 });
 
     await user.click(handle);
     expect(card.getAttribute("data-size")).toBe("collapsed");
     expect(handle.getAttribute("aria-expanded")).toBe("false");
-    expect(mapState.props?.fitPadding).toEqual({ top: 96, bottom: 200, left: 24, right: 24 });
+    expect(mapState.props?.fitPadding).toEqual({ top: 100, bottom: 200, left: 24, right: 24 });
 
     await user.click(handle);
     expect(card.getAttribute("data-size")).toBe("expanded");
 
-    await finishMeeting(user);
+    await chooseRestaurant(user);
+    await user.click(screen.getByRole("button", { name: "找集合點" }));
+    await user.click(await screen.findByRole("button", { name: "看結果" }));
+    await screen.findByRole("heading", { name: /^集合點：/, hidden: true });
     expect(card.getAttribute("data-size")).toBe("half");
-    expect(mapState.props?.fitPadding).toEqual({ top: 96, bottom: 440, left: 24, right: 24 });
+    expect(mapState.props?.fitPadding).toEqual({ top: 100, bottom: 440, left: 24, right: 24 });
 
     const summary = screen.getByRole("button", { name: /台北101.*朋友A/ });
     const distanceRows = () =>
@@ -702,6 +717,7 @@ describe("App", () => {
     expect(distanceRows().map((row) => row.textContent ?? "")).toEqual([
       expect.stringContaining("朋友A"),
       expect.stringContaining("朋友B"),
+      expect.stringContaining("朋友C"),
     ]);
     expect(distanceRows().every((row) => (row.textContent ?? "").includes("約 1 分鐘"))).toBe(true);
   });
@@ -718,8 +734,6 @@ describe("App", () => {
     expect((send as HTMLButtonElement).disabled).toBe(true);
 
     await addTwoFriends(user);
-    expect((screen.getByRole("button", { name: "送出" }) as HTMLButtonElement).disabled).toBe(true);
-    await chooseRestaurant(user);
     expect((screen.getByRole("button", { name: "送出" }) as HTMLButtonElement).disabled).toBe(false);
     await user.click(screen.getByRole("button", { name: "送出" }));
     await waitFor(() => expect(fakeApi.solve).toHaveBeenCalledTimes(1));
@@ -759,10 +773,10 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: "搜尋" }));
   }
 
-  it("shows 加為朋友 as text in meeting mode, with no switch button", () => {
+  it("shows 設定我在哪裡 as text in meeting mode, with no switch button", () => {
     render(<App />);
 
-    expect(screen.getByText("加為朋友")).toBeTruthy();
+    expect(screen.getByText("設定我在哪裡")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /放到/ })).toBeNull();
   });
 
@@ -1060,14 +1074,38 @@ describe("App", () => {
     });
   }
 
-  it("waits for a shop category before solving", async () => {
+  it("finds a meeting point without any shop category", async () => {
     const user = userEvent.setup();
     render(<App />);
     await addTwoFriends(user);
 
-    expect(screen.getByText("先選想去的種類")).toBeTruthy();
-    expect((screen.getByRole("button", { name: "找集合點" }) as HTMLButtonElement).disabled).toBe(true);
-    expect(fakeApi.solve).not.toHaveBeenCalled();
+    expect(screen.getByText("選類別可以找附近的店")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "找集合點" }) as HTMLButtonElement).disabled).toBe(false);
+    await user.click(screen.getByRole("button", { name: "找集合點" }));
+    await waitFor(() =>
+      expect(fakeApi.solve).toHaveBeenCalledWith(
+        expect.objectContaining({ categories: [], objective: "minimax" }),
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      ),
+    );
+    await user.click(await screen.findByRole("button", { name: "看結果" }));
+    expect(screen.getByRole("heading", { name: /^集合點：/ })).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "公平的店" })).toBeNull();
+    expect(screen.getAllByText("選類別可以找附近的店").length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("returns to meeting-point mode after all categories are deselected", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await addTwoFriends(user);
+    await chooseRestaurant(user);
+    await user.click(screen.getByRole("button", { name: "餐廳" }));
+    expect(screen.getByRole("button", { name: "餐廳" }).getAttribute("aria-pressed")).toBe("false");
+    fakeApi.solve.mockClear();
+    await user.click(screen.getByRole("button", { name: "找集合點" }));
+    await waitFor(() =>
+      expect(fakeApi.solve).toHaveBeenCalledWith(expect.objectContaining({ categories: [] }), expect.anything()),
+    );
   });
 
   it("lists the fairest shops and draws the tapped shop", async () => {

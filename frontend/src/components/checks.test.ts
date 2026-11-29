@@ -5,6 +5,7 @@ import type { Friend } from "./friends";
 import type { SnapCheckPoint, SnapCheckResult } from "../types/api";
 import {
   SEARCH_SNAP_MAX_M,
+  allPointsOffRoad,
   fixedCheckPoints,
   meetingCheckPoints,
   pointWarnings,
@@ -13,8 +14,8 @@ import {
   warningSummary,
 } from "./checks";
 
-const FAR = "離道路太遠（571 公尺），請移近道路";
-const BEYOND = "離道路太遠（超過 2 公里），請移近道路";
+const OFF_A = "a的位置不在路邊，請他重新放一次";
+const OFF_SELF = "你的位置不在路邊，請重新放一次";
 const ISLAND = "和其他人不在同一塊路網，車子到不了";
 
 function friend(id: string, lng: number, lat: number): Friend {
@@ -90,14 +91,14 @@ describe("pointWarnings", () => {
     const checks = {
       a: checked(121.5, 25, snap("a", { ok: false, snap_distance_m: 571.4, island: 1 })),
     };
-    expect(pointWarnings([here], checks)).toEqual({ a: FAR });
+    expect(pointWarnings([here], checks, undefined, { a: "a" })).toEqual({ a: OFF_A });
   });
 
   it("warns when the point is beyond 2 km", () => {
     const checks = {
       a: checked(121.5, 25, snap("a", { ok: false, snap_distance_m: null, snapped_lng: null, snapped_lat: null, island: null })),
     };
-    expect(pointWarnings([here], checks)).toEqual({ a: BEYOND });
+    expect(pointWarnings([here], checks, undefined, { a: "a" })).toEqual({ a: OFF_A });
   });
 
   it("warns the minority island in a meeting, using the earliest island when the counts tie", () => {
@@ -197,16 +198,38 @@ describe("searchPlacement", () => {
   });
 });
 
+describe("allPointsOffRoad", () => {
+  it("is true only when every point is checked and none are on the road", () => {
+    const points = [
+      { id: "a", lng: 1, lat: 2 },
+      { id: "b", lng: 3, lat: 4 },
+    ];
+    expect(allPointsOffRoad(points, {})).toBe(false);
+    expect(
+      allPointsOffRoad(points, {
+        a: { lng: 1, lat: 2, result: { ok: false, snap_distance_m: 50, snapped_lng: null, snapped_lat: null, island: 1 } },
+        b: { lng: 3, lat: 4, result: { ok: false, snap_distance_m: 50, snapped_lng: null, snapped_lat: null, island: 1 } },
+      }),
+    ).toBe(true);
+    expect(
+      allPointsOffRoad(points, {
+        a: { lng: 1, lat: 2, result: { ok: true, snap_distance_m: 1, snapped_lng: 1, snapped_lat: 2, island: 1 } },
+        b: { lng: 3, lat: 4, result: { ok: false, snap_distance_m: 50, snapped_lng: null, snapped_lat: null, island: 1 } },
+      }),
+    ).toBe(false);
+  });
+});
+
 describe("warningSummary", () => {
   it("joins warned points in order and is null when nothing is warned", () => {
     expect(
       warningSummary(
-        { a: FAR, b: ISLAND },
-        { a: "小美" },
+        { a: OFF_A, b: ISLAND },
+        { a: "小美", b: "b" },
         ["b", "a"],
       ),
-    ).toBe(`這個點：${ISLAND}；小美：${FAR}`);
+    ).toBe(`${ISLAND}；${OFF_A}`);
     expect(warningSummary({}, { a: "小美" }, ["a"])).toBeNull();
-    expect(warningSummary({ a: FAR }, { a: "小美" }, [])).toBeNull();
+    expect(warningSummary({ a: OFF_A }, { a: "小美" }, ["a"])).toBe(OFF_A);
   });
 });

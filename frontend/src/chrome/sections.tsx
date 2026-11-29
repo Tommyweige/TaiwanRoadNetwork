@@ -7,6 +7,7 @@ import Pseudocode from "../components/Pseudocode";
 import SearchLegend from "../components/SearchLegend";
 import { sameSearchNote } from "../components/teaching";
 import PlaceSearch from "../components/PlaceSearch";
+import { ROOM_EXPIRED_HEADLINE } from "../rooms/roomLink";
 import ResultPanel, { MeetingDetails } from "../components/ResultPanel";
 import ShopList from "../components/ShopList";
 import SolveControls from "../components/SolveControls";
@@ -38,9 +39,23 @@ export function ModeSegments({ model }: { model: ChromeModel }) {
   );
 }
 
+export function RoomExpiredCallout({ model }: { model: ChromeModel }) {
+  if (!model.room.roomExpired) return null;
+  return (
+    <div className="room-expired-callout" role="alert">
+      <p className="room-expired-callout__title">{ROOM_EXPIRED_HEADLINE}</p>
+      <button type="button" className="primary" onClick={model.room.onStartNewRoom}>
+        開新房間
+      </button>
+    </div>
+  );
+}
+
 export function SearchBlock({ model }: { model: ChromeModel }) {
   return (
     <div className="chrome-search">
+      <RoomExpiredCallout model={model} />
+      {model.mode === "meeting" && <p className="home-intro">幫朋友找中間碰面的地方</p>}
       <Search className="chrome-search__glyph" size={18} strokeWidth={2} aria-hidden />
       <PlaceSearch
         mode={model.mode}
@@ -49,12 +64,24 @@ export function SearchBlock({ model }: { model: ChromeModel }) {
         onOffIsland={model.onOffIsland}
         getViewbox={model.getViewbox}
       />
-      {model.offIsland && (
-        <p className="warn" role="alert">
-          {OFF_ISLAND_MESSAGE}
-        </p>
-      )}
-      {model.searchNote && <p className="hint">{model.searchNote}</p>}
+      <div className="chrome-search__actions">
+        <button type="button" className="link" onClick={model.onUseMyLocation}>
+          用我現在的位置
+        </button>
+        {model.mode === "meeting" && model.room.selfId === null && (
+          <button type="button" className="link" onClick={model.onOpenRoomPanel}>
+            加入房間
+          </button>
+        )}
+      </div>
+      <div className="status-rail" aria-live="polite">
+        {model.offIsland && (
+          <p className="warn" role="alert">
+            {OFF_ISLAND_MESSAGE}
+          </p>
+        )}
+        {model.searchNote && <p className="hint">{model.searchNote}</p>}
+      </div>
     </div>
   );
 }
@@ -80,12 +107,16 @@ export function ResultBlock({ model, attachRef = true }: { model: ChromeModel; a
           <ResultPanel result={model.shownResult} title="目的地" />
         ) : (
           <>
-            <ResultPanel result={model.shownResult} objective={model.objective} />
-            <ShopList
-              shops={model.shownResult.shops ?? []}
-              selectedId={model.selectedShopId}
-              onSelect={model.onSelectShop}
-            />
+            <ResultPanel result={model.shownResult} title="集合點" objective={model.objective} />
+            {(model.shownResult.shops ?? []).length > 0 ? (
+              <ShopList
+                shops={model.shownResult.shops ?? []}
+                selectedId={model.selectedShopId}
+                onSelect={model.onSelectShop}
+              />
+            ) : (
+              model.finished && <p className="hint">選類別可以找附近的店</p>
+            )}
             {model.compareText && <p className="muted compare">{model.compareText}</p>}
           </>
         )
@@ -176,6 +207,7 @@ function MeetingBody({ model }: { model: ChromeModel }) {
       <SolveControls
         categories={model.categories}
         onToggleCategory={model.onToggleCategory}
+        friendCount={model.friends.length}
         objective={model.objective}
         onObjective={model.onObjective}
         speed={model.speed}
@@ -266,11 +298,13 @@ export function ModeBody({ model }: { model: ChromeModel }) {
   return (
     <>
       {model.isFixed ? <FixedBody model={model} /> : <MeetingBody model={model} />}
-      {model.error && (
-        <p className="error" role="alert">
-          {model.error}
-        </p>
-      )}
+      <div className="status-rail status-rail--error" aria-live="polite">
+        {model.error && (
+          <p className="error" role="alert">
+            {model.error}
+          </p>
+        )}
+      </div>
     </>
   );
 }
@@ -279,7 +313,7 @@ export function Footnote({ model }: { model: ChromeModel }) {
   return (
     <>
       <p className="muted small">道路距離沿可開車道路計算，未考慮轉彎限制。</p>
-      <p className="note">{model.graphText}</p>
+      {model.graphText && <p className="note">{model.graphText}</p>}
     </>
   );
 }

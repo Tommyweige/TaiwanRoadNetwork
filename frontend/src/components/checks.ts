@@ -1,6 +1,6 @@
 import type { SnapCheckPoint, SnapCheckResult } from "../types/api";
 import { DESTINATION_ID, type Destination } from "./destination";
-import type { Friend } from "./friends";
+import { friendPlaced, type Friend } from "./friends";
 
 export const SEARCH_SNAP_MAX_M = 2000;
 
@@ -13,16 +13,19 @@ export interface PointCheck {
 
 export type Checks = Record<string, PointCheck>;
 
-const BEYOND_ROAD = "離道路太遠（超過 2 公里），請移近道路";
 const DIFFERENT_ISLAND = "和其他人不在同一塊路網，車子到不了";
 
-function farFromRoad(distanceM: number): string {
-  return `離道路太遠（${Math.round(distanceM)} 公尺），請移近道路`;
+export function offRoadWarning(name: string, self: boolean): string {
+  const trimmed = name.trim() || (self ? "你" : "這位");
+  if (self) return "你的位置不在路邊，請重新放一次";
+  return `${trimmed}的位置不在路邊，請他重新放一次`;
 }
 
 /** Points of a tab to send to /api/snap/check, in display order. Friend ids. */
 export function meetingCheckPoints(friends: Friend[]): SnapCheckPoint[] {
-  return friends.map((friend) => ({ id: friend.id, lng: friend.lng, lat: friend.lat }));
+  return friends
+    .filter(friendPlaced)
+    .map((friend) => ({ id: friend.id, lng: friend.lng, lat: friend.lat }));
 }
 
 /** DESTINATION_ID first when the destination is set, then friends. */
@@ -93,15 +96,18 @@ export function pointWarnings(
   points: SnapCheckPoint[],
   checks: Checks,
   referenceId?: string,
+  names: Record<string, string> = {},
+  selfId?: string | null,
 ): Record<string, string> {
   const warnings: Record<string, string> = {};
   const comparedTo = referenceIsland(points, checks, referenceId);
   for (const point of points) {
     const check = currentCheck(point, checks);
     if (check === null) continue;
-    const { ok, snap_distance_m: distance, island } = check.result;
+    const { ok, island } = check.result;
     if (!ok) {
-      warnings[point.id] = distance !== null ? farFromRoad(distance) : BEYOND_ROAD;
+      const label = names[point.id] ?? point.id;
+      warnings[point.id] = offRoadWarning(label, selfId !== null && selfId !== undefined && point.id === selfId);
       continue;
     }
     if (comparedTo !== null && island !== null && island !== comparedTo) {
@@ -139,7 +145,31 @@ export function warningSummary(
   for (const id of order) {
     const warning = warnings[id];
     if (warning === undefined) continue;
-    parts.push(`${names[id] ?? "這個點"}：${warning}`);
+    parts.push(warning);
   }
   return parts.length === 0 ? null : parts.join("；");
+}
+
+/** Friend ids that are placed but currently off the road (not excluded). */
+export function invalidPlacementIds(
+  friends: Friend[],
+  warnings: Record<string, string>,
+  excluded: ReadonlySet<string>,
+): string[] {
+  return friends
+    .filter((friend) => friendPlaced(friend) && !excluded.has(friend.id) && warnings[friend.id] !== undefined)
+    .map((friend) => friend.id);
+}
+
+/** True when every listed point has a current check and at least one is off the road network. */
+export function allPointsOffRoad(points: SnapCheckPoint[], checks: Checks): boolean {
+  if (points.length === 0) return false;
+  let checked = 0;
+  for (const point of points) {
+    const check = currentCheck(point, checks);
+    if (check === null) return false;
+    checked += 1;
+    if (check.result.ok) return false;
+  }
+  return checked === points.length;
 }

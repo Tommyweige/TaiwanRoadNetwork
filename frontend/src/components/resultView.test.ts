@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { FriendResult, SolveOk } from "../types/api";
-import { cleanNotes, driveTimeText, farthestFriend, rankFriends, snapNote } from "./resultView";
+import {
+  allDriveTimesSummary,
+  cleanNotes,
+  driveTimeText,
+  farthestFriend,
+  rankFriends,
+  snapNote,
+  travelImbalanceHint,
+} from "./resultView";
 
 function friend(
   over: Pick<FriendResult, "friend_id" | "name" | "color" | "distance_m" | "snap_distance_m">,
@@ -174,6 +182,38 @@ describe("farthestFriend", () => {
       snapNote: null,
       farthest: true,
     });
+  });
+});
+
+describe("travelImbalanceHint", () => {
+  it("suggests minimax when the farthest is more than twice the median distance", () => {
+    const result = solve([
+      friend({ friend_id: "a", name: "台北", color: "#0", distance_m: 10_000, snap_distance_m: 0 }),
+      friend({ friend_id: "b", name: "台中", color: "#1", distance_m: 12_000, snap_distance_m: 0 }),
+      friend({ friend_id: "c", name: "高雄", color: "#2", distance_m: 200_000, snap_distance_m: 0 }),
+    ]);
+    const hint = travelImbalanceHint(result, "min_sum");
+    expect(hint).toContain("高雄");
+    expect(hint).toContain("公平");
+  });
+
+  it("is null on minimax or balanced groups", () => {
+    const balanced = solve([
+      friend({ friend_id: "a", name: "A", color: "#0", distance_m: 10_000, snap_distance_m: 0 }),
+      friend({ friend_id: "b", name: "B", color: "#1", distance_m: 11_000, snap_distance_m: 0 }),
+    ]);
+    expect(travelImbalanceHint(balanced, "min_sum")).toBeNull();
+    expect(travelImbalanceHint(balanced, "minimax")).toBeNull();
+  });
+});
+
+describe("allDriveTimesSummary", () => {
+  it("lists every friend with a drive-time estimate", () => {
+    const result = solve([
+      friend({ friend_id: "a", name: "A", color: "#0", distance_m: 20_000, snap_distance_m: 0 }),
+      friend({ friend_id: "b", name: "B", color: "#1", distance_m: 40_000, snap_distance_m: 0 }),
+    ]);
+    expect(allDriveTimesSummary(result)).toBe("A 約 30 分鐘、B 約 60 分鐘");
   });
 });
 

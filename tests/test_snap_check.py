@@ -147,11 +147,11 @@ def test_point_on_the_island_road_reports_a_different_island(client, cache):
     assert point["island"] != _component(cache, 2)
 
 
-def test_point_about_1km_from_a_road_is_not_ok_but_snapped(client):
+def test_point_about_1km_from_a_road_is_ok_within_the_snap_radius(client):
     body = _check(client, [_point("km", *KM_AWAY)]).json()
     point = body["points"][0]
 
-    assert point["ok"] is False
+    assert point["ok"] is True
     assert point["snap_distance_m"] == pytest.approx(1000, abs=50)
     assert point["snapped_lng"] is not None
     assert point["snapped_lat"] is not None
@@ -179,7 +179,7 @@ def test_results_follow_request_order_and_echo_ids(client):
     body = _check(client, points).json()
 
     assert [p["id"] for p in body["points"]] == ["far", "grid", "isle", "km"]
-    assert [p["ok"] for p in body["points"]] == [False, True, True, False]
+    assert [p["ok"] for p in body["points"]] == [False, True, True, True]
 
 
 def test_bad_requests_are_422(client):

@@ -18,8 +18,8 @@ export type ServerMessage =
 export interface RoomHello {
   name: string;
   password: string;
-  lng: number;
-  lat: number;
+  lng?: number;
+  lat?: number;
 }
 
 /** Same-origin socket. The dev server forwards `/rooms` to the room program on port 8001. */
@@ -43,6 +43,7 @@ function isFriend(value: unknown): value is Friend {
   if (typeof friend.color !== "string" || !/^#[0-9A-Fa-f]{6}$/.test(friend.color)) return false;
   if (typeof friend.lng !== "number" || typeof friend.lat !== "number") return false;
   if (!Number.isFinite(friend.lng) || !Number.isFinite(friend.lat)) return false;
+  if (friend.placed === false) return true;
   return onTaiwanIsland(friend.lng, friend.lat);
 }
 

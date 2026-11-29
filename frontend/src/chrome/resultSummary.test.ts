@@ -37,15 +37,14 @@ function solve(friends: FriendResult[], place: string | null): SolveOk {
 }
 
 describe("resultSummary", () => {
-  it("names the meeting place, the farthest friend, and that friend's drive time", () => {
+  it("names the meeting place and every friend's drive time", () => {
     const line = resultSummary({
       kind: "meeting",
       result: solve([friend("小華", 8_000), friend("阿明", 2_000)], "象山"),
       destinationName: "不該用目的地",
     });
 
-    // 8 km at 40 km/h is 12 minutes. 象山 is the nearest named place, so it is the meeting title.
-    expect(line).toEqual({ title: "象山", who: "小華", time: "約 12 分鐘" });
+    expect(line).toEqual({ title: "象山", who: "阿明 約 3 分鐘、小華 約 12 分鐘", time: "" });
   });
 
   it("uses the county and district when a meeting has no nearby place", () => {
@@ -55,7 +54,7 @@ describe("resultSummary", () => {
       destinationName: "目的地",
     });
 
-    expect(line).toEqual({ title: "臺北市信義區", who: "小華", time: "約 12 分鐘" });
+    expect(line).toEqual({ title: "臺北市信義區", who: "小華 約 12 分鐘", time: "" });
   });
 
   it("names the destination, the farthest friend, and that friend's drive time", () => {
@@ -65,6 +64,6 @@ describe("resultSummary", () => {
       destinationName: "公司",
     });
 
-    expect(line).toEqual({ title: "公司", who: "小華", time: "約 12 分鐘" });
+    expect(line).toEqual({ title: "公司", who: "阿明 約 3 分鐘、小華 約 12 分鐘", time: "" });
   });
 });

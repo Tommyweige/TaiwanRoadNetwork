@@ -121,6 +121,31 @@ describe("RoomConnection", () => {
     expect(seen.left).toBe(1);
   });
 
+  it("moveNow sends immediately and cancels a pending throttle", () => {
+    const socket = new FakeSocket();
+    socket.open();
+    const clock = { now: 0, queued: null as (() => void) | null };
+    const conn = new RoomConnection(
+      socket,
+      handlers(),
+      50,
+      () => clock.now,
+      (fn) => {
+        clock.queued = fn;
+        return 1 as unknown as ReturnType<typeof setTimeout>;
+      },
+      () => {
+        clock.queued = null;
+      },
+    );
+    conn.move(121.5, 25);
+    conn.moveNow(121.52, 25.04);
+    expect(socket.sent).toHaveLength(2);
+    expect(JSON.parse(socket.sent[0] ?? "{}")).toMatchObject({ op: "move", lng: 121.5, lat: 25 });
+    expect(JSON.parse(socket.sent[1] ?? "{}")).toMatchObject({ op: "move", lng: 121.52, lat: 25.04 });
+    expect(clock.queued).toBeNull();
+  });
+
   it("sends leave without a friend id", () => {
     const socket = new FakeSocket();
     socket.open();

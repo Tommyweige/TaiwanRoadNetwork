@@ -3,7 +3,7 @@
 import math
 
 from app.main import app
-from app.metro import OFFICIAL_LINES, line_for_tags, metro_routes, routes_from_payload
+from app.metro import OFFICIAL_LINES, line_for_tags, metro_routes, routes_from_payload, suggest_metro_stations
 from fastapi.testclient import TestClient
 
 # Published colors. A change here has to come from the operator, not from a new palette.
@@ -175,3 +175,11 @@ def test_metro_routes_endpoint_returns_the_official_colors():
     assert len(body["routes"][0]["paths"][0]) >= 2
     served = [station["name"] for route in body["routes"] for station in route["stations"]]
     assert "動物園" in served
+
+
+def test_suggest_metro_stations_finds_ximen_spelling_variants():
+    hits = suggest_metro_stations("西門", 121.5, 25.04)
+    names = [row["name"] for row in hits]
+    assert any("西門" in name for name in names)
+    hits2 = suggest_metro_stations("捷運西門站", 121.5, 25.04)
+    assert len(hits2) >= 1

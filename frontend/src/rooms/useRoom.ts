@@ -9,6 +9,8 @@ import {
   roomShareUrl,
   type RoomPathCode,
 } from "./roomLink";
+import { clearRoomTab, loadRoomTab, saveRoomTab, type RoomTabState } from "./roomSession";
+import { onTaiwanIsland } from "../map/island";
 import { ROOM_CODE_MESSAGE, ROOM_DISCONNECTED, ROOM_SERVER_DOWN, normalizeRoomCode, roomSocketUrl } from "./protocol";
 
 export interface RoomPanelModel {
@@ -22,6 +24,10 @@ export interface RoomPanelModel {
   shareUrl: string | null;
   preferOpen: boolean;
   needsHomeLink: boolean;
+  /** Bumped when chrome asks to expand the room form. */
+  openNonce: number;
+  roomExpired: boolean;
+  onStartNewRoom: () => void;
   onCreate: (name: string, password: string) => void;
   onJoin: (code: string, password: string, name: string) => void;
   onLeave: () => void;
@@ -31,7 +37,10 @@ export interface RoomPanelModel {
 
 export interface RoomApi {
   panel: RoomPanelModel;
+  requestOpenRoom: () => void;
   moveIfSelf: (id: string, lng: number, lat: number) => void;
+  /** Commits self position to the room server (search / drag end). */
+  commitSelfPosition: (lng: number, lat: number) => void;
   renameIfSelf: (id: string, name: string) => void;
 }
 
@@ -50,6 +59,7 @@ export function useRoom<R>(
   const [linkError, setLinkError] = useState<string | null>(pathFromUrl === "invalid" ? ROOM_PATH_INVALID : null);
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [openNonce, setOpenNonce] = useState(0);
   const dispatchRef = useRef(dispatch);
   dispatchRef.current = dispatch;
   const selfIdRef = useRef(selfId);
@@ -59,6 +69,34 @@ export function useRoom<R>(
   const connRef = useRef<RoomConnection | null>(null);
   const generation = useRef(0);
   const autoJoinDone = useRef(false);
+  const pendingCreds = useRef<{ password: string; name: string } | null>(null);
+
+  const rememberSelfPoint = useCallback((lng: number, lat: number) => {
+    const tab = loadRoomTab();
+    if (tab === null || !onTaiwanIsland(lng, lat)) return;
+    saveRoomTab({ ...tab, lng, lat });
+  }, []);
+
+  const joinHello = useCallback((code: string, name: string, password: string): RoomHello & { code: string } => {
+    const tab = loadRoomTab();
+    const hello: RoomHello & { code: string } = { code, name, password };
+    if (
+      tab?.code === code &&
+      tab.lng !== undefined &&
+      tab.lat !== undefined &&
+      onTaiwanIsland(tab.lng, tab.lat)
+    ) {
+      hello.lng = tab.lng;
+      hello.lat = tab.lat;
+    }
+    return hello;
+  }, []);
+
+  const tabFromCreds = (code: string, creds: { password: string; name: string }): RoomTabState => ({
+    code,
+    password: creds.password,
+    name: creds.name,
+  });
 
   useEffect(() => {
     return () => {
@@ -72,6 +110,15 @@ export function useRoom<R>(
     setLinkError(null);
     setError(null);
     pushHomePath();
+  }, []);
+
+  const onStartNewRoom = useCallback(() => {
+    setError(null);
+    setLinkError(null);
+    clearRoomTab();
+    autoJoinDone.current = false;
+    pushHomePath();
+    setOpenNonce((value) => value + 1);
   }, []);
 
   const begin = useCallback((hello: (conn: RoomConnection) => void) => {
@@ -96,6 +143,16 @@ export function useRoom<R>(
         setConnecting(false);
         setError(null);
         setLinkError(null);
+        const creds = pendingCreds.current ?? loadRoomTab();
+        const prior = loadRoomTab();
+        const self = message.friends.find((friend) => friend.id === message.selfId);
+        saveRoomTab({
+          code: message.code,
+          password: creds?.password ?? "",
+          name: creds?.name ?? "",
+          ...(self !== undefined && self.placed !== false ? { lng: self.lng, lat: self.lat } : prior?.lng !== undefined ? { lng: prior.lng, lat: prior.lat } : {}),
+        });
+        pendingCreds.current = null;
         pushRoomPath(message.code);
         dispatchRef.current({
           type: "roomEntered",
@@ -106,6 +163,11 @@ export function useRoom<R>(
       },
       onFriends: (message) => {
         if (current !== generation.current) return;
+        const selfId = selfIdRef.current;
+        if (selfId !== null) {
+          const self = message.friends.find((friend) => friend.id === selfId);
+          if (self !== undefined && self.placed !== false) rememberSelfPoint(self.lng, self.lat);
+        }
         dispatchRef.current({ type: "roomFriends", friends: message.friends });
       },
       onError: (message) => {
@@ -151,7 +213,8 @@ export function useRoom<R>(
   const onCreate = useCallback(
     (name: string, password: string) => {
       const point = centerRef.current();
-      begin((conn) => conn.create({ name, password, lng: point.lng, lat: point.lat }));
+      pendingCreds.current = { password, name };
+      begin((conn) => conn.create({ name, password }));
     },
     [begin],
   );
@@ -163,15 +226,23 @@ export function useRoom<R>(
         setError(ROOM_CODE_MESSAGE);
         return;
       }
-      const point = centerRef.current();
+      pendingCreds.current = { password, name };
+      const prior = loadRoomTab();
+      saveRoomTab({
+        ...tabFromCreds(normalized, { password, name }),
+        ...(prior?.code === normalized && prior.lng !== undefined && prior.lat !== undefined
+          ? { lng: prior.lng, lat: prior.lat }
+          : {}),
+      });
       pushRoomPath(normalized);
-      begin((conn) => conn.join({ code: normalized, name, password, lng: point.lng, lat: point.lat }));
+      begin((conn) => conn.join(joinHello(normalized, name, password)));
     },
     [begin],
   );
 
   const onLeave = useCallback(() => {
     const conn = connRef.current;
+    clearRoomTab();
     pushHomePath();
     if (conn === null) {
       selfIdRef.current = null;
@@ -196,6 +267,15 @@ export function useRoom<R>(
     connRef.current?.move(lng, lat);
   }, []);
 
+  const commitSelfPosition = useCallback(
+    (lng: number, lat: number) => {
+      if (selfIdRef.current === null) return;
+      rememberSelfPoint(lng, lat);
+      connRef.current?.moveNow(lng, lat);
+    },
+    [rememberSelfPoint],
+  );
+
   const renameIfSelf = useCallback((id: string, name: string) => {
     if (selfIdRef.current === null || id !== selfIdRef.current) return;
     connRef.current?.rename(name);
@@ -204,16 +284,25 @@ export function useRoom<R>(
   useEffect(() => {
     if (pathCode === null || autoJoinDone.current || selfId !== null || connecting) return;
     autoJoinDone.current = true;
-    onJoin(pathCode, "", "");
+    const tab = loadRoomTab();
+    const password = tab?.code === pathCode ? tab.password : "";
+    const name = tab?.code === pathCode ? tab.name : "";
+    onJoin(pathCode, password, name);
   }, [pathCode, selfId, connecting, onJoin]);
 
   const phase = selfId !== null ? "in" : connecting ? "connecting" : "idle";
   const shareUrl = code !== null ? roomShareUrl(window.location.origin, code) : null;
   const preferOpen = linkError !== null || pathCode !== null;
+  const roomExpired = error !== null && isMissingRoomError(error);
   const needsHomeLink =
-    linkError !== null || (error !== null && (isMissingRoomError(error) || error === ROOM_PATH_INVALID));
+    linkError !== null || (error !== null && (roomExpired || error === ROOM_PATH_INVALID));
+
+  const requestOpenRoom = useCallback(() => {
+    setOpenNonce((value) => value + 1);
+  }, []);
 
   return {
+    requestOpenRoom,
     panel: {
       code,
       selfId,
@@ -224,6 +313,9 @@ export function useRoom<R>(
       shareUrl,
       preferOpen,
       needsHomeLink,
+      openNonce,
+      roomExpired,
+      onStartNewRoom,
       onCreate,
       onJoin,
       onLeave,
@@ -231,6 +323,7 @@ export function useRoom<R>(
       onGoHome,
     },
     moveIfSelf,
+    commitSelfPosition,
     renameIfSelf,
   };
 }

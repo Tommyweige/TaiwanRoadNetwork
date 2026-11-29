@@ -7,6 +7,7 @@ import {
   pushRoomPath,
   roomCodeFromPath,
   roomPathFor,
+  roomInviteCopyText,
   roomShareUrl,
   ROOM_PATH_INVALID,
 } from "./roomLink";
@@ -53,6 +54,15 @@ describe("history helpers", () => {
     expect(calls.length).toBe(2);
     expect(calls[0]).toEqual([null, "", "/r/0001"]);
     expect(calls[1]).toEqual([null, "", "/"]);
+  });
+});
+
+describe("roomInviteCopyText", () => {
+  it("includes the full URL and a one-line invite", () => {
+    const text = roomInviteCopyText("https://example.test", "1234");
+    expect(text).toContain("https://example.test/r/1234");
+    expect(text).toContain("1234");
+    expect(text.split("\n").length).toBeGreaterThanOrEqual(2);
   });
 });
 

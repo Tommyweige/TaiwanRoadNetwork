@@ -1,5 +1,6 @@
-import type { SolveOk } from "../types/api";
+import type { Objective, SolveOk } from "../types/api";
 import { formatKm } from "./format";
+import { OBJECTIVE_LABEL } from "./objective";
 
 export const DRIVE_KMH = 40;
 export const SNAP_NOTE_MIN_M = 50;
@@ -55,6 +56,25 @@ export function rankFriends(result: SolveOk): RankedFriend[] {
 export function farthestFriend(result: SolveOk): RankedFriend | null {
   if (result.friends.length < 2) return null;
   return rankFriends(result).find((friend) => friend.farthest) ?? null;
+}
+
+/** One line listing every friend's drive-time estimate. */
+export function allDriveTimesSummary(result: SolveOk): string {
+  return rankFriends(result)
+    .map((friend) => `${friend.name} ${friend.driveText}`)
+    .join("、");
+}
+
+/** Suggest minimax when min_sum leaves one person driving much farther than the median. */
+export function travelImbalanceHint(result: SolveOk, objective: Objective): string | null {
+  if (objective !== "min_sum" || result.friends.length < 2) return null;
+  const distances = result.friends.map((friend) => friend.distance_m).sort((a, b) => a - b);
+  const max = distances[distances.length - 1];
+  const median = distances[Math.floor(distances.length / 2)];
+  if (max === undefined || median === undefined || max <= 2 * median) return null;
+  const far = farthestFriend(result);
+  if (far === null) return null;
+  return `最遠的 ${far.name} ${far.driveText}；若希望縮短最遠那段，可改用「${OBJECTIVE_LABEL.minimax}」。`;
 }
 
 /** Notes as shown on the card: drops any note containing "轉彎限制" (the page footer already says it), replaces any note containing "分析區域" with "只搜尋這幾個點周圍的道路", trims a trailing "。", removes duplicates (keeping the first), keeps order. */

@@ -16,7 +16,7 @@ import type { GraphStatus, Objective, SolveOk, ViewBox } from "../types/api";
 export interface ChromeModel {
   mode: Mode;
   onMode: (mode: Mode) => void;
-  graphText: string;
+  graphText: string | null;
   searchNote: string | null;
   /** A click or search result was outside Taiwan island. */
   offIsland: boolean;
@@ -71,11 +71,13 @@ export interface ChromeModel {
   sheetSize: SheetSize;
   onSheet: (action: SheetAction) => void;
   room: RoomPanelModel;
+  onOpenRoomPanel: () => void;
+  onUseMyLocation: () => void;
 }
 
 /** Footnote line for the backend and the loaded road network. Wording matches the current panel. */
-export function graphStatusText(graph: GraphStatus | "unreachable" | null): string {
-  if (graph === null) return "正在確認後端狀態…";
+export function graphStatusText(graph: GraphStatus | "unreachable" | null): string | null {
+  if (graph === null) return null;
   if (graph === "unreachable") return NETWORK_MESSAGE;
   if (!graph.loaded) return "道路資料尚未載入";
   return `道路資料：${graph.node_count.toLocaleString()} 個路口`;

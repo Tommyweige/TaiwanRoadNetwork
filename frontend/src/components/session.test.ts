@@ -325,6 +325,14 @@ describe("runs", () => {
     expect(staleSettled).toBe(current);
   });
 
+  it("clears the error when a run succeeds", () => {
+    let s = sessionReducer(initialSession<Run>(), { type: "runStarted", tab: "meeting", token: 1 });
+    s = sessionReducer(s, { type: "runFailed", tab: "meeting", token: 1, error: "失敗" });
+    s = sessionReducer(s, { type: "runStarted", tab: "meeting", token: 2 });
+    s = sessionReducer(s, { type: "runSucceeded", tab: "meeting", token: 2, run: MEETING_RUN });
+    expect(s.meeting.error).toBeNull();
+  });
+
   it("applies runSucceeded, runFailed and runSettled when the token is current", () => {
     let s = sessionReducer(initialSession<Run>(), { type: "runStarted", tab: "fixed", token: 7 });
     expect(s.fixed.solving).toBe(true);
@@ -649,10 +657,10 @@ describe("edits against a finished run", () => {
 describe("objective comparison", () => {
   it("records the old objective when a fresh run is switched with a summary", () => {
     const before = meetingReady();
-    const next = sessionReducer(before, { type: "setObjective", objective: "minimax", summary: COMPARE });
-    expect(before.meeting.objective).toBe("min_sum");
-    expect(next.meeting.objective).toBe("minimax");
-    expect(next.meeting.previous).toEqual({ objective: "min_sum", ...COMPARE });
+    const next = sessionReducer(before, { type: "setObjective", objective: "min_sum", summary: COMPARE });
+    expect(before.meeting.objective).toBe("minimax");
+    expect(next.meeting.objective).toBe("min_sum");
+    expect(next.meeting.previous).toEqual({ objective: "minimax", ...COMPARE });
     expect(next.meeting.run).toBeNull();
     expect(next.meeting.friends).toBe(before.meeting.friends);
     expect(next.fixed).toBe(before.fixed);
@@ -676,12 +684,12 @@ describe("objective comparison", () => {
       lng: 120,
       lat: 23,
     });
-    const fromStale = sessionReducer(stale, { type: "setObjective", objective: "minimax", summary: COMPARE });
+    const fromStale = sessionReducer(stale, { type: "setObjective", objective: "min_sum", summary: COMPARE });
     expect(fromStale.meeting.previous).toBeNull();
     expect(fromStale.meeting.run).toBeNull();
-    expect(fromStale.meeting.objective).toBe("minimax");
+    expect(fromStale.meeting.objective).toBe("min_sum");
 
-    const noSummary = sessionReducer(fresh, { type: "setObjective", objective: "minimax" });
+    const noSummary = sessionReducer(fresh, { type: "setObjective", objective: "min_sum" });
     expect(noSummary.meeting.previous).toBeNull();
     expect(noSummary.meeting.run).toBeNull();
 
@@ -696,7 +704,7 @@ describe("objective comparison", () => {
   it("clears the comparison when a meeting point changes", () => {
     const compared = sessionReducer(meetingReady(), {
       type: "setObjective",
-      objective: "minimax",
+      objective: "min_sum",
       summary: COMPARE,
     });
 
@@ -715,13 +723,13 @@ describe("objective comparison", () => {
 
   it("ignores a summary when the objective does not change", () => {
     const before = meetingReady();
-    expect(sessionReducer(before, { type: "setObjective", objective: "min_sum", summary: COMPARE })).toBe(before);
+    expect(sessionReducer(before, { type: "setObjective", objective: "minimax", summary: COMPARE })).toBe(before);
   });
 
   it("a deferred click does not clear the comparison kept across the next run", () => {
-    let s = sessionReducer(meetingReady(), { type: "setObjective", objective: "minimax", summary: COMPARE });
+    let s = sessionReducer(meetingReady(), { type: "setObjective", objective: "min_sum", summary: COMPARE });
     s = settle(s, "meeting", 9, MEETING_RUN);
-    expect(s.meeting.previous).toEqual({ objective: "min_sum", ...COMPARE });
+    expect(s.meeting.previous).toEqual({ objective: "minimax", ...COMPARE });
     const held = sessionReducer(s, { type: "addFriend", lng: 122, lat: 26 });
     expect(held.meeting.pending).toEqual({ lng: 122, lat: 26 });
     expect(held.meeting.previous).toEqual(s.meeting.previous);

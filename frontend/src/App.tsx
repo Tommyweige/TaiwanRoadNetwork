@@ -6,6 +6,7 @@ import { ApiError, runErrorMessage, solveFailureMessage } from "./api/errors";
 import {
   fixedCheckPoints,
   meetingCheckPoints,
+  allPointsOffRoad,
   pointWarnings,
   toChecks,
   warningSummary,
@@ -20,12 +21,12 @@ import {
 } from "./components/destination";
 import { DEFAULT_SPEED, formatKm, speedDurationMs, type Speed } from "./components/format";
 import { toFriendInputs, withFriendNames } from "./components/friends";
-import { suggestionCenter, type SearchTarget } from "./components/search";
+import { defaultTarget, suggestionCenter, type SearchTarget } from "./components/search";
 import { roomCodeFromPath } from "./rooms/roomLink";
 import { useRoom } from "./rooms/useRoom";
 import { onTaiwanIsland } from "./map/island";
 import { initialSession, sessionReducer, type Mode } from "./components/session";
-import { OBJECTIVE_LABEL } from "./components/SolveControls";
+import { OBJECTIVE_LABEL, effectiveMeetingObjective } from "./components/objective";
 import { applySelectedShop } from "./components/shops";
 import DesktopChrome from "./chrome/DesktopChrome";
 import PhoneChrome from "./chrome/PhoneChrome";
@@ -92,6 +93,15 @@ export default function App() {
   /** Note when a search pick was moved onto a nearby road. */
   const [searchNote, setSearchNote] = useState<string | null>(null);
   const [offIsland, setOffIsland] = useState(false);
+  const showPlacementMessage = useCallback((next: "off-island" | string | null) => {
+    if (next === "off-island") {
+      setSearchNote(null);
+      setOffIsland(true);
+      return;
+    }
+    setOffIsland(false);
+    setSearchNote(next);
+  }, []);
   /** Desktop right card. Collapsed, it is not on the map. */
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const viewboxRef = useRef<(() => ViewBox | null) | null>(null);
@@ -179,6 +189,7 @@ export default function App() {
   };
 
   const moveIfSelf = roomApi.moveIfSelf;
+  const commitSelfPosition = roomApi.commitSelfPosition;
   const mergePlacementCheck = useCallback(
     (tab: Mode, id: string, lng: number, lat: number, result: import("./types/api").SnapCheckResult | null) => {
       const checks = placementChecks(id, lng, lat, result);
@@ -217,20 +228,22 @@ export default function App() {
   const onPlaceFriend = useCallback(
     async (id: string, lng: number, lat: number) => {
       if (!onTaiwanIsland(lng, lat)) {
-        setOffIsland(true);
+        showPlacementMessage("off-island");
         return;
       }
-      setOffIsland(false);
+      if (sessionRef.current.room.selfId === id) commitSelfPosition(lng, lat);
       const placed = await snapPlace(id, lng, lat);
       if (!onTaiwanIsland(placed.lng, placed.lat)) {
-        setOffIsland(true);
+        showPlacementMessage("off-island");
         return;
       }
+      showPlacementMessage(placed.message);
       dispatch({ type: "moveFriend", id, lng: placed.lng, lat: placed.lat });
       mergePlacementCheck("meeting", id, placed.lng, placed.lat, placed.result);
       moveIfSelf(id, placed.lng, placed.lat);
+      if (sessionRef.current.room.selfId === id) commitSelfPosition(placed.lng, placed.lat);
     },
-    [mergePlacementCheck, moveIfSelf, snapPlace],
+    [commitSelfPosition, mergePlacementCheck, moveIfSelf, showPlacementMessage, snapPlace],
   );
 
   // First click places the destination; later clicks add a friend. `name` only names that friend.
@@ -283,6 +296,15 @@ export default function App() {
   }, [mode]);
 
   useEffect(() => {
+    if (!offIsland && searchNote === null) return;
+    const id = window.setTimeout(() => {
+      setOffIsland(false);
+      setSearchNote(null);
+    }, 4000);
+    return () => window.clearTimeout(id);
+  }, [offIsland, searchNote]);
+
+  useEffect(() => {
     if (checkPoints.length === 0 || checkPoints.length > 11) return;
     const tab = mode;
     const points = checkPoints;
@@ -303,18 +325,20 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on checkKey instead of checkPoints on purpose
   }, [mode, checkKey]);
 
+  const names: Record<string, string> = {};
+  for (const friend of friends) names[friend.id] = friend.name;
+  names[DESTINATION_ID] = destinationName(destination);
   const warnings = useMemo(
     () =>
       pointWarnings(
         checkPoints,
         active.checks,
         mode === "fixed" ? DESTINATION_ID : undefined,
+        names,
+        session.room.selfId,
       ),
-    [checkPoints, active.checks, mode],
+    [checkPoints, active.checks, mode, names, session.room.selfId],
   );
-  const names: Record<string, string> = {};
-  for (const friend of friends) names[friend.id] = friend.name;
-  names[DESTINATION_ID] = destinationName(destination);
   const summaryLine = warningSummary(
     warnings,
     names,
@@ -326,39 +350,50 @@ export default function App() {
   const onMapClick = (lng: number, lat: number) => {
     void (async () => {
       if (!onTaiwanIsland(lng, lat)) {
-        setOffIsland(true);
+        showPlacementMessage("off-island");
         return;
       }
-      setOffIsland(false);
       const placed = await snapPlace("map", lng, lat);
       if (!onTaiwanIsland(placed.lng, placed.lat)) {
-        setOffIsland(true);
+        showPlacementMessage("off-island");
         return;
       }
       const tab = modeRef.current;
       if (tab === "fixed") onFixedMapClick(placed.lng, placed.lat, undefined, true);
-      else onAddFriend(placed.lng, placed.lat, undefined, sessionRef.current[tab].run !== null ? undefined : true);
-      if (tab === "meeting") setSearchNote(placed.message);
+      else {
+        onAddFriend(placed.lng, placed.lat, undefined, sessionRef.current[tab].run !== null ? undefined : true);
+        const selfId = sessionRef.current.room.selfId;
+        if (selfId !== null) commitSelfPosition(placed.lng, placed.lat);
+      }
+      if (tab === "meeting") showPlacementMessage(placed.message);
     })();
   };
 
   const onSearchPick = async (lng: number, lat: number, name: string, target: SearchTarget) => {
     if (!onTaiwanIsland(lng, lat)) {
-      setOffIsland(true);
+      showPlacementMessage("off-island");
       return;
     }
+    setCamera((prev) => ({
+      event: "search-fly",
+      center: [lng, lat],
+      seq: (prev?.seq ?? 0) + 1,
+    }));
     const pickMode = mode;
     const placed = await snapPlace("search", lng, lat);
     if (modeRef.current !== pickMode) return;
     if (!onTaiwanIsland(placed.lng, placed.lat)) {
-      setOffIsland(true);
+      showPlacementMessage("off-island");
       return;
     }
-    setOffIsland(false);
-    if (target === "friend") onAddFriend(placed.lng, placed.lat, name, true);
-    else dispatch({ type: "fixedClick", lng: placed.lng, lat: placed.lat, name, direct: true, as: target });
+    if (target === "friend") {
+      onAddFriend(placed.lng, placed.lat, name, true);
+      commitSelfPosition(placed.lng, placed.lat);
+      const selfId = sessionRef.current.room.selfId;
+      if (selfId !== null) mergePlacementCheck("meeting", selfId, placed.lng, placed.lat, placed.result);
+    } else dispatch({ type: "fixedClick", lng: placed.lng, lat: placed.lat, name, direct: true, as: target });
     setCamera((prev) => ({ event: "search-pick", seq: (prev?.seq ?? 0) + 1 }));
-    setSearchNote(placed.message);
+    showPlacementMessage(placed.message);
   };
 
   // Renaming keeps the current run (and any solve in flight); its names are overlaid below.
@@ -426,7 +461,7 @@ export default function App() {
   const onSolve = async (objectiveOverride?: Objective) => {
     const tab = "meeting" as const;
     const meeting = sessionRef.current.meeting;
-    if (meeting.categories.length === 0 || meeting.friends.length < 2) return;
+    if (meeting.friends.length < 2) return;
     setShowSolveRetry(false);
     solveCancelledRef.current = false;
     setSolvePhase("computing");
@@ -436,10 +471,14 @@ export default function App() {
     const timeout = window.setTimeout(() => controller.abort(), SOLVE_TIMEOUT_MS);
     try {
       const api = await getApi();
+      const objective = effectiveMeetingObjective(
+        meeting.friends.length,
+        objectiveOverride ?? meeting.objective,
+      );
       const res = await api.solve(
         {
           friends: toFriendInputs(meeting.friends),
-          objective: objectiveOverride ?? meeting.objective,
+          objective,
           categories: meeting.categories,
         },
         { signal: controller.signal },
@@ -552,6 +591,7 @@ export default function App() {
   };
 
   const tooFew = friends.length < 2;
+  const placementBlocked = allPointsOffRoad(checkPoints, active.checks);
   const isFixed = mode === "fixed";
 
   const [shopPick, setShopPick] = useState<{ runId: string; placeId: string } | null>(null);
@@ -621,7 +661,7 @@ export default function App() {
     graphText: graphStatusText(graph),
     searchNote,
     offIsland,
-    onOffIsland: setOffIsland,
+    onOffIsland: () => showPlacementMessage("off-island"),
     onSearchPick,
     getViewbox: () => viewboxRef.current?.() ?? null,
     points: {
@@ -655,15 +695,21 @@ export default function App() {
     onResetDestination,
     speed,
     onSpeed,
-    canSolve: !tooFew && session.meeting.categories.length > 0,
+    canSolve: !tooFew && !placementBlocked,
     onSolve: () => void onSolve(),
     categories: session.meeting.categories,
-    onToggleCategory: (id) => dispatch({ type: "toggleCategory", id }),
+    onToggleCategory: (id) => {
+      dispatch({ type: "toggleCategory", id });
+      setShopPick(null);
+      queueMicrotask(() => {
+        if (sessionRef.current.meeting.friends.length >= 2) void onSolve();
+      });
+    },
     selectedShopId,
     onSelectShop: (placeId) => {
       if (run !== null) setShopPick({ runId: run.result.run_id, placeId });
     },
-    canFixed: toFixedSolveRequest(friends, destination) !== null,
+    canFixed: toFixedSolveRequest(friends, destination) !== null && !placementBlocked,
     onFixedSolve: () => void onFixedSolve(),
     showOneMoreHint: mode === "meeting" && friends.length === 1,
     onSkipToEnd: () => resultRef.current?.scrollIntoView({ block: "start", behavior: scrollBehavior() }),
@@ -679,6 +725,20 @@ export default function App() {
     sheetSize,
     onSheet: dispatchSheet,
     room: roomApi.panel,
+    onOpenRoomPanel: roomApi.requestOpenRoom,
+    onUseMyLocation: () => {
+      if (!navigator.geolocation) return;
+      navigator.geolocation.getCurrentPosition((pos) => {
+        const target = defaultTarget(modeRef.current, {
+          hasDestination: sessionRef.current.fixed.destination !== null,
+          friendCount:
+            modeRef.current === "meeting"
+              ? sessionRef.current.meeting.friends.length
+              : sessionRef.current.fixed.friends.length,
+        });
+        void onSearchPick(pos.coords.longitude, pos.coords.latitude, "我的位置", target);
+      });
+    },
   };
 
 
@@ -691,7 +751,7 @@ export default function App() {
         onMoveMarker={isFixed ? onFixedMove : onMoveFriend}
         onPlaceMarker={isFixed ? onPlaceFixed : onPlaceFriend}
         lockedFriendIds={isFixed ? undefined : lockedFriendIds}
-        onOffIsland={() => setOffIsland(true)}
+        onOffIsland={() => showPlacementMessage("off-island")}
         fitPadding={fitPadding(isPhone, sheetSize, window.innerHeight, inspectorOpen)}
         controlsHost={isPhone ? controlsHost : null}
         labelResult={shownResult ?? undefined}

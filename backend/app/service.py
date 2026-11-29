@@ -60,14 +60,18 @@ from app.places.build import (
     locate,
     nearest_places,
 )
+from app.metro import suggest_metro_stations
+from app.places.build import suggest_admin_areas as rank_admin_areas
+from app.places.landmarks import suggest_landmarks
 from app.places.build import (
     suggest_places as rank_places,
 )
 from app.places.rank import rank_shops
 
 MAX_RUNS = 10
-MAX_SNAP_M = 300.0
-CHECK_RADIUS_M = 2000.0
+ROAD_SNAP_THRESHOLD_M = 2000.0
+MAX_SNAP_M = ROAD_SNAP_THRESHOLD_M
+CHECK_RADIUS_M = ROAD_SNAP_THRESHOLD_M
 BASE_BUFFER_M = 5000.0
 RETRY_FACTOR = 4
 COORD_DECIMALS = 6
@@ -267,15 +271,7 @@ class PlaygroundService:
             })
         return out
 
-    def suggest_places(
-        self,
-        q: str,
-        center_lon: float,
-        center_lat: float,
-        viewbox: tuple[float, float, float, float] | None = None,
-    ) -> list[dict]:
-        """Ranked place suggestions, with the county and district of each point."""
-        hits = rank_places(self.places, q, center_lon, center_lat, viewbox=viewbox)
+    def _attach_admin(self, hits: list[dict]) -> list[dict]:
         suggestions = []
         for hit in hits:
             where = locate(self.admin_areas, hit["lng"], hit["lat"])
@@ -285,6 +281,64 @@ class PlaygroundService:
                 "district": where[1] if where else None,
             })
         return suggestions
+
+    def _merge_local_suggestions(
+        self,
+        q: str,
+        center_lon: float,
+        center_lat: float,
+        viewbox: tuple[float, float, float, float] | None,
+        limit: int = 8,
+    ) -> list[dict]:
+        """Places, 捷運站, and 區域, de-duplicated, in one ranked list."""
+        merged: list[dict] = []
+        seen: set[tuple[str, int, int]] = set()
+        for hit in (
+            *suggest_landmarks(q, center_lon, center_lat, limit=limit),
+            *suggest_metro_stations(q, center_lon, center_lat, limit=limit),
+            *rank_admin_areas(self.admin_areas, q, center_lon, center_lat, limit=limit),
+            *rank_places(self.places, q, center_lon, center_lat, viewbox=viewbox, limit=limit),
+        ):
+            key = (hit["name"], round(hit["lng"], 4), round(hit["lat"], 4))
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(hit)
+            if len(merged) >= limit:
+                break
+        return merged
+
+    def suggest_places(
+        self,
+        q: str,
+        center_lon: float,
+        center_lat: float,
+        viewbox: tuple[float, float, float, float] | None = None,
+    ) -> list[dict]:
+        """Ranked place suggestions, with the county and district of each point."""
+        hits = self._merge_local_suggestions(q, center_lon, center_lat, viewbox)
+        return self._attach_admin(hits)
+
+    def local_geocode(self, q: str, center_lon: float, center_lat: float) -> list[dict]:
+        """Instant matches from the local cache (捷運, 區域, named places)."""
+        hits = self._merge_local_suggestions(q, center_lon, center_lat, None, limit=5)
+        out: list[dict] = []
+        for hit in hits:
+            where = locate(self.admin_areas, hit["lng"], hit["lat"])
+            address = ""
+            if where:
+                address = f"{where[0]}{where[1]}"
+            elif hit.get("category"):
+                address = str(hit["category"])
+            out.append(
+                {
+                    "name": hit["name"],
+                    "address": address,
+                    "lat": hit["lat"],
+                    "lng": hit["lng"],
+                }
+            )
+        return out
 
     # --- solve ------------------------------------------------------------------
 
@@ -574,12 +628,9 @@ class PlaygroundService:
                 "snap_distance_m": r.snap_distance_m,
             })
             if r.reason == "too_far":
-                messages.append(
-                    f"{_quote_names([f['name']])}離最近的道路 {r.snap_distance_m:.0f} 公尺，"
-                    f"超過 {MAX_SNAP_M:.0f} 公尺，請把位置移近道路"
-                )
+                messages.append(f"{_quote_names([f['name']])}的位置不在路邊，請他重新放一次")
             else:
-                messages.append(f"{_quote_names([f['name']])}附近找不到可開車的道路，請把位置移近道路")
+                messages.append(f"{_quote_names([f['name']])}的位置不在路邊，請他重新放一次")
         return {"status": "snap_failed", "friends": out, "message": "；".join(messages)}
 
     def _shop_cache_message(self) -> str | None:

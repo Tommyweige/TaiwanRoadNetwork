@@ -2,7 +2,7 @@ import type { Objective } from "../types/api";
 import type { ShopCategoryId } from "./shopCategories";
 import { fixedCheckPoints, meetingCheckPoints, type Checks } from "./checks";
 import { isDestinationId, type Destination } from "./destination";
-import { addFriend, moveFriend, removeFriend, renameFriend, type Friend } from "./friends";
+import { addFriend, friendPlaced, moveFriend, removeFriend, renameFriend, type Friend } from "./friends";
 import { placeFriendName } from "./search";
 
 export type Mode = "meeting" | "fixed";
@@ -40,6 +40,8 @@ export interface MeetingTab<R> extends RunSlot<R> {
   previous: ObjectiveSummary | null;
   /** Last removed friend and the index it had, for undo. */
   lastRemoved: { friend: Friend; index: number } | null;
+  /** Placed friends skipped for the next solve (off-road pins). */
+  solveExcluded: string[];
 }
 
 export interface FixedTab<R> extends RunSlot<R> {
@@ -91,7 +93,8 @@ export type SessionAction<R> =
   | { type: "patchChecks"; tab: Mode; checks: Checks }
   | { type: "roomEntered"; code: string; selfId: string; friends: Friend[] }
   | { type: "roomFriends"; friends: Friend[] }
-  | { type: "roomLeft" };
+  | { type: "roomLeft" }
+  | { type: "toggleSolveExclude"; id: string };
 
 function emptySlot<R>(): RunSlot<R> {
   return {
@@ -110,7 +113,15 @@ function emptySlot<R>(): RunSlot<R> {
 export function initialSession<R>(): Session<R> {
   return {
     mode: "meeting",
-    meeting: { ...emptySlot(), friends: [], categories: [], objective: "min_sum", previous: null, lastRemoved: null },
+    meeting: {
+      ...emptySlot(),
+      friends: [],
+      categories: [],
+      objective: "minimax",
+      previous: null,
+      lastRemoved: null,
+      solveExcluded: [],
+    },
     fixed: { ...emptySlot(), destination: null, friends: [], lastRemoved: null },
     room: EMPTY_ROOM,
   };
@@ -255,12 +266,17 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
       };
     }
 
-    case "moveFriend":
+    case "moveFriend": {
       if (s.room.selfId !== null && a.id !== s.room.selfId) return s;
+      const friends = moveFriend(s.meeting.friends, a.id, a.lng, a.lat);
+      const checks = { ...s.meeting.checks };
+      delete checks[a.id];
+      const solveExcluded = s.meeting.solveExcluded.filter((id) => id !== a.id);
       return {
         ...s,
-        meeting: editMeeting(s.meeting, { friends: moveFriend(s.meeting.friends, a.id, a.lng, a.lat) }),
+        meeting: editMeeting(s.meeting, { friends, checks, solveExcluded }),
       };
+    }
 
     case "removeFriend": {
       if (a.tab === "meeting" && s.room.selfId !== null) return s;
@@ -393,7 +409,7 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
 
     case "runSucceeded":
       if (s[a.tab].token !== a.token) return s;
-      return patch(s, a.tab, { run: a.run });
+      return patch(s, a.tab, { run: a.run, error: null });
 
     case "runFailed":
       if (s[a.tab].token !== a.token) return s;
@@ -438,15 +454,32 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
       };
     }
 
+    case "toggleSolveExclude": {
+      const excluded = new Set(s.meeting.solveExcluded);
+      if (excluded.has(a.id)) excluded.delete(a.id);
+      else excluded.add(a.id);
+      return { ...s, meeting: { ...s.meeting, solveExcluded: [...excluded] } };
+    }
+
     case "checkDone": {
       if (s[a.tab].checkToken !== a.token) return s;
-      const merged: Checks = { ...s[a.tab].checks, ...a.checks };
-      const live = pointIds(s, a.tab);
-      const checks: Checks = {};
-      for (const id of Object.keys(merged)) {
-        if (!live.has(id)) continue;
-        const point = merged[id];
-        if (point !== undefined) checks[id] = point;
+      const livePoints =
+        a.tab === "meeting"
+          ? meetingCheckPoints(s.meeting.friends)
+          : fixedCheckPoints(s.fixed.destination, s.fixed.friends);
+      const byId = new Map(livePoints.map((point) => [point.id, point]));
+      const checks: Checks = { ...s[a.tab].checks };
+      for (const [id, entry] of Object.entries(a.checks)) {
+        const live = byId.get(id);
+        if (live === undefined || live.lng !== entry.lng || live.lat !== entry.lat) continue;
+        checks[id] = entry;
+      }
+      for (const id of Object.keys(checks)) {
+        const live = byId.get(id);
+        const entry = checks[id];
+        if (live === undefined || entry === undefined || live.lng !== entry.lng || live.lat !== entry.lat) {
+          delete checks[id];
+        }
       }
       return patch(s, a.tab, { checks });
     }

@@ -29,8 +29,9 @@ export interface CameraView {
 export const INITIAL_CAMERA_MEMORY: CameraMemory = { userMoved: false, last: null };
 
 export const CENTER_ZOOM = 13;
-export const POINTS_MAX_ZOOM = 15;
-export const RESULT_MAX_ZOOM = 16;
+export const POINTS_MAX_ZOOM = 14;
+export const RESULT_MAX_ZOOM = 14;
+export const FIT_DURATION_MS = 800;
 export const PIN_TOP_PADDING = 40;
 
 export function boundsOf(points: LngLat[]): Bounds {
@@ -57,7 +58,7 @@ function framePoints(points: LngLat[], zoom: number): CameraMove {
       kind: "center",
       center: [only[0], only[1]],
       zoom: Math.max(zoom, CENTER_ZOOM),
-      duration: 800,
+      duration: FIT_DURATION_MS,
     };
   }
   return {
@@ -65,7 +66,7 @@ function framePoints(points: LngLat[], zoom: number): CameraMove {
     bounds: boundsOf(points),
     maxZoom: POINTS_MAX_ZOOM,
     extraTop: 0,
-    duration: 800,
+    duration: FIT_DURATION_MS,
   };
 }
 
@@ -97,7 +98,7 @@ export function planCamera(
         bounds: [minLng, minLat, maxLng, maxLat],
         maxZoom: RESULT_MAX_ZOOM,
         extraTop: PIN_TOP_PADDING,
-        duration: 1200,
+        duration: FIT_DURATION_MS,
       });
     }
     case "viewport-resized": {

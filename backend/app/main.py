@@ -380,6 +380,7 @@ def graph_status(request: Request) -> GraphStatus:
 
 @app.get("/api/geocode", response_model=GeocodeResponse)
 async def geocode(
+    request: Request,
     geocoder: GeocoderDep,
     q: Annotated[str, Query(min_length=1, max_length=100)],
     viewbox: str | None = None,
@@ -388,6 +389,16 @@ async def geocode(
     if not query:
         raise HTTPException(status_code=422, detail=GEOCODE_EMPTY_QUERY)
     box = _parse_viewbox(viewbox)
+    service = getattr(request.app.state, "service", None)
+    if service is not None:
+        if box is not None:
+            center_lon = (box[0] + box[2]) / 2
+            center_lat = (box[1] + box[3]) / 2
+        else:
+            center_lon, center_lat = 120.96, 23.7
+        local = service.local_geocode(query, center_lon, center_lat)
+        if local:
+            return GeocodeResponse(results=[GeocodeResult(**r) for r in local])
     try:
         results = await run_in_threadpool(geocoder.search, query, box)
     except GeocodeUnavailable:

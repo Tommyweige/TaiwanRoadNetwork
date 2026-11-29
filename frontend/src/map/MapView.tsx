@@ -111,8 +111,10 @@ interface Props {
 }
 
 export interface CameraRequest {
-  event: "search-pick" | "tab-switched" | "compute-started";
+  event: "search-pick" | "search-fly" | "tab-switched" | "compute-started";
   seq: number;
+  /** Fly here immediately when ``event`` is ``search-fly``. */
+  center?: [number, number];
 }
 
 export interface FitPadding {
@@ -539,6 +541,23 @@ export default function MapView({
     if (!map || !request) return;
     // A tab that already has a run is framed by the run effect.
     if (request.event === "tab-switched" && runDataRef.current) return;
+    if (request.event === "search-fly" && request.center !== undefined) {
+      const offset: [number, number] = [
+        ((fitPaddingRef.current ?? DEFAULT_FIT_PADDING).left -
+          (fitPaddingRef.current ?? DEFAULT_FIT_PADDING).right) /
+          2,
+        ((fitPaddingRef.current ?? DEFAULT_FIT_PADDING).top -
+          (fitPaddingRef.current ?? DEFAULT_FIT_PADDING).bottom) /
+          2,
+      ];
+      map.easeTo({
+        center: request.center,
+        zoom: Math.max(map.getZoom(), 13),
+        duration: motionDuration(800),
+        offset,
+      });
+      return;
+    }
     const event: CameraEvent =
       request.event === "search-pick"
         ? { type: "point-added", source: "search" }
@@ -708,7 +727,7 @@ export default function MapView({
           [minLon, minLat],
           [maxLon, maxLat],
         ],
-        { padding: fitPaddingRef.current ?? DEFAULT_FIT_PADDING, maxZoom: 16, duration: motionDuration(duration) },
+        { padding: fitPaddingRef.current ?? DEFAULT_FIT_PADDING, maxZoom: 14, duration: motionDuration(duration) },
       );
     const draw = () => {
       const ms = motionDuration(REVEAL_MS);
@@ -748,7 +767,11 @@ export default function MapView({
   useEffect(() => {
     const overlay = overlayRef.current;
     const map = mapRef.current;
-    if (!searching || !overlay || !map || run) return;
+    if (!overlay || !map) return;
+    if (!searching || run) {
+      overlay.setProps({ layers: [] });
+      return;
+    }
     const paint = (elapsedMs: number) => {
       const bounds = map.getBounds();
       overlay.setProps({
@@ -769,7 +792,10 @@ export default function MapView({
       paint(now - started);
       frame = requestAnimationFrame(tick);
     });
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      overlay.setProps({ layers: [] });
+    };
   }, [searching, run]);
 
   // New labels: redraw the current frame (no refit, reveal keeps going).
@@ -796,7 +822,7 @@ export default function MapView({
     if (!map || markers.length === 0) return;
     map.fitBounds(boundsOf(markerPoints(markers)), {
       padding: fitPaddingRef.current ?? DEFAULT_FIT_PADDING,
-      maxZoom: 15,
+      maxZoom: 14,
       duration: motionDuration(LOCATE_MS),
     });
   };
