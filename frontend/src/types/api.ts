@@ -160,6 +160,20 @@ export interface GeocodeResponse {
   results: GeocodeResult[];
 }
 
+export interface PlaceSuggestion {
+  name: string;
+  category: string;
+  lng: number;
+  lat: number;
+  county: string | null;
+  district: string | null;
+}
+
+export interface PlaceSuggestResponse {
+  /** At most 8 suggestions. */
+  suggestions: PlaceSuggestion[];
+}
+
 /** [minLng, minLat, maxLng, maxLat] */
 export type ViewBox = [number, number, number, number];
 

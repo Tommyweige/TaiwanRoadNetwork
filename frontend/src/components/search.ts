@@ -1,4 +1,4 @@
-import type { GeocodeResult } from "../types/api";
+import type { GeocodeResult, PlaceSuggestion, ViewBox } from "../types/api";
 import { MAX_FRIENDS } from "./friends";
 
 export type SearchMode = "meeting" | "route" | "fixed";
@@ -96,6 +96,31 @@ export function normalizeQuery(text: string): string | null {
   const q = text.trim().replace(/\s+/g, " ");
   if (q === "" || [...q].length > MAX_QUERY_LENGTH) return null;
   return q;
+}
+
+/** Centre of Taiwan, used when the map has not reported a viewbox. [lng, lat]. */
+export const TAIWAN_CENTER: [number, number] = [120.96, 23.7];
+
+/** Midpoint of a viewbox, or Taiwan's centre when the map has no box. */
+export function suggestionCenter(viewbox: ViewBox | null): [number, number] {
+  if (viewbox == null) return TAIWAN_CENTER;
+  const [minLng, minLat, maxLng, maxLat] = viewbox;
+  return [(minLng + maxLng) / 2, (minLat + maxLat) / 2];
+}
+
+/** 「{category} · {district or county}」, leaving out whichever part is missing. */
+export function suggestionSubtitle(place: Pick<PlaceSuggestion, "category" | "county" | "district">): string {
+  const where = place.district || place.county || "";
+  if (place.category && where) return `${place.category} · ${where}`;
+  return place.category || where;
+}
+
+/** Next highlighted suggestion. ArrowDown/ArrowUp wrap; with no highlight, Down starts at the first and Up at the last. */
+export function nextSuggestionIndex(current: number | null, count: number, key: "ArrowDown" | "ArrowUp"): number {
+  if (count <= 0) return 0;
+  if (current === null) return key === "ArrowDown" ? 0 : count - 1;
+  const step = key === "ArrowDown" ? 1 : -1;
+  return (current + step + count) % count;
 }
 
 export type EnterAction = "search" | "pickFirst";

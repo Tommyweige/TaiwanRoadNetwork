@@ -6,6 +6,9 @@
  * - With `destination` (fixed mode), the meeting point is the grid node nearest to it.
  * - route(): an endpoint more than 30 km from the nearest grid node gets snap_failed.
  * - geocode(): three fixed places; a query containing 「故障」 throws the service-unavailable error.
+ * - suggest(): about 12 places near Taipei 101. An empty query returns the nearest 景點
+ *   (those inside the viewbox when any are there). A typed query is a case-insensitive
+ *   name match, ranked by prefix, then 景點, then distance, at most 8.
  * - snapCheck(): nearest grid node; farther than 2 km is off the network, within 300 m is ok.
  */
 import type { Api } from "../api/client";
@@ -15,6 +18,7 @@ import type {
   FriendPlaybackJson,
   GeocodeResult,
   GraphStatus,
+  PlaceSuggestion,
   PlaybackJson,
   RoadsJson,
   RouteOk,
@@ -357,6 +361,64 @@ const PLACES: GeocodeResult[] = [
   { name: "高雄駁二", address: "高雄市鹽埕區", lat: 22.6195, lng: 120.2816 },
 ];
 
+/** About 12 places around Taipei 101, all in 信義區. */
+const DEMO_PLACES: PlaceSuggestion[] = [
+  { name: "台北101觀景台", category: "景點", lng: 121.5645, lat: 25.0336, county: "臺北市", district: "信義區" },
+  { name: "四四南村", category: "景點", lng: 121.5622, lat: 25.0322, county: "臺北市", district: "信義區" },
+  { name: "象山", category: "景點", lng: 121.5675, lat: 25.0375, county: "臺北市", district: "信義區" },
+  { name: "信義商圈", category: "景點", lng: 121.5658, lat: 25.0358, county: "臺北市", district: "信義區" },
+  { name: "市政府廣場", category: "景點", lng: 121.564, lat: 25.0378, county: "臺北市", district: "信義區" },
+  { name: "示範咖啡", category: "咖啡店", lng: 121.5638, lat: 25.0342, county: "臺北市", district: "信義區" },
+  { name: "7-Eleven 信義店", category: "便利商店", lng: 121.5652, lat: 25.033, county: "臺北市", district: "信義區" },
+  { name: "示範便利商店", category: "便利商店", lng: 121.5612, lat: 25.0312, county: "臺北市", district: "信義區" },
+  { name: "信義麵店", category: "餐廳", lng: 121.5664, lat: 25.0348, county: "臺北市", district: "信義區" },
+  { name: "松仁路書店", category: "書店", lng: 121.563, lat: 25.0362, county: "臺北市", district: "信義區" },
+  { name: "微風南山", category: "百貨", lng: 121.5668, lat: 25.0334, county: "臺北市", district: "信義區" },
+  { name: "通化夜市", category: "夜市", lng: 121.5616, lat: 25.035, county: "臺北市", district: "信義區" },
+];
+
+function normalizeSuggestQuery(q: string): string {
+  return q.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+/** Squared equirectangular distance, matching the backend ranking. */
+function suggestDistance(lng: number, lat: number, centerLng: number, centerLat: number): number {
+  const rad = Math.PI / 180;
+  const lat0 = centerLat * rad;
+  const dx = (lng - centerLng) * rad * Math.cos(lat0);
+  const dy = (lat - centerLat) * rad;
+  return dx * dx + dy * dy;
+}
+
+function insideViewbox(place: PlaceSuggestion, box: ViewBox): boolean {
+  const [minLng, minLat, maxLng, maxLat] = box;
+  return place.lng >= minLng && place.lng <= maxLng && place.lat >= minLat && place.lat <= maxLat;
+}
+
+/** Empty `q` returns 景點 nearest the centre. Otherwise prefix, then 景點, then distance. At most 8. */
+async function suggest(q: string, center: [number, number], viewbox?: ViewBox | null): Promise<PlaceSuggestion[]> {
+  await delay(120);
+  const [centerLng, centerLat] = center;
+  const query = normalizeSuggestQuery(q);
+  const byDistance = (a: PlaceSuggestion, b: PlaceSuggestion) =>
+    suggestDistance(a.lng, a.lat, centerLng, centerLat) - suggestDistance(b.lng, b.lat, centerLng, centerLat);
+  if (query === "") {
+    const attractions = DEMO_PLACES.filter((place) => place.category === "景點");
+    const inside = viewbox ? attractions.filter((place) => insideViewbox(place, viewbox)) : [];
+    const pool = inside.length > 0 ? inside : attractions;
+    return [...pool].sort(byDistance).slice(0, 8);
+  }
+  return DEMO_PLACES.filter((place) => place.name.toLowerCase().includes(query))
+    .sort((a, b) => {
+      const prefix = Number(b.name.toLowerCase().startsWith(query)) - Number(a.name.toLowerCase().startsWith(query));
+      if (prefix !== 0) return prefix;
+      const attraction = Number(b.category === "景點") - Number(a.category === "景點");
+      if (attraction !== 0) return attraction;
+      return byDistance(a, b);
+    })
+    .slice(0, 8);
+}
+
 /** Substring match on name or address; a query containing 「故障」 fails like an unavailable service. */
 async function geocode(q: string, _viewbox?: ViewBox | null): Promise<GeocodeResult[]> {
   void _viewbox;
@@ -409,6 +471,7 @@ export const mockApi: Api = {
   solve,
   route,
   geocode,
+  suggest,
   snapCheck,
   async roads() {
     await delay(100);

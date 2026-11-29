@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { getApi } from "../api/client";
 import { ApiError, runErrorMessage } from "../api/errors";
-import type { GeocodeResult, ViewBox } from "../types/api";
+import type { GeocodeResult, PlaceSuggestion, ViewBox } from "../types/api";
 import {
   defaultTarget,
   enterAction,
   MAX_QUERY_LENGTH,
   nextPointHint,
+  nextSuggestionIndex,
   normalizeQuery,
   resultLabel,
+  suggestionCenter,
+  suggestionSubtitle,
   targetChoices,
   targetLabel,
   targetPlaceholder,
@@ -34,48 +37,119 @@ type SearchState =
   | { kind: "error"; message: string };
 
 const IDLE: SearchState = { kind: "idle" };
+const SUGGEST_LIMIT = 8;
+const SUGGEST_DEBOUNCE_MS = 150;
 
 export default function PlaceSearch({ mode, points, onPick, getViewbox }: Props) {
   const [text, setText] = useState("");
   const [state, setState] = useState<SearchState>(IDLE);
   /** User's choice when it differs from the mode default. Cleared after a pick and when the mode changes. */
   const [override, setOverride] = useState<SearchTarget | null>(null);
+  const [suggestions, setSuggestions] = useState<PlaceSuggestion[]>([]);
+  const [suggestOpen, setSuggestOpen] = useState(false);
+  const [highlight, setHighlight] = useState<number | null>(null);
   /** Bumped per search (and when the list is closed) so a late response is ignored. */
   const requestId = useRef(0);
   /** Normalized query that produced the current results, if a response has arrived. */
   const lastQuery = useRef<string | null>(null);
+  /** Bumped when a newer suggestion request starts, or when the list is closed. */
+  const suggestSeq = useRef(0);
+  const suggestTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     setOverride(null);
   }, [mode]);
 
+  useEffect(() => {
+    return () => {
+      suggestSeq.current += 1;
+      if (suggestTimer.current !== null) clearTimeout(suggestTimer.current);
+    };
+  }, []);
+
   const choices = targetChoices(mode);
   const target = override ?? defaultTarget(mode, points);
   const label = targetLabel(target);
-
-  const close = () => {
-    requestId.current++;
-    setState(IDLE);
-  };
-
-  const pick = (r: GeocodeResult) => {
-    close();
-    setText("");
-    lastQuery.current = null;
-    setOverride(null);
-    onPick(r.lng, r.lat, r.name, target);
-  };
 
   const switchTarget = () => {
     const next = choices.find((choice) => choice !== target);
     if (next) setOverride(next);
   };
 
+  const cancelSuggest = () => {
+    suggestSeq.current += 1;
+    if (suggestTimer.current !== null) {
+      clearTimeout(suggestTimer.current);
+      suggestTimer.current = null;
+    }
+    setSuggestOpen(false);
+    setHighlight(null);
+  };
+
+  const close = () => {
+    requestId.current++;
+    cancelSuggest();
+    setState(IDLE);
+  };
+
+  const pickPlace = (lng: number, lat: number, name: string) => {
+    close();
+    setText("");
+    lastQuery.current = null;
+    setOverride(null);
+    onPick(lng, lat, name, target);
+  };
+
+  const fetchSuggestions = async (q: string, seq: number) => {
+    const box = getViewbox?.() ?? null;
+    try {
+      const api = await getApi();
+      const rows = await api.suggest(q, suggestionCenter(box), box);
+      if (seq !== suggestSeq.current) return;
+      setSuggestions(rows.slice(0, SUGGEST_LIMIT));
+      setHighlight(null);
+      setSuggestOpen(true);
+    } catch (err) {
+      if (seq !== suggestSeq.current) return;
+      if (!(err instanceof ApiError)) console.error(err);
+      setSuggestions([]);
+      setSuggestOpen(false);
+      setHighlight(null);
+    }
+  };
+
+  const scheduleSuggest = (value: string) => {
+    if (suggestTimer.current !== null) clearTimeout(suggestTimer.current);
+    suggestSeq.current += 1;
+    const seq = suggestSeq.current;
+    suggestTimer.current = setTimeout(() => {
+      suggestTimer.current = null;
+      void fetchSuggestions(normalizeQuery(value) ?? "", seq);
+    }, SUGGEST_DEBOUNCE_MS);
+  };
+
+  const onFocus = () => {
+    if (normalizeQuery(text) !== null) return;
+    suggestSeq.current += 1;
+    const seq = suggestSeq.current;
+    void fetchSuggestions("", seq);
+  };
+
+  const onBlur = () => {
+    suggestSeq.current += 1;
+    if (suggestTimer.current !== null) {
+      clearTimeout(suggestTimer.current);
+      suggestTimer.current = null;
+    }
+    setSuggestOpen(false);
+    setHighlight(null);
+  };
+
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (enterAction(state.kind === "results", text, lastQuery.current) === "pickFirst" && state.kind === "results") {
       const first = state.results[0];
-      if (first) pick(first);
+      if (first) pickPlace(first.lng, first.lat, first.name);
       return;
     }
     const q = normalizeQuery(text);
@@ -83,6 +157,7 @@ export default function PlaceSearch({ mode, points, onPick, getViewbox }: Props)
       close();
       return;
     }
+    cancelSuggest();
     const id = ++requestId.current;
     setState({ kind: "loading" });
     try {
@@ -92,7 +167,7 @@ export default function PlaceSearch({ mode, points, onPick, getViewbox }: Props)
       lastQuery.current = q;
       const only = results[0];
       if (results.length === 1 && only) {
-        pick(only);
+        pickPlace(only.lng, only.lat, only.name);
         return;
       }
       setState(results.length ? { kind: "results", results } : { kind: "empty", q });
@@ -103,11 +178,40 @@ export default function PlaceSearch({ mode, points, onPick, getViewbox }: Props)
     }
   };
 
+  const online = state.kind === "loading" || state.kind === "results" || state.kind === "empty" || state.kind === "error";
+  const showSuggest = suggestOpen && suggestions.length > 0 && !online;
+
   const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key === "Escape" && state.kind !== "idle") {
+    if (e.key === "Escape" && (state.kind !== "idle" || showSuggest)) {
       e.preventDefault();
       close();
+      return;
     }
+    if (!showSuggest) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const key = e.key;
+      setHighlight((current) => nextSuggestionIndex(current, suggestions.length, key));
+      return;
+    }
+    if (e.key === "Enter" && highlight !== null) {
+      const picked = suggestions[highlight];
+      if (!picked) return;
+      e.preventDefault();
+      pickPlace(picked.lng, picked.lat, picked.name);
+    }
+  };
+
+  const onText = (value: string) => {
+    setText(value);
+    setHighlight(null);
+    setSuggestOpen(false);
+    if (state.kind !== "idle") {
+      requestId.current++;
+      lastQuery.current = null;
+      setState(IDLE);
+    }
+    scheduleSuggest(value);
   };
 
   const loading = state.kind === "loading";
@@ -126,21 +230,46 @@ export default function PlaceSearch({ mode, points, onPick, getViewbox }: Props)
         <input
           type="search"
           aria-label="搜尋地點或地址"
+          aria-expanded={showSuggest}
+          aria-controls={showSuggest ? "place-suggestions" : undefined}
+          aria-activedescendant={showSuggest && highlight !== null ? `place-suggestion-${highlight}` : undefined}
           placeholder={targetPlaceholder(target)}
           enterKeyHint="search"
           maxLength={MAX_QUERY_LENGTH}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => onText(e.target.value)}
+          onFocus={onFocus}
+          onBlur={onBlur}
         />
         <button type="submit" disabled={loading}>
           {loading ? "搜尋中…" : "搜尋"}
         </button>
       </form>
+      {showSuggest && (
+        <ul id="place-suggestions" className="search-results" role="listbox" aria-label="地點建議">
+          {suggestions.map((s, i) => {
+            const subtitle = suggestionSubtitle(s);
+            return (
+              <li
+                key={`${i}-${s.lat}-${s.lng}`}
+                id={`place-suggestion-${i}`}
+                role="option"
+                aria-selected={highlight === i}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => pickPlace(s.lng, s.lat, s.name)}
+              >
+                <span className="search-results__label">{s.name}</span>
+                {subtitle ? <span className="search-results__place">{subtitle}</span> : null}
+              </li>
+            );
+          })}
+        </ul>
+      )}
       {state.kind === "results" && (
         <ul className="search-results" aria-label="搜尋結果">
           {state.results.map((r, i) => (
             <li key={`${i}-${r.lat}-${r.lng}`}>
-              <button type="button" onClick={() => pick(r)}>
+              <button type="button" onClick={() => pickPlace(r.lng, r.lat, r.name)}>
                 <span className="search-results__label">{resultLabel(r)}</span>
                 <span className="search-results__hint">{hint}</span>
               </button>
