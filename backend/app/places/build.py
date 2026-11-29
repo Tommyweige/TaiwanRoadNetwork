@@ -13,6 +13,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import geopandas as gpd
+import numpy as np
 import pandas as pd
 from pyproj import Geod
 from shapely.geometry import Point, Polygon, box
@@ -177,6 +178,83 @@ def nearest_places(
             "distance_m": float(r.distance_m),
         }
         for r in found.itertuples(index=False)
+    ]
+
+
+def _normalize_query(q: str) -> str:
+    """Trimmed, internal whitespace collapsed, casefolded. Blank means no query."""
+    return " ".join(q.split()).casefold()
+
+
+def suggest_places(
+    places: gpd.GeoDataFrame,
+    q: str,
+    center_lon: float,
+    center_lat: float,
+    viewbox: tuple[float, float, float, float] | None = None,
+    limit: int = 8,
+) -> list[dict]:
+    """Up to `limit` suggestions, nearest `center` by an equirectangular ranking.
+
+    A blank `q` returns 景點 inside `viewbox` (min_lng, min_lat, max_lng, max_lat)
+    when any are there, and otherwise every 景點. A typed `q` keeps names that
+    contain it: a prefix match ranks first, then 景點, then distance.
+    """
+    if len(places) == 0:
+        return []
+
+    lon = places["lon"].to_numpy(dtype=np.float64)
+    lat = places["lat"].to_numpy(dtype=np.float64)
+    lat0 = np.deg2rad(center_lat)
+    dx = np.deg2rad(lon - center_lon) * np.cos(lat0)
+    dy = np.deg2rad(lat - center_lat)
+    dist = dx * dx + dy * dy
+
+    norm_q = _normalize_query(q)
+    if norm_q == "":
+        attraction = places["category"].to_numpy() == "景點"
+        mask = attraction
+        if viewbox is not None:
+            min_lng, min_lat, max_lng, max_lat = viewbox
+            inside = (
+                attraction
+                & (lon >= min_lng)
+                & (lon <= max_lng)
+                & (lat >= min_lat)
+                & (lat <= max_lat)
+            )
+            if bool(inside.any()):
+                mask = inside
+        idx = np.flatnonzero(mask)
+        if len(idx) == 0:
+            return []
+        idx = idx[np.argsort(dist[idx], kind="mergesort")]
+    else:
+        folded = places["name"].astype(str).str.casefold()
+        contains = folded.str.contains(norm_q, regex=False).to_numpy()
+        idx = np.flatnonzero(contains)
+        if len(idx) == 0:
+            return []
+        prefix = folded.str.startswith(norm_q).to_numpy()
+        attraction = places["category"].to_numpy() == "景點"
+        order = np.lexsort((dist[idx], ~attraction[idx], ~prefix[idx]))
+        idx = idx[order]
+
+    picked = places.iloc[idx[:limit]]
+    return [
+        {
+            "name": str(name),
+            "category": str(category),
+            "lng": float(p_lon),
+            "lat": float(p_lat),
+        }
+        for name, category, p_lon, p_lat in zip(
+            picked["name"].to_numpy(),
+            picked["category"].to_numpy(),
+            picked["lon"].to_numpy(),
+            picked["lat"].to_numpy(),
+            strict=True,
+        )
     ]
 
 

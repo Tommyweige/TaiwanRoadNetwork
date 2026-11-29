@@ -250,6 +250,19 @@ class GeocodeResponse(BaseModel):
     results: list[GeocodeResult]
 
 
+class PlaceSuggestion(BaseModel):
+    name: str
+    category: str
+    lng: float
+    lat: float
+    county: str | None
+    district: str | None
+
+
+class PlaceSuggestResponse(BaseModel):
+    suggestions: list[PlaceSuggestion]
+
+
 # --- dependencies -------------------------------------------------------------------
 
 
@@ -329,6 +342,37 @@ def _parse_viewbox(viewbox: str | None) -> tuple[float, float, float, float] | N
     if not in_range or min_lng >= max_lng or min_lat >= max_lat:
         raise HTTPException(status_code=422, detail=detail)
     return (min_lng, min_lat, max_lng, max_lat)
+
+
+def _parse_center(center: str) -> tuple[float, float]:
+    detail = "center 格式應為 lng,lat"
+    parts = center.split(",")
+    if len(parts) != 2:
+        raise HTTPException(status_code=422, detail=detail)
+    try:
+        lng, lat = (float(part) for part in parts)
+    except ValueError:
+        raise HTTPException(status_code=422, detail=detail) from None
+    if not (-180.0 <= lng <= 180.0 and -90.0 <= lat <= 90.0):
+        raise HTTPException(status_code=422, detail=detail)
+    return lng, lat
+
+
+@app.get("/api/places/suggest", response_model=PlaceSuggestResponse)
+def places_suggest(
+    request: Request,
+    center: str,
+    q: Annotated[str, Query(max_length=100)] = "",
+    viewbox: str | None = None,
+) -> PlaceSuggestResponse:
+    center_lon, center_lat = _parse_center(center)
+    box = _parse_viewbox(viewbox)
+    service = getattr(request.app.state, "service", None)
+    if service is None:
+        return PlaceSuggestResponse(suggestions=[])
+    return PlaceSuggestResponse(
+        suggestions=service.suggest_places(q, center_lon, center_lat, box)
+    )
 
 
 @app.post("/api/meeting/solve", response_model=SolveResponse)

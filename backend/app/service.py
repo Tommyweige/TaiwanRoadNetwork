@@ -47,7 +47,13 @@ from app.optimization.meeting_point import (
     UnreachableFriendsError,
     solve_meeting,
 )
-from app.places.build import load_admin_areas, load_places, locate, nearest_places
+from app.places.build import (
+    load_admin_areas,
+    load_places,
+    locate,
+    nearest_places,
+    suggest_places as rank_places,
+)
 
 MAX_RUNS = 10
 MAX_SNAP_M = 300.0
@@ -235,6 +241,25 @@ class PlaygroundService:
                 "island": int(graph.component_of([graph.edge_from[edge_id]])[0]),
             })
         return out
+
+    def suggest_places(
+        self,
+        q: str,
+        center_lon: float,
+        center_lat: float,
+        viewbox: tuple[float, float, float, float] | None = None,
+    ) -> list[dict]:
+        """Ranked place suggestions, with the county and district of each point."""
+        hits = rank_places(self.places, q, center_lon, center_lat, viewbox=viewbox)
+        suggestions = []
+        for hit in hits:
+            where = locate(self.admin_areas, hit["lng"], hit["lat"])
+            suggestions.append({
+                **hit,
+                "county": where[0] if where else None,
+                "district": where[1] if where else None,
+            })
+        return suggestions
 
     # --- solve ------------------------------------------------------------------
 
