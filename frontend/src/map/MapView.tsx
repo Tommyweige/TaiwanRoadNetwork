@@ -45,7 +45,7 @@ import {
   METRO_STATION_SOURCE_ID,
 } from "./metro";
 import "./mapLayers.css";
-import { TAIWAN_ISLAND, islandMinZoom, islandViewBounds } from "./island";
+import { TAIWAN_ISLAND } from "./island";
 import { BASE_STYLE_URL, TAIWAN_CENTER, TAIWAN_ZOOM } from "./style";
 
 export interface MapRun {
@@ -373,13 +373,11 @@ export default function MapView({
     if (!container.current) return;
     ignoreCloseRef.current = false;
     let alive = true;
-    const initialView = islandViewBounds(container.current.clientWidth, container.current.clientHeight);
     const map = new maplibregl.Map({
       container: container.current,
       style: BASE_STYLE_URL,
       center: TAIWAN_CENTER,
       zoom: TAIWAN_ZOOM,
-      ...(initialView ? { maxBounds: initialView } : {}),
       attributionControl: false,
     });
     map.on("style.load", () => {
@@ -394,20 +392,8 @@ export default function MapView({
     const syncZoom = () => {
       setZoomStop({ min: map.getZoom() <= map.getMinZoom(), max: map.getZoom() >= map.getMaxZoom() });
     };
-    const applyIslandZoom = () => {
-      const box = map.getContainer();
-      const zoom = islandMinZoom(box.clientWidth, box.clientHeight);
-      const view = islandViewBounds(box.clientWidth, box.clientHeight);
-      if (zoom !== null && view) {
-        map.setMaxBounds(view);
-        map.setMinZoom(zoom);
-        if (map.getZoom() < zoom) map.setZoom(zoom);
-      }
-      syncZoom();
-    };
     map.on("zoom", syncZoom);
-    map.on("resize", applyIslandZoom);
-    applyIslandZoom();
+    syncZoom();
     // Text links only. The capsule's own button folds and opens them.
     map.addControl(new maplibregl.AttributionControl({ compact: false }));
     const attrib = map.getContainer().querySelector(".maplibregl-ctrl-attrib");
@@ -472,7 +458,6 @@ export default function MapView({
       pendingPopupRef.current = null;
       mapRef.current = null;
       map.off("zoom", syncZoom);
-      map.off("resize", applyIslandZoom);
       map.remove();
     };
     // Created once; onMoveMarker is kept current by the effect below.

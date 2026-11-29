@@ -112,6 +112,12 @@ class SnapCheckPoint(BaseModel):
     lng: float = Field(ge=coverage.MIN_LNG, le=coverage.MAX_LNG)
     lat: float = Field(ge=coverage.MIN_LAT, le=coverage.MAX_LAT)
 
+    @model_validator(mode="after")
+    def inside_main_island(self) -> SnapCheckPoint:
+        if not coverage.contains(self.lng, self.lat):
+            raise ValueError("outside the Taiwan main island")
+        return self
+
 
 class SnapCheckRequest(BaseModel):
     points: list[SnapCheckPoint] = Field(min_length=1, max_length=11)

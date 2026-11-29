@@ -5,7 +5,6 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Friend } from "../components/friends";
 import type { MetroRoute } from "../types/api";
-import { islandFits, islandViewBounds } from "./island";
 import MapView from "./MapView";
 
 const cameraCalls = vi.hoisted(() => ({
@@ -391,19 +390,12 @@ describe("map capsule", () => {
     expect(cameraCalls.zoomOut.map((call) => call.duration)).toEqual([500]);
   });
 
-  it("stops zooming out once the whole Taiwan island fits", () => {
-    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1024);
-    const height = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(768);
-    try {
-      renderMap();
-      expect(mapCalls.options?.maxBounds).toEqual(islandViewBounds(1024, 768));
-      expect(islandFits(mapCalls.minZoom, 1024, 768)).toBe(true);
-      expect(islandFits(mapCalls.minZoom + 0.05, 1024, 768)).toBe(false);
-      expect((screen.getByRole("button", { name: "縮小" }) as HTMLButtonElement).disabled).toBe(true);
-    } finally {
-      width.mockRestore();
-      height.mockRestore();
-    }
+  it("lets the map zoom out past Taiwan", () => {
+    renderMap();
+    expect(mapCalls.options?.maxBounds).toBeUndefined();
+    expect(mapCalls.minZoom).toBe(0);
+    expect((screen.getByRole("button", { name: "縮小" }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole("button", { name: "放大" }) as HTMLButtonElement).disabled).toBe(false);
   });
 });
 

@@ -1129,6 +1129,18 @@ describe("App", () => {
 
   const offIsland = "不在台灣本島，不能選，也不檢查";
 
+  it("refuses a click in the sea west of Taiwan and does not check it", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await clickMap(user, 120.2, 24.5);
+
+    expect(screen.getByRole("alert").textContent).toBe(offIsland);
+    expect(screen.queryByRole("button", { name: "在這裡加人" })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "朋友名字" })).toBeNull();
+    expect(fakeApi.snapCheck).not.toHaveBeenCalled();
+  });
+
   it("refuses a map click off Taiwan island and does not check it", async () => {
     const user = userEvent.setup();
     render(<App />);
