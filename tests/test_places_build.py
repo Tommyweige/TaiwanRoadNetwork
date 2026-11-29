@@ -403,3 +403,17 @@ def test_suggestions_stop_at_eight():
     )
 
     assert _suggested_names(places, "") == [f"景點{i}" for i in range(8)]
+
+
+def test_the_same_place_mapped_twice_is_suggested_once():
+    # OSM often has a landmark as both a node and a building; same name within 200 m is one place.
+    places = _suggestion_table(
+        [
+            ("台北101", "景點", 121.0, 25.0),
+            ("台北101", "景點", 121.0005, 25.0),
+            ("台北101", "景點", 121.05, 25.0),
+            ("四四南村", "景點", 121.01, 25.0),
+        ]
+    )
+
+    assert _suggested_names(places, "") == ["台北101", "四四南村", "台北101"]

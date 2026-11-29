@@ -181,6 +181,17 @@ def nearest_places(
     ]
 
 
+# OSM often maps one landmark twice (a node and a building); same name this close is one place.
+SAME_PLACE_M = 200.0
+
+
+def _metres(lon1: float, lat1: float, lon2: float, lat2: float) -> float:
+    """Equirectangular distance; fine at the few-hundred-metre scale it is used for."""
+    dx = np.deg2rad(lon2 - lon1) * np.cos(np.deg2rad((lat1 + lat2) / 2)) * 6_371_008.8
+    dy = np.deg2rad(lat2 - lat1) * 6_371_008.8
+    return float(np.hypot(dx, dy))
+
+
 def _normalize_query(q: str) -> str:
     """Trimmed, internal whitespace collapsed, casefolded. Blank means no query."""
     return " ".join(q.split()).casefold()
@@ -240,7 +251,16 @@ def suggest_places(
         order = np.lexsort((dist[idx], ~attraction[idx], ~prefix[idx]))
         idx = idx[order]
 
-    picked = places.iloc[idx[:limit]]
+    names = places["name"].to_numpy()
+    kept: list[int] = []
+    for i in idx:
+        if len(kept) == limit:
+            break
+        if any(names[k] == names[i] and _metres(lon[k], lat[k], lon[i], lat[i]) < SAME_PLACE_M for k in kept):
+            continue
+        kept.append(int(i))
+
+    picked = places.iloc[kept]
     return [
         {
             "name": str(name),
