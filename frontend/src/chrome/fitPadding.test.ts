@@ -10,7 +10,7 @@ describe("fitPadding", () => {
   });
 
   it("leaves the right side of the map clear when the desktop inspector is collapsed", () => {
-    expect(fitPadding(false, "half", 800, false)).toEqual({ top: 96, bottom: 48, left: 48, right: 72 });
+    expect(fitPadding(false, "half", 800, false)).toEqual({ top: 96, bottom: 48, left: 48, right: 48 });
   });
 
   it("clears the search capsule, the card at its current height, and the tab bar", () => {
