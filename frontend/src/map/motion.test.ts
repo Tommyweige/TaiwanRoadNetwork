@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, describe, expect, it } from "vitest";
-import { motionDuration } from "./motion";
+import { motionDuration, scrollBehavior } from "./motion";
 
 function matchMedia(matches: boolean) {
   window.matchMedia = (query: string) =>
@@ -30,5 +30,21 @@ describe("motionDuration", () => {
   it("returns zero when the user prefers reduced motion", () => {
     matchMedia(true);
     expect(motionDuration(1200)).toBe(0);
+  });
+});
+
+describe("scrollBehavior", () => {
+  afterEach(() => {
+    Reflect.deleteProperty(window, "matchMedia");
+  });
+
+  it("scrolls smoothly when reduced motion is not requested", () => {
+    matchMedia(false);
+    expect(scrollBehavior()).toBe("smooth");
+  });
+
+  it("jumps when the user prefers reduced motion", () => {
+    matchMedia(true);
+    expect(scrollBehavior()).toBe("auto");
   });
 });
