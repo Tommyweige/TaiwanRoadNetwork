@@ -852,7 +852,10 @@ def test_run_cache_keeps_only_encoded_bundles(cache):
     roads, playback = svc.roads(run_id), svc.playback(run_id)
     svc.roads_bundle(run_id)
     svc.playback_bundle(run_id)
-    assert set(svc._runs[run_id]._cache) == {"roads.bin", "playback.bin"}
+    # The gzipped ones may already be there: they are prebuilt in the background.
+    cached = set(svc._runs[run_id]._cache)
+    assert {"roads.bin", "playback.bin"} <= cached
+    assert cached <= {"roads.bin", "playback.bin", "roads.bin.gz", "playback.bin.gz"}
     assert json.dumps(svc.roads(run_id)) == json.dumps(roads)
     assert json.dumps(svc.playback(run_id)) == json.dumps(playback)
     assert svc.roads_bundle(run_id) is svc.roads_bundle(run_id)
