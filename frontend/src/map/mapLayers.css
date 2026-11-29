@@ -13,6 +13,21 @@
 
 /* Loading chip, centred near the top.
    z-index 5: above the canvas, below the panel (z 10) and sheet (z 20). */
+.map-point-label {
+  display: block;
+  max-width: 280px;
+  padding: 6px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 10px;
+  background: rgba(12, 14, 24, 0.92);
+  color: #f2f2f7;
+  font-size: 13px;
+  line-height: 1.35;
+  text-align: center;
+  text-decoration: none;
+  white-space: normal;
+}
+
 .map-loading {
   position: absolute;
   top: calc(env(safe-area-inset-top, 0px) + 12px);

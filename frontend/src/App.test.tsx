@@ -31,6 +31,7 @@ const mapState = vi.hoisted(() => ({
     fitPadding?: { top: number; right: number; bottom: number; left: number };
     layersHost?: HTMLElement | null;
     metroRoutes?: { name: string; color: string }[];
+    pointLabel?: { text: string; href: string } | null;
   },
 }));
 
@@ -58,6 +59,11 @@ vi.mock("./map/MapView", () => ({
           <button type="button" onClick={() => props.onConfirmPending?.()}>
             {props.pendingLabel}
           </button>
+        )}
+        {props.pointLabel && (
+          <a href={props.pointLabel.href} target="_blank" rel="noopener noreferrer">
+            {props.pointLabel.text}
+          </a>
         )}
         {props.layersHost
           ? createPortal(<button type="button" aria-label="地圖圖層">圖層</button>, props.layersHost)
@@ -910,6 +916,28 @@ describe("App", () => {
     await user.keyboard("{Escape}");
 
     expect(screen.queryByRole("listbox", { name: "地點建議" })).toBeNull();
+  });
+
+  it("shows the 集合點 coordinates and district on the map", async () => {
+    solveWithPlaces([NEAR_CAFE]);
+    const user = userEvent.setup();
+    render(<App />);
+    await addTwoFriends(user);
+
+    expect(screen.queryByRole("link", { name: /25\.04000/ })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "找集合點" }));
+    await screen.findByRole("heading", { name: /^集合點：/, hidden: true });
+
+    const link = screen.getByRole("link", { name: /25\.04000/ });
+    expect(link.textContent).toContain("121.55000");
+    expect(link.textContent).toContain("臺北市");
+    expect(link.textContent).toContain("信義區");
+    expect(link.getAttribute("href")).toBe("https://www.google.com/maps/search/?api=1&query=25.04,121.55");
+    expect(link.getAttribute("target")).toBe("_blank");
+    const card = screen.getByRole("heading", { name: /^集合點：/ }).closest("section");
+    expect(card?.textContent ?? "").not.toContain("近的咖啡");
+    expect(screen.queryByRole("list", { name: "附近地點" })).toBeNull();
   });
 
   it("shows a 附近地點 hint after 找集合點 and keeps the list closed until that hint is clicked", async () => {

@@ -40,6 +40,7 @@ import { graphStatusText, type ChromeModel } from "./chrome/model";
 import { prepareRun } from "./map/layers";
 import MapView, { type CameraRequest, type MapRun } from "./map/MapView";
 import { scrollBehavior } from "./map/motion";
+import { selectedPointLabel } from "./map/pointLabel";
 import { meetingTitle } from "./map/routeGeometry";
 import type { GraphStatus, MetroRoute, Objective, RouteOk, SnapCheckResult, SolveOk, ViewBox } from "./types/api";
 import "./styles.css";
@@ -421,6 +422,10 @@ export default function App() {
   const finished = run?.player.status === "finished";
   const showPlacesHint =
     mode === "meeting" && finished === true && shownResult !== null && !active.stale;
+  const pointLabel = useMemo(
+    () => (mode !== "route" && finished && shownResult ? selectedPointLabel(shownResult.meeting) : null),
+    [mode, finished, shownResult],
+  );
 
   // On phones, bring the sheet to half once per run when its result appears, so the route draw-on is visible.
   const collapsedForRun = useRef<MapRun | null>(null);
@@ -569,6 +574,7 @@ export default function App() {
         pendingLabel={pendingLabel}
         onConfirmPending={() => dispatch({ type: "confirmPending" })}
         onCancelPending={() => dispatch({ type: "cancelPending" })}
+        pointLabel={pointLabel}
       />
       {isPhone ? <PhoneChrome model={model} onLayersHost={setLayersHost} /> : <DesktopChrome model={model} />}
       {showPlacesHint && shownResult && (

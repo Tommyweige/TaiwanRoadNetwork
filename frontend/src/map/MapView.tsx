@@ -73,6 +73,8 @@ interface Props {
   onDrawingRoutes?: (drawing: boolean) => void;
   /** True while the route is still being computed. The map pulses from each point. */
   searching?: boolean;
+  /** Coordinates and 縣市/區 of the selected point. A click opens Google Maps there. */
+  pointLabel?: { text: string; href: string; lon: number; lat: number } | null;
   /**
    * When set, the layers button and its menu render into this element.
    * Otherwise they sit inline in the map capsule.
@@ -245,6 +247,7 @@ export default function MapView({
   metroRoutes = [],
   onDrawingRoutes,
   searching = false,
+  pointLabel = null,
 }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -274,6 +277,9 @@ export default function MapView({
   cameraRef.current = camera;
   const onDrawingRef = useRef(onDrawingRoutes);
   onDrawingRef.current = onDrawingRoutes;
+  const pointLabelRef = useRef(pointLabel);
+  pointLabelRef.current = pointLabel;
+  const pointMarkerRef = useRef<maplibregl.Marker | null>(null);
   const paddingKeySeen = useRef<string | null>(null);
   const paddingNow = paddingKey(fitPadding);
   // Read on every draw, so a rename relabels the routes without restarting the run.
@@ -415,6 +421,29 @@ export default function MapView({
     if (!popup.isOpen()) popup.addTo(map);
   }, [pending, pendingLabel]);
 
+  // The selected point's coordinates and 縣市/區, sitting on that point. A click opens Google Maps.
+  useEffect(() => {
+    const map = mapRef.current;
+    pointMarkerRef.current?.remove();
+    pointMarkerRef.current = null;
+    if (!map || !pointLabel) return;
+    const link = document.createElement("a");
+    link.className = "map-point-label";
+    link.href = pointLabel.href;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = pointLabel.text;
+    link.addEventListener("click", (event) => event.stopPropagation());
+    const marker = new maplibregl.Marker({ element: link, anchor: "bottom", offset: [0, -28] })
+      .setLngLat([pointLabel.lon, pointLabel.lat])
+      .addTo(map);
+    pointMarkerRef.current = marker;
+    return () => {
+      marker.remove();
+      if (pointMarkerRef.current === marker) pointMarkerRef.current = null;
+    };
+  }, [pointLabel]);
+
   // Escape cancels only while a confirmation is open.
   useEffect(() => {
     if (pending == null) return;
@@ -524,7 +553,7 @@ export default function MapView({
           stepOf: (id) => player.currentStep(id),
           finished: player.status === "finished",
           reveal,
-          endLabel: run.endLabel,
+          endLabel: pointLabelRef.current ? "" : run.endLabel,
           project: projectToScreen,
         }),
       });

@@ -37,21 +37,6 @@ export default function ResultPanel({
           {n}
         </p>
       ))}
-      <h3>附近地點</h3>
-      {result.nearby_places.length === 0 ? (
-        <p className="muted">附近 500 公尺內沒有找到地點</p>
-      ) : (
-        <ul className="places">
-          {result.nearby_places.map((p) => (
-            <li key={p.place_id}>
-              <span>{p.name}</span>
-              <span className="muted">
-                {p.category} · {formatMeters(p.distance_m)}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
     </section>
   );
 }
