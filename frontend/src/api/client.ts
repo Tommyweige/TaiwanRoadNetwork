@@ -95,6 +95,25 @@ async function requestBinary(url: string): Promise<ArrayBuffer> {
 
 const runUrl = (runId: string, file: string) => `/api/runs/${encodeURIComponent(runId)}/${file}`;
 
+/**
+ * The latest run's roads.bin bytes, shared by roads() and playback() (playback is rebuilt
+ * with the road edges). Only the bytes are kept: decoding copies them into new arrays,
+ * so a decoded run can be handed to the worker without touching this.
+ */
+let roadsMemo: { runId: string; bytes: Promise<ArrayBuffer> } | null = null;
+
+function roadsBytes(runId: string): Promise<ArrayBuffer> {
+  if (roadsMemo?.runId !== runId) {
+    const bytes = requestBinary(runUrl(runId, "roads.bin"));
+    const memo = { runId, bytes };
+    roadsMemo = memo;
+    bytes.catch(() => {
+      if (roadsMemo === memo) roadsMemo = null;
+    });
+  }
+  return roadsMemo.bytes;
+}
+
 /** Four numbers (minLng, minLat, maxLng, maxLat), each to 4 decimal places, joined by commas. */
 function viewboxParam(viewbox?: ViewBox | null): string {
   if (viewbox == null) return "";
@@ -127,8 +146,14 @@ export const httpApi: Api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(req),
     }),
-  roads: async (runId) => roadsFromBundle(await requestBinary(runUrl(runId, "roads.bin"))),
-  playback: async (runId) => playbackFromBundle(await requestBinary(runUrl(runId, "playback.bin"))),
+  roads: async (runId) => roadsFromBundle(await roadsBytes(runId)),
+  playback: async (runId) => {
+    const [buf, roads] = await Promise.all([
+      requestBinary(runUrl(runId, "playback.bin")),
+      roadsBytes(runId),
+    ]);
+    return playbackFromBundle(buf, roads);
+  },
   graphStatus: () => request<GraphStatus>("/api/graph/status"),
   geocode: async (q, viewbox) => (await request<GeocodeResponse>(geocodeUrl(q, viewbox))).results,
   suggest: async (q, center, viewbox) =>

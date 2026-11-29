@@ -89,3 +89,39 @@ def test_rejects_unsorted_edge_ids():
     with pytest.raises(ValueError):
         SearchGraph.build(np.array([1, 2]), np.array([5, 3]), np.array([0, 1]),
                           np.array([1, 0]), np.array([1.0, 1.0]))
+
+
+def derive_discovery(settle_pos, indptr_from, to_by_edge):
+    """The client's rule (frontend api/bundle.ts): expand every settled node but the last,
+    in settle order, scanning out-edges in edge order; each first-seen node is discovered
+    at that node's step. Needs no distances."""
+    seen = {int(settle_pos[0])} if len(settle_pos) else set()
+    nodes = [int(settle_pos[0])] if len(settle_pos) else []
+    steps = [0] if len(settle_pos) else []
+    for k in range(len(settle_pos) - 1):
+        u = int(settle_pos[k])
+        for e in indptr_from[u]:
+            v = int(to_by_edge[e])
+            if v not in seen:
+                seen.add(v)
+                nodes.append(v)
+                steps.append(k + 1)
+    return nodes, steps
+
+
+@pytest.mark.parametrize("seed", range(300))
+def test_discovery_order_follows_from_settle_order_and_edges(seed):
+    rng = random.Random(seed)
+    ids, edges = _random_graph(rng)
+    g = _graph(ids, edges)
+    source = rng.choice(ids)
+    target = rng.choice([None, rng.choice(ids)])
+    got = search(g, ids.index(source), ids.index(target) if target is not None else -1)
+    out_edges = {p: [] for p in range(len(ids))}
+    to_by_edge = []
+    for k, (_eid, u, v, _len) in enumerate(edges):
+        out_edges[ids.index(u)].append(k)
+        to_by_edge.append(ids.index(v))
+    nodes, steps = derive_discovery(got.settle_pos, out_edges, to_by_edge)
+    assert nodes == got.discover_pos.tolist()
+    assert steps == got.discover_step.tolist()

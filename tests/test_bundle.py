@@ -66,7 +66,7 @@ def test_exact_bytes_for_small_i32_bundle():
     header = b'{"meta":{},"arrays":[{"name":"a","dtype":"i32","length":3,"offset":88}]}'
     assert len(header) == 72
     expected = (
-        bytes.fromhex("54524e42" "01" "000000" "48000000")  # TRNB, v1, pad, H=72
+        bytes.fromhex("54524e42" "02" "000000" "48000000")  # TRNB, v2, pad, H=72
         + header  # bytes 12..84
         + bytes(4)  # pad to 88
         + bytes.fromhex("01000000" "02000000" "03000000")
@@ -111,7 +111,7 @@ def test_big_endian_input_is_written_little_endian():
     assert data[offset : offset + 8] == bytes.fromhex("0100000000010000")
 
 
-@pytest.mark.parametrize("dtype", [np.float64, np.int64, np.int16, np.uint8, np.bool_])
+@pytest.mark.parametrize("dtype", [np.float64, np.int64, np.int16, np.int8, np.bool_])
 def test_encode_rejects_unsupported_dtype(dtype):
     with pytest.raises(BundleError, match="bad"):
         encode_bundle({"bad": np.zeros(2, dtype=dtype)}, {})
@@ -128,7 +128,7 @@ def _valid() -> bytes:
 
 def _with_header(header: dict | bytes) -> bytes:
     raw = header if isinstance(header, bytes) else json.dumps(header).encode()
-    return b"TRNB\x01\x00\x00\x00" + struct.pack("<I", len(raw)) + raw + bytes(64)
+    return b"TRNB\x02\x00\x00\x00" + struct.pack("<I", len(raw)) + raw + bytes(64)
 
 
 def test_decode_rejects_wrong_magic():
@@ -139,7 +139,7 @@ def test_decode_rejects_wrong_magic():
 
 def test_decode_rejects_wrong_version():
     data = bytearray(_valid())
-    data[4] = 2
+    data[4] = 1
     with pytest.raises(BundleError, match="version"):
         decode_bundle(bytes(data))
 
@@ -210,3 +210,9 @@ def test_decode_rejects_array_overlapping_header(offset):
 def test_decode_rejects_header_without_required_fields():
     with pytest.raises(BundleError):
         decode_bundle(_with_header({"meta": {}}))
+
+
+def test_u8_arrays_round_trip():
+    data = encode_bundle({"b": np.array([0, 127, 255], dtype=np.uint8)}, {})
+    arrays, _ = decode_bundle(data)
+    assert arrays["b"].dtype == np.uint8 and arrays["b"].tolist() == [0, 127, 255]

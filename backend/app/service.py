@@ -11,8 +11,8 @@ Per-run node and edge indices (used by ``roads`` and ``playback``):
 
 ``roads`` coordinates are rounded to ``COORD_DECIMALS`` (about 0.1 m) to keep the
 whole-Taiwan payload small; distances are never rounded. ``roads_bundle`` and
-``playback_bundle`` carry the same data as array bundles (``app.bundle``), built straight
-from the numpy arrays; there coordinates and distances are float32 of the unrounded values.
+``playback_bundle`` carry the same data in the compact v2 encoding of ``app.runcodec``
+(coordinates on the same 1e-6 degree grid, distances in millimetres).
 
 Searches run on ``app.algorithms.fast`` (the same search as ``Dijkstra``, compiled), one
 thread per friend. A run keeps only their arrays; the full event trace behind ``events``
@@ -46,7 +46,6 @@ import shapely
 from app.algorithms.dijkstra import Dijkstra
 from app.algorithms.fast import SearchGraph, SearchResult, search, warm_up
 from app.algorithms.trace import Trace
-from app.bundle import encode_bundle
 from app.graph.snap import (
     SnapOverlay,
     _Lines,
@@ -77,6 +76,7 @@ from app.places.build import (
 )
 from app.places.landmarks import suggest_landmarks
 from app.places.rank import rank_shops
+from app.runcodec import encode_playback, encode_roads
 
 MAX_RUNS = 10
 ROAD_SNAP_THRESHOLD_M = 2000.0
@@ -850,21 +850,14 @@ class PlaygroundService:
         }
 
     def roads_bundle(self, run_id: str) -> bytes:
-        """``roads`` as an array bundle; coordinates are float32 of the unrounded values."""
+        """``roads`` as a v2 array bundle (``app.runcodec``)."""
         run = self._run(run_id)
         return run.bundle("roads.bin", lambda: self._build_roads_bundle(run))
 
     def _build_roads_bundle(self, run: _Run) -> bytes:
         a = self._roads_arrays(run)
-        arrays = {
-            "nodeLon": a["lon"].astype(np.float32),
-            "nodeLat": a["lat"].astype(np.float32),
-            "edgeFrom": a["from_index"].astype(np.int32),
-            "edgeTo": a["to_index"].astype(np.int32),
-            "coordOffsets": a["coord_offsets"].astype(np.uint32),
-            "coords": a["coords"].astype(np.float32),
-        }
-        return encode_bundle(arrays, {"kind": "roads"})
+        return encode_roads(a["lon"], a["lat"], a["from_index"], a["to_index"],
+                            a["coord_offsets"], a["coords"])
 
     def gzipped_bundle(self, run_id: str, name: str) -> bytes:
         """``roads.bin`` or ``playback.bin`` gzipped once and cached with the run."""
@@ -934,15 +927,7 @@ class PlaygroundService:
         return run.bundle("playback.bin", lambda: self._build_playback_bundle(run))
 
     def _build_playback_bundle(self, run: _Run) -> bytes:
-        friends = self._playback_arrays(run)
-        arrays = {
-            f"{i}.{k}": f[k].astype(dtype)
-            for i, f in enumerate(friends)
-            for k, dtype in _PLAYBACK_ARRAYS.items()
-        }
-        meta = {"kind": "playback",
-                "friends": [{k: f[k] for k in _PLAYBACK_META} for f in friends]}
-        return encode_bundle(arrays, meta)
+        return encode_playback(self._playback_arrays(run))
 
     def _playback_arrays(self, run: _Run) -> list[dict]:
         # Under the run lock: colours change on rename, and traces are shared state.

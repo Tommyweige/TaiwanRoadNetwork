@@ -1,7 +1,7 @@
 /**
- * Reader for the "array bundle" binary format, v1:
+ * Reader for the "array bundle" binary format, v2 (v1 plus the u8 dtype):
  *   bytes 0-3   ASCII "TRNB"
- *   byte  4     uint8 version = 1
+ *   byte  4     uint8 version = 2
  *   bytes 5-7   zero
  *   bytes 8-11  uint32 LE header length H
  *   bytes 12..12+H  UTF-8 JSON {"meta": {...}, "arrays": [{name, dtype, length, offset}]}
@@ -9,16 +9,16 @@
  */
 import type { FriendPlayback } from "../types/playback";
 import type { Roads } from "../types/roads";
-import { roadsProblem, sameLength, type RoadArrays, type RoadsProblem } from "./convert";
+import { roadsProblem, type RoadsProblem } from "./convert";
 import { ApiError } from "./errors";
 
-export type BundleArray = Float32Array | Int32Array | Uint32Array;
-type Dtype = "f32" | "i32" | "u32";
+export type BundleArray = Float32Array | Int32Array | Uint32Array | Uint8Array;
+type Dtype = "f32" | "i32" | "u32" | "u8";
 
 const MAGIC = "TRNB";
-const VERSION = 1;
+const VERSION = 2;
 const PREFIX = 12;
-const CTORS = { f32: Float32Array, i32: Int32Array, u32: Uint32Array } as const;
+const CTORS = { f32: Float32Array, i32: Int32Array, u32: Uint32Array, u8: Uint8Array } as const;
 
 const isObject = (x: unknown): x is Record<string, unknown> =>
   typeof x === "object" && x !== null && !Array.isArray(x);
@@ -56,7 +56,8 @@ export function decodeBundle(buf: ArrayBuffer): { meta: unknown; arrays: Map<str
     }
     if (!isCount(length) || !isCount(offset)) bad(`陣列 ${name} 的長度或位移不正確`);
     if (offset % 8 !== 0) bad(`陣列 ${name} 的位移不是 8 的倍數`);
-    if (offset < PREFIX + headerLength || offset + length * 4 > buf.byteLength) {
+    const size = CTORS[dtype as Dtype].BYTES_PER_ELEMENT;
+    if (offset < PREFIX + headerLength || offset + length * size > buf.byteLength) {
       bad(`陣列 ${name} 超出檔案範圍`);
     }
     arrays.set(name, new CTORS[dtype as Dtype](buf, offset, length));
@@ -91,33 +92,183 @@ const ROADS_PROBLEMS: Record<RoadsProblem, string> = {
   offsetEnd: "coordOffsets 最後一個值和座標數量不符",
 };
 
-export function roadsFromBundle(buf: ArrayBuffer): Roads {
-  const { get, fail } = decodeKind(buf, "roads", "路網資料");
-  const r: RoadArrays = {
-    nodeLon: get("nodeLon", "f32"),
-    nodeLat: get("nodeLat", "f32"),
-    edgeFrom: get("edgeFrom", "i32"),
-    edgeTo: get("edgeTo", "i32"),
-    coordOffsets: get("coordOffsets", "u32"),
-    coords: get("coords", "f32"),
-  };
-  const problem = roadsProblem(r);
-  if (problem) fail(ROADS_PROBLEMS[problem]);
-  return {
-    nodeLon: Float64Array.from(r.nodeLon),
-    nodeLat: Float64Array.from(r.nodeLat),
-    edgeFrom: r.edgeFrom as Int32Array,
-    edgeTo: r.edgeTo as Int32Array,
-    coordOffsets: r.coordOffsets as Uint32Array,
-    coords: Float64Array.from(r.coords),
-  };
+/**
+ * Zigzag LEB128 varints (backend app/runcodec.py), optionally summed as deltas.
+ * Values stay well inside 2^53, so plain numbers are exact.
+ */
+export function unvarints(bytes: Uint8Array, delta = false): Float64Array {
+  let count = 0;
+  for (let i = 0; i < bytes.length; i++) if ((bytes[i] as number) < 0x80) count++;
+  if (bytes.length > 0 && (bytes[bytes.length - 1] as number) >= 0x80) {
+    throw new ApiError("陣列包格式不正確：數字編碼不完整");
+  }
+  const out = new Float64Array(count);
+  let k = 0;
+  let z = 0;
+  let scale = 1;
+  let sum = 0;
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i] as number;
+    z += (b & 0x7f) * scale;
+    if (b < 0x80) {
+      const v = z % 2 === 1 ? -(z + 1) / 2 : z / 2;
+      sum = delta ? sum + v : v;
+      out[k++] = sum;
+      z = 0;
+      scale = 1;
+    } else {
+      scale *= 128;
+    }
+  }
+  return out;
 }
 
-export function playbackFromBundle(buf: ArrayBuffer): FriendPlayback[] {
+const count = (x: unknown): number | null => (isCount(x) ? (x as number) : null);
+
+/** Node and edge arrays of a roads bundle, without the geometry (what playback needs). */
+function roadEdges(buf: ArrayBuffer) {
+  const { meta, get, ...rest } = decodeKind(buf, "roads", "路網資料");
+  const fail: Fail = rest.fail; // explicit type so `fail(...)` narrows below
+  const nodes = count(meta.nodes);
+  const edges = count(meta.edges);
+  const origin = meta.origin;
+  const unit = meta.unit;
+  if (nodes === null || edges === null) fail("缺少節點或道路數量");
+  if (!Array.isArray(origin) || origin.length !== 2 || typeof unit !== "number") fail("缺少座標原點");
+  const edgeFrom = Int32Array.from(unvarints(get("edgeFrom", "u8"), true));
+  const edgeTo = Int32Array.from(unvarints(get("edgeTo", "u8"), true));
+  if (edgeFrom.length !== edges || edgeTo.length !== edges) fail(ROADS_PROBLEMS.edgeLengths);
+  for (let e = 0; e < edges; e++) {
+    const a = edgeFrom[e] as number;
+    const b = edgeTo[e] as number;
+    if (a < 0 || a >= nodes || b < 0 || b >= nodes) fail("道路端點超出節點範圍");
+  }
+  return { meta, get, fail, nodes, edges, edgeFrom, edgeTo, origin: origin as number[], unit };
+}
+
+export function roadsFromBundle(buf: ArrayBuffer): Roads {
+  const { get, fail, nodes, edges, edgeFrom, edgeTo, origin, unit } = roadEdges(buf);
+  const [ox, oy] = origin as [number, number];
+  const nx = unvarints(get("nodeX", "u8"), true);
+  const ny = unvarints(get("nodeY", "u8"), true);
+  if (nx.length !== nodes || ny.length !== nodes) fail(ROADS_PROBLEMS.nodeLengths);
+  const twinGap = unvarints(get("edgeTwin", "u8"));
+  const innerCount = unvarints(get("innerCount", "u8"));
+  const dx = unvarints(get("innerX", "u8"));
+  const dy = unvarints(get("innerY", "u8"));
+  if (twinGap.length !== edges) fail("edgeTwin 的長度應為道路數");
+
+  // Pass 1: point count per edge (a twin has its twin's count).
+  const coordOffsets = new Uint32Array(edges + 1);
+  let own = 0;
+  for (let e = 0; e < edges; e++) {
+    const gap = twinGap[e] as number;
+    let n: number;
+    if (gap === 0) {
+      if (own >= innerCount.length) fail("innerCount 不足");
+      n = (innerCount[own++] as number) + 2;
+    } else {
+      if (gap < 0 || gap > e) fail("edgeTwin 指向不存在的道路");
+      n = (coordOffsets[e - gap + 1] as number) - (coordOffsets[e - gap] as number);
+    }
+    coordOffsets[e + 1] = (coordOffsets[e] as number) + n;
+  }
+  if (own !== innerCount.length) fail("innerCount 數量不符");
+  const total = coordOffsets[edges] as number;
+  if (total - 2 * own - countTwinPoints(twinGap, coordOffsets) !== dx.length || dx.length !== dy.length) {
+    fail("形狀點數量不符");
+  }
+
+  // Pass 2: integer grid points, then degrees.
+  const qx = new Float64Array(total);
+  const qy = new Float64Array(total);
+  let p = 0;
+  for (let e = 0; e < edges; e++) {
+    const a = coordOffsets[e] as number;
+    const b = coordOffsets[e + 1] as number;
+    const gap = twinGap[e] as number;
+    if (gap !== 0) {
+      const ta = coordOffsets[e - gap] as number;
+      for (let i = 0; i < b - a; i++) {
+        qx[a + i] = qx[ta + (b - a) - 1 - i] as number;
+        qy[a + i] = qy[ta + (b - a) - 1 - i] as number;
+      }
+      continue;
+    }
+    const f = edgeFrom[e] as number;
+    let x = nx[f] as number;
+    let y = ny[f] as number;
+    qx[a] = x;
+    qy[a] = y;
+    for (let i = a + 1; i < b - 1; i++) {
+      x += dx[p] as number;
+      y += dy[p] as number;
+      p++;
+      qx[i] = x;
+      qy[i] = y;
+    }
+    const t = edgeTo[e] as number;
+    qx[b - 1] = nx[t] as number;
+    qy[b - 1] = ny[t] as number;
+  }
+  const coords = new Float64Array(total * 2);
+  for (let i = 0; i < total; i++) {
+    coords[i * 2] = ox + (qx[i] as number) * unit;
+    coords[i * 2 + 1] = oy + (qy[i] as number) * unit;
+  }
+  const nodeLon = new Float64Array(nodes);
+  const nodeLat = new Float64Array(nodes);
+  for (let i = 0; i < nodes; i++) {
+    nodeLon[i] = ox + (nx[i] as number) * unit;
+    nodeLat[i] = oy + (ny[i] as number) * unit;
+  }
+  const r = { nodeLon, nodeLat, edgeFrom, edgeTo, coordOffsets, coords };
+  const problem = roadsProblem(r);
+  if (problem) fail(ROADS_PROBLEMS[problem]);
+  return r;
+}
+
+function countTwinPoints(twinGap: Float64Array, offsets: Uint32Array): number {
+  let n = 0;
+  for (let e = 0; e < twinGap.length; e++) {
+    if (twinGap[e] !== 0) n += (offsets[e + 1] as number) - (offsets[e] as number);
+  }
+  return n;
+}
+
+/**
+ * Playback arrays, with what the backend leaves out rebuilt: the k-th settled node's step
+ * is k + 1, and first discoveries replay the expansion order. Expanding each settled node
+ * but the last, out-edges in edge order, a node seen for the first time is discovered at
+ * that step (the source at step 0). `roadsBuf` is the same run's roads bundle.
+ */
+export function playbackFromBundle(buf: ArrayBuffer, roadsBuf: ArrayBuffer): FriendPlayback[] {
   const { meta, get, ...rest } = decodeKind(buf, "playback", "播放資料");
   const fail: Fail = rest.fail; // explicit type so `fail(...)` narrows below
   if (!Array.isArray(meta.friends)) fail("缺少 friends 清單");
-  return (meta.friends as unknown[]).map((f, i) => {
+  const scale = meta.distScale;
+  if (typeof scale !== "number" || !(scale > 0)) fail("缺少 distScale");
+  const friends = meta.friends as unknown[];
+  if (friends.length === 0) return [];
+  const { nodes, edges, edgeFrom, edgeTo } = roadEdges(roadsBuf);
+
+  // Out-edges per node in edge order (CSR by counting sort; stable).
+  const start = new Int32Array(nodes + 1);
+  for (let e = 0; e < edges; e++) {
+    const k = (edgeFrom[e] as number) + 1;
+    start[k] = (start[k] as number) + 1;
+  }
+  for (let i = 0; i < nodes; i++) start[i + 1] = (start[i + 1] as number) + (start[i] as number);
+  const fill = start.slice(0, nodes);
+  const out = new Int32Array(edges);
+  for (let e = 0; e < edges; e++) {
+    const u = edgeFrom[e] as number;
+    const slot = fill[u] as number;
+    out[slot] = e;
+    fill[u] = slot + 1;
+  }
+
+  return friends.map((f, i) => {
     if (
       !isObject(f) ||
       typeof f.friendId !== "string" ||
@@ -126,26 +277,52 @@ export function playbackFromBundle(buf: ArrayBuffer): FriendPlayback[] {
     ) {
       fail(`第 ${i} 位朋友的 friendId、color 或 stepCount 不正確`);
     }
-    const settleNode = get(`${i}.settleNode`, "i32");
-    const settleStep = get(`${i}.settleStep`, "i32");
-    const settleDist = get(`${i}.settleDist`, "f32");
-    const settlePredEdge = get(`${i}.settlePredEdge`, "i32");
-    const discoverNode = get(`${i}.discoverNode`, "i32");
-    const discoverStep = get(`${i}.discoverStep`, "i32");
-    if (!sameLength(settleNode, settleStep, settleDist, settlePredEdge)) {
-      fail(`第 ${i} 位朋友的 settle 陣列長度不同`);
+    const settleNode = Int32Array.from(unvarints(get(`${i}.settleNode`, "u8"), true));
+    const dist = unvarints(get(`${i}.settleDist`, "u8"), true);
+    const pred = unvarints(get(`${i}.settlePredEdge`, "u8"), true);
+    const n = settleNode.length;
+    if (dist.length !== n || pred.length !== n) fail(`第 ${i} 位朋友的 settle 陣列長度不同`);
+    const settleStep = new Int32Array(n);
+    const settleDist = new Float64Array(n);
+    const settlePredEdge = new Int32Array(n);
+    for (let k = 0; k < n; k++) {
+      const node = settleNode[k] as number;
+      if (node < 0 || node >= nodes) fail(`第 ${i} 位朋友的節點超出範圍`);
+      settleStep[k] = k + 1;
+      settleDist[k] = (dist[k] as number) / scale;
+      settlePredEdge[k] = (pred[k] as number) - 1;
+      if ((settlePredEdge[k] as number) >= edges) fail(`第 ${i} 位朋友的道路超出範圍`);
     }
-    if (!sameLength(discoverNode, discoverStep)) fail(`第 ${i} 位朋友的 discover 陣列長度不同`);
+
+    const seen = new Uint8Array(nodes);
+    const discNode: number[] = [];
+    const discStep: number[] = [];
+    if (n > 0) {
+      seen[settleNode[0] as number] = 1;
+      discNode.push(settleNode[0] as number);
+      discStep.push(0);
+    }
+    for (let k = 0; k < n - 1; k++) {
+      const u = settleNode[k] as number;
+      for (let s = start[u] as number; s < (start[u + 1] as number); s++) {
+        const v = edgeTo[out[s] as number] as number;
+        if (seen[v] === 0) {
+          seen[v] = 1;
+          discNode.push(v);
+          discStep.push(k + 1);
+        }
+      }
+    }
     return {
       friendId: f.friendId,
       color: f.color,
       stepCount: f.stepCount,
       settleNode,
       settleStep,
-      settleDist: Float64Array.from(settleDist),
+      settleDist,
       settlePredEdge,
-      discoverNode,
-      discoverStep,
+      discoverNode: Int32Array.from(discNode),
+      discoverStep: Int32Array.from(discStep),
     };
   });
 }
