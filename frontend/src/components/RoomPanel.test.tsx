@@ -25,6 +25,8 @@ function room(overrides: Partial<RoomPanelModel> = {}): RoomPanelModel {
     onCopy: vi.fn().mockResolvedValue(true),
     onGoHome: vi.fn(),
     roomExpired: false,
+    reconnecting: false,
+    reconnectMessage: null,
     onStartNewRoom: vi.fn(),
     ...overrides,
   };

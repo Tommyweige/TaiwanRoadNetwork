@@ -63,6 +63,7 @@ export default function RoomPanel({ room }: { room: RoomPanelModel }) {
             {inRoom ? (
               <>
                 房間 <span className="room-code">{room.code}</span>
+                {room.reconnecting && <span className="room-panel__state"> · 重新連線中</span>}
               </>
             ) : (
               "一起看地圖"
@@ -72,11 +73,12 @@ export default function RoomPanel({ room }: { room: RoomPanelModel }) {
         </button>
       </h2>
       <div id="room-panel-body" className="room-panel__body" hidden={!open}>
-        {busy && (
+        {busy && !room.reconnecting && (
           <p className="room-connecting" role="status">
             連線中…
           </p>
         )}
+        {room.reconnectMessage && <p className="room-connecting">{room.reconnectMessage}</p>}
         {inRoom ? (
           <>
             <p className="hint">你只能移動自己的朋友。其他人的位置會即時更新。找集合點仍在這台電腦計算。</p>

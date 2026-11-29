@@ -1,0 +1,19 @@
+[Unit]
+Description=TaiwanRoadNetwork backend API (port 8000)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=trn
+Group=trn
+WorkingDirectory=/srv/trn/app
+Environment=PYTHONUTF8=1
+Environment=TRN_CACHE_DIR=/srv/trn/cache-current
+ExecStart=/srv/trn/app/backend/.venv/bin/python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000 --proxy-headers
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
