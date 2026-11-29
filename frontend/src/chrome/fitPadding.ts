@@ -19,7 +19,7 @@ function phoneCardHeight(sheet: SheetSize, viewportHeight: number): number {
 /**
  * Padding so a fitted run stays clear of the chrome.
  * Desktop clears the top toolbar and, while it is open, the right inspector.
- * A collapsed inspector leaves only its toggle, so the map keeps the right side.
+ * A collapsed inspector adds no control on the map, so the right side matches the left.
  * Phone clears the search capsule, the card at its current height, and the tab bar.
  */
 export function fitPadding(
@@ -28,7 +28,7 @@ export function fitPadding(
   viewportHeight: number,
   inspectorOpen = true,
 ): FitPadding {
-  if (!isPhone) return { top: 96, bottom: 48, left: 48, right: inspectorOpen ? 392 : 72 };
+  if (!isPhone) return { top: 96, bottom: 48, left: 48, right: inspectorOpen ? 392 : 48 };
   return {
     top: PHONE_TOP_PX,
     bottom: phoneCardHeight(sheet, viewportHeight) + PHONE_TAB_BAR_PX + PHONE_FIT_GAP_PX,
