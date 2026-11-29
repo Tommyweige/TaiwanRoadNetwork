@@ -248,6 +248,15 @@ def test_nearest_places_respects_limit():
     assert [p["place_id"] for p in result] == [f"node/{i}" for i in range(1, 6)]
 
 
+def test_nearest_places_returns_the_nearest_twenty_by_default():
+    places = _places_at([(i, 10.0 * i) for i in range(1, 25)])
+
+    result = nearest_places(places, *ORIGIN)
+
+    assert [p["place_id"] for p in result] == [f"node/{i}" for i in range(1, 21)]
+    assert [p["distance_m"] for p in result] == sorted(p["distance_m"] for p in result)
+
+
 def test_same_name_within_100_m_is_listed_once():
     pois = _pois(
         [
