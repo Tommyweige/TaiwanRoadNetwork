@@ -32,6 +32,7 @@ import {
   toRouteRequest,
 } from "./components/route";
 import type { SearchTarget } from "./components/search";
+import { onTaiwanIsland } from "./map/island";
 import { initialSession, sessionReducer, type Mode } from "./components/session";
 import DesktopChrome from "./chrome/DesktopChrome";
 import PhoneChrome from "./chrome/PhoneChrome";
@@ -93,6 +94,7 @@ export default function App() {
   const [waitSeconds, setWaitSeconds] = useState(0);
   /** Note when a search pick was moved onto a nearby road. */
   const [searchNote, setSearchNote] = useState<string | null>(null);
+  const [offIsland, setOffIsland] = useState(false);
   const viewboxRef = useRef<(() => ViewBox | null) | null>(null);
 
   const mode = session.mode;
@@ -165,6 +167,11 @@ export default function App() {
   };
 
   const onMoveFriend = useCallback((id: string, lng: number, lat: number) => {
+    if (!onTaiwanIsland(lng, lat)) {
+      setOffIsland(true);
+      return;
+    }
+    setOffIsland(false);
     dispatch({ type: "moveFriend", id, lng, lat });
   }, []);
 
@@ -174,6 +181,11 @@ export default function App() {
   };
 
   const onFixedMove = useCallback((id: string, lng: number, lat: number) => {
+    if (!onTaiwanIsland(lng, lat)) {
+      setOffIsland(true);
+      return;
+    }
+    setOffIsland(false);
     dispatch({ type: "moveFixed", id, lng, lat });
   }, []);
 
@@ -188,6 +200,11 @@ export default function App() {
   };
 
   const onMoveEndpoint = useCallback((id: string, lng: number, lat: number) => {
+    if (!onTaiwanIsland(lng, lat)) {
+      setOffIsland(true);
+      return;
+    }
+    setOffIsland(false);
     dispatch({ type: "moveEndpoint", id, lng, lat });
   }, []);
 
@@ -252,7 +269,22 @@ export default function App() {
 
   // A search pick is named and applied immediately. Map clicks stay unnamed and wait for confirmation.
   // A pick within 2 km of a road is moved onto that road; any snap error places the original point.
+  const onMapClick = (lng: number, lat: number) => {
+    if (!onTaiwanIsland(lng, lat)) {
+      setOffIsland(true);
+      return;
+    }
+    setOffIsland(false);
+    if (mode === "route") onPlaceEndpoint(lng, lat);
+    else if (mode === "fixed") onFixedMapClick(lng, lat);
+    else onAddFriend(lng, lat);
+  };
+
   const onSearchPick = async (lng: number, lat: number, name: string, target: SearchTarget) => {
+    if (!onTaiwanIsland(lng, lat)) {
+      setOffIsland(true);
+      return;
+    }
     const pickMode = mode;
     let r: SnapCheckResult | null = null;
     try {
@@ -263,6 +295,11 @@ export default function App() {
     }
     if (modeRef.current !== pickMode) return;
     const p = searchPlacement(lng, lat, r ?? null);
+    if (!onTaiwanIsland(p.lng, p.lat)) {
+      setOffIsland(true);
+      return;
+    }
+    setOffIsland(false);
     if (target === "friend") onAddFriend(p.lng, p.lat, name, true);
     else if (target === "destination" || target === "person") {
       dispatch({ type: "fixedClick", lng: p.lng, lat: p.lat, name, direct: true, as: target });
@@ -503,6 +540,8 @@ export default function App() {
     onMode,
     graphText: graphStatusText(graph),
     searchNote,
+    offIsland,
+    onOffIsland: setOffIsland,
     onSearchPick,
     getViewbox: () => viewboxRef.current?.() ?? null,
     points: {
@@ -566,8 +605,9 @@ export default function App() {
           <MapView
             markers={isRoute ? routeMarkers : isFixed ? fixedMarkers : friends}
             run={run}
-            onMapClick={isRoute ? onPlaceEndpoint : isFixed ? onFixedMapClick : onAddFriend}
+            onMapClick={onMapClick}
             onMoveMarker={isRoute ? onMoveEndpoint : isFixed ? onFixedMove : onMoveFriend}
+            onOffIsland={() => setOffIsland(true)}
             fitPadding={fitPadding(isPhone, sheetSize, window.innerHeight)}
             layersHost={isPhone ? layersHost : null}
             labelResult={shownResult ?? undefined}

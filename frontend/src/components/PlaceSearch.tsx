@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { getApi } from "../api/client";
 import { ApiError, runErrorMessage } from "../api/errors";
+import { onTaiwanIsland } from "../map/island";
 import type { GeocodeResult, PlaceSuggestion, ViewBox } from "../types/api";
 import {
   defaultTarget,
@@ -25,6 +26,8 @@ interface Props {
   points: PointState;
   /** Places (lng, lat) as `target`. `name` is the picked place's name. */
   onPick: (lng: number, lat: number, name: string, target: SearchTarget) => void;
+  /** True when every result of a search or typed suggestion is outside Taiwan island. */
+  onOffIsland?: (refused: boolean) => void;
   /** Bounds of the visible map, read when a search runs. */
   getViewbox?: () => ViewBox | null;
 }
@@ -40,7 +43,11 @@ const IDLE: SearchState = { kind: "idle" };
 const SUGGEST_LIMIT = 8;
 const SUGGEST_DEBOUNCE_MS = 150;
 
-export default function PlaceSearch({ mode, points, onPick, getViewbox }: Props) {
+function onIsland<T extends { lng: number; lat: number }>(rows: T[]): T[] {
+  return rows.filter((row) => onTaiwanIsland(row.lng, row.lat));
+}
+
+export default function PlaceSearch({ mode, points, onPick, onOffIsland, getViewbox }: Props) {
   const [text, setText] = useState("");
   const [state, setState] = useState<SearchState>(IDLE);
   /** User's choice when it differs from the mode default. Cleared after a pick and when the mode changes. */
@@ -104,8 +111,17 @@ export default function PlaceSearch({ mode, points, onPick, getViewbox }: Props)
     const box = getViewbox?.() ?? null;
     try {
       const api = await getApi();
-      const rows = await api.suggest(q, suggestionCenter(box), box);
+      const fetched = await api.suggest(q, suggestionCenter(box), box);
       if (seq !== suggestSeq.current) return;
+      const rows = onIsland(fetched);
+      if (q !== "" && fetched.length > 0 && rows.length === 0) {
+        onOffIsland?.(true);
+        setSuggestions([]);
+        setSuggestOpen(false);
+        setHighlight(null);
+        return;
+      }
+      if (rows.length > 0) onOffIsland?.(false);
       setSuggestions(rows.slice(0, SUGGEST_LIMIT));
       setHighlight(null);
       setSuggestOpen(true);
@@ -162,9 +178,16 @@ export default function PlaceSearch({ mode, points, onPick, getViewbox }: Props)
     setState({ kind: "loading" });
     try {
       const api = await getApi();
-      const results = await api.geocode(q, getViewbox?.() ?? null);
+      const fetched = await api.geocode(q, getViewbox?.() ?? null);
       if (id !== requestId.current) return;
+      const results = onIsland(fetched);
       lastQuery.current = q;
+      if (fetched.length > 0 && results.length === 0) {
+        onOffIsland?.(true);
+        setState(IDLE);
+        return;
+      }
+      onOffIsland?.(false);
       const only = results[0];
       if (results.length === 1 && only) {
         pickPlace(only.lng, only.lat, only.name);

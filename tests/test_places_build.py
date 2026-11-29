@@ -316,6 +316,19 @@ def _suggested_names(places, q, viewbox=None):
     return [p["name"] for p in result]
 
 
+def test_suggestions_omit_places_outside_taiwan_island():
+    places = _suggestion_table(
+        [
+            ("台北101", "景點", 121.56, 25.03),
+            ("馬公天后宮", "景點", 119.566, 23.569),
+            ("金門", "景點", 118.317, 24.449),
+        ]
+    )
+
+    assert _suggested_names(places, "") == ["台北101"]
+    assert _suggested_names(places, "馬公") == []
+
+
 def test_empty_query_with_a_viewbox_returns_attractions_inside_it_nearest_first():
     places = _suggestion_table(
         [

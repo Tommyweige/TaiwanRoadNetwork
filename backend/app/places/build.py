@@ -18,6 +18,8 @@ import pandas as pd
 from pyproj import Geod
 from shapely.geometry import Point, Polygon, box
 
+from app import coverage
+
 WGS84 = "EPSG:4326"
 GEOD = Geod(ellps="WGS84")
 
@@ -210,6 +212,7 @@ def suggest_places(
     A blank `q` returns 景點 inside `viewbox` (min_lng, min_lat, max_lng, max_lat)
     when any are there, and otherwise every 景點. A typed `q` keeps names that
     contain it: a prefix match ranks first, then 景點, then distance.
+    Places outside Taiwan island are left out.
     """
     if len(places) == 0:
         return []
@@ -221,9 +224,15 @@ def suggest_places(
     dy = np.deg2rad(lat - center_lat)
     dist = dx * dx + dy * dy
 
+    on_island = (
+        (lon >= coverage.MIN_LNG)
+        & (lon <= coverage.MAX_LNG)
+        & (lat >= coverage.MIN_LAT)
+        & (lat <= coverage.MAX_LAT)
+    )
     norm_q = _normalize_query(q)
     if norm_q == "":
-        attraction = places["category"].to_numpy() == "景點"
+        attraction = (places["category"].to_numpy() == "景點") & on_island
         mask = attraction
         if viewbox is not None:
             min_lng, min_lat, max_lng, max_lat = viewbox
@@ -242,7 +251,7 @@ def suggest_places(
         idx = idx[np.argsort(dist[idx], kind="mergesort")]
     else:
         folded = places["name"].astype(str).str.casefold()
-        contains = folded.str.contains(norm_q, regex=False).to_numpy()
+        contains = folded.str.contains(norm_q, regex=False).to_numpy() & on_island
         idx = np.flatnonzero(contains)
         if len(idx) == 0:
             return []
