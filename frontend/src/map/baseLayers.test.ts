@@ -62,6 +62,7 @@ describe("groupOf", () => {
     ["railway", "rail"],
     ["railway_transit_dashline", "rail"],
     ["metro-routes", "metro"],
+    ["metro-stations", null],
     ["building", "buildings"],
     ["boundary_state", "boundaries"],
     ["boundary_country_z0-4", "boundaries"],
@@ -99,9 +100,23 @@ describe("BASE_GROUPS / DEFAULT_CHOICE", () => {
       roadNames: true,
       rail: false,
       metro: false,
+      metroStationNames: true,
       buildings: false,
       boundaries: false,
     });
+  });
+
+  it("shows station names only while 捷運 is on and the 站名 choice is on", () => {
+    const ids = ["metro-routes", "metro-stations"];
+    expect(layerVisibility(ids, { ...DEFAULT_CHOICE, metro: true })).toEqual({
+      "metro-routes": "visible",
+      "metro-stations": "visible",
+    });
+    expect(layerVisibility(ids, { ...DEFAULT_CHOICE, metro: true, metroStationNames: false })).toEqual({
+      "metro-routes": "visible",
+      "metro-stations": "none",
+    });
+    expect(layerVisibility(ids, { ...DEFAULT_CHOICE, metro: false })["metro-stations"]).toBe("none");
   });
 });
 
@@ -153,6 +168,16 @@ describe("loadChoice / saveChoice", () => {
       water: false,
       green: true,
     });
+  });
+
+  it("keeps station names on when an older choice never stored that switch", () => {
+    const stored = JSON.stringify({ metro: true, metroStationNames: "yes" });
+    expect(loadChoice(memoryStorage({ "baseLayers.v2": stored }))).toEqual({
+      ...DEFAULT_CHOICE,
+      metro: true,
+    });
+    const off = JSON.stringify({ metroStationNames: false });
+    expect(loadChoice(memoryStorage({ "baseLayers.v2": off })).metroStationNames).toBe(false);
   });
 
   it("loads a saved v2 choice back and leaves a v1 entry alone", () => {

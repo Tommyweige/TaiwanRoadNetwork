@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Friend } from "../components/friends";
 import type { MetroRoute } from "../types/api";
@@ -18,7 +18,13 @@ const cameraCalls = vi.hoisted(() => ({
 
 const mapCalls = vi.hoisted(() => ({
   handlers: {} as Record<string, Array<() => void>>,
-  added: [] as { id: string; beforeId?: string; layout?: { visibility?: string }; paint?: { "line-color"?: unknown } }[],
+  added: [] as {
+    id: string;
+    type?: string;
+    beforeId?: string;
+    layout?: { visibility?: string; "text-field"?: unknown };
+    paint?: { "line-color"?: unknown };
+  }[],
   sources: {} as Record<string, { type: string; data: unknown }>,
   layout: [] as { id: string; name: string; value: unknown }[],
   options: null as null | { maxBounds?: [[number, number], [number, number]] },
@@ -433,6 +439,68 @@ describe("捷運 layer", () => {
     });
     await user.click(toggle);
     expect(toggle).toHaveProperty("checked", false);
+    expect(mapCalls.layout.filter((call) => call.id === "metro-routes").at(-1)).toMatchObject({
+      name: "visibility",
+      value: "none",
+    });
+  });
+
+  it("shows station names under 捷運 and hides only the names when 站名 is off", async () => {
+    const user = userEvent.setup();
+    const named = {
+      ...wenhu,
+      stations: [{ name: "動物園", lon: 121.565, lat: 25.033 }],
+    };
+    render(<MapView markers={[]} run={null} onMapClick={() => {}} onMoveMarker={() => {}} metroRoutes={[named]} />);
+    fireStyleLoad();
+
+    const namesLayer = mapCalls.added.find((item) => item.id === "metro-stations");
+    expect(namesLayer?.type).toBe("symbol");
+    expect(namesLayer?.layout?.visibility).toBe("none");
+    expect(namesLayer?.layout?.["text-field"]).toEqual(["get", "name"]);
+    const drawn = mapCalls.sources["metro-stations"]?.data as { features: { properties: { name: string } }[] };
+    expect(drawn.features.map((feature) => feature.properties.name)).toEqual(["動物園"]);
+
+    await user.click(screen.getByRole("button", { name: "地圖圖層" }));
+    const panel = screen.getByRole("group", { name: "底圖圖層" });
+    const lines = within(panel).getByRole("checkbox", { name: "捷運" });
+    const stationNames = within(panel).getByRole("checkbox", { name: "站名" });
+    expect(within(panel).getByText("站名")).toBe(stationNames.parentElement);
+    expect(lines.compareDocumentPosition(stationNames) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(lines).toHaveProperty("checked", false);
+    expect(stationNames).toHaveProperty("checked", true);
+
+    await user.click(lines);
+    expect(lines).toHaveProperty("checked", true);
+    expect(mapCalls.layout.filter((call) => call.id === "metro-routes").at(-1)).toMatchObject({
+      name: "visibility",
+      value: "visible",
+    });
+    expect(mapCalls.layout.filter((call) => call.id === "metro-stations").at(-1)).toMatchObject({
+      name: "visibility",
+      value: "visible",
+    });
+
+    await user.click(stationNames);
+    expect(stationNames).toHaveProperty("checked", false);
+    expect(mapCalls.layout.filter((call) => call.id === "metro-stations").at(-1)).toMatchObject({
+      name: "visibility",
+      value: "none",
+    });
+    expect(mapCalls.layout.filter((call) => call.id === "metro-routes").at(-1)).toMatchObject({
+      name: "visibility",
+      value: "visible",
+    });
+
+    await user.click(lines);
+    expect(lines).toHaveProperty("checked", false);
+    expect(stationNames).toHaveProperty("checked", false);
+    expect(mapCalls.layout.filter((call) => call.id === "metro-stations").at(-1)).toMatchObject({
+      name: "visibility",
+      value: "none",
+    });
     expect(mapCalls.layout.filter((call) => call.id === "metro-routes").at(-1)).toMatchObject({
       name: "visibility",
       value: "none",

@@ -1,4 +1,4 @@
-import { METRO_LAYER_ID } from "./metro";
+import { METRO_LAYER_ID, METRO_STATION_LAYER_ID } from "./metro";
 
 /** Base-map layer groups the user can switch on/off, keyed by OpenFreeMap dark layer ids.
  *  `metro` is this app's 捷運 overlay, not a style layer from the basemap. */
@@ -28,11 +28,15 @@ export const BASE_GROUPS: { key: BaseGroup; label: string; defaultOn: boolean }[
   { key: "boundaries", label: "行政界線", defaultOn: false },
 ];
 
-export type BaseLayerChoice = Record<BaseGroup, boolean>;
+export interface BaseLayerChoice extends Record<BaseGroup, boolean> {
+  /** 站名 under the 捷運 toggle. Labels draw only while 捷運 itself is on. */
+  metroStationNames: boolean;
+}
 
-export const DEFAULT_CHOICE: BaseLayerChoice = Object.fromEntries(
-  BASE_GROUPS.map((g) => [g.key, g.defaultOn]),
-) as BaseLayerChoice;
+export const DEFAULT_CHOICE: BaseLayerChoice = {
+  ...(Object.fromEntries(BASE_GROUPS.map((g) => [g.key, g.defaultOn])) as Record<BaseGroup, boolean>),
+  metroStationNames: true,
+};
 
 const STORAGE_KEY = "baseLayers.v2";
 
@@ -82,6 +86,10 @@ export function layerVisibility(
 ): Record<string, "visible" | "none"> {
   const out: Record<string, "visible" | "none"> = {};
   for (const id of layerIds) {
+    if (id === METRO_STATION_LAYER_ID) {
+      out[id] = choice.metro && choice.metroStationNames ? "visible" : "none";
+      continue;
+    }
     const group = groupOf(id);
     out[id] = group === null || choice[group] ? "visible" : "none";
   }
@@ -108,6 +116,7 @@ export function loadChoice(storage: Storage | null = defaultStorage()): BaseLaye
     for (const { key } of BASE_GROUPS) {
       if (typeof stored[key] === "boolean") choice[key] = stored[key];
     }
+    if (typeof stored.metroStationNames === "boolean") choice.metroStationNames = stored.metroStationNames;
     return choice;
   } catch {
     return { ...DEFAULT_CHOICE };

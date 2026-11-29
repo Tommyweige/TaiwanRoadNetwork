@@ -10,16 +10,31 @@ The dump is not committed. Download it with::
         );
         out geom;' -o metro-geom.json
 
-Then ``python scripts/build_metro_routes.py metro-geom.json``.
+Station names come from a node dump (not the relation geometry)::
+
+    curl -A "TaiwanRoadNetwork/metro-stations" -X POST https://overpass-api.de/api/interpreter \\
+      --data-urlencode 'data=[out:json][timeout:80];
+        (
+          node["railway"="station"]["station"="subway"](21.8,119.9,25.4,122.2);
+          node["station"="light_rail"](21.8,119.9,25.4,122.2);
+          node["railway"="stop"]["light_rail"="yes"](21.8,119.9,25.4,122.2);
+        );
+        out body;' -o metro-stations.json
+
+Then ``python scripts/build_metro_routes.py metro-geom.json --stations metro-stations.json``.
 
 Only route ways (empty member role) are kept. Each relation is assigned with
 ``app.metro.line_for_tags``. Geometries are simplified; the official color is
 applied later, when the file is served, so this file stores no colors.
+Stations are passenger stops near those lines. The same name within 180 m is
+one label. A rebuild that passes no station dump keeps the stations already
+in the output file.
 """
 
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import math
 from collections import defaultdict
@@ -145,6 +160,77 @@ def _stitch(segments: list[list[tuple[float, float]]]) -> list[list[tuple[float,
     return merged
 
 
+def _distance_m(lon: float, lat: float, paths: list[list[list[float]]]) -> float:
+    lat_m = 111_320.0
+    lon_m = 111_320.0 * math.cos(math.radians(lat))
+    best = float("inf")
+    for path in paths:
+        for start, end in itertools.pairwise(path):
+            ax = (start[0] - lon) * lon_m
+            ay = (start[1] - lat) * lat_m
+            bx = (end[0] - lon) * lon_m
+            by = (end[1] - lat) * lat_m
+            dx, dy = bx - ax, by - ay
+            if dx == 0.0 and dy == 0.0:
+                dist = math.hypot(ax, ay)
+            else:
+                along = max(0.0, min(1.0, -((ax * dx) + (ay * dy)) / ((dx * dx) + (dy * dy))))
+                dist = math.hypot(ax + along * dx, ay + along * dy)
+            best = min(best, dist)
+    return best
+
+
+def _haversine_m(lon1: float, lat1: float, lon2: float, lat2: float) -> float:
+    radius = 6_371_000.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dlat = math.radians(lat2 - lat1)
+    dlon = math.radians(lon2 - lon1)
+    h = math.sin(dlat / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dlon / 2) ** 2
+    return 2 * radius * math.asin(min(1.0, math.sqrt(h)))
+
+
+def stations_from_elements(elements: list[dict], lines: list[dict]) -> list[dict[str, float | str]]:
+    """Passenger station labels near the drawn lines. The same name within 180 m is kept once."""
+    paths = [path for line in lines for path in line.get("paths", [])]
+    candidates: list[dict[str, float | str | int]] = []
+    for element in elements:
+        if element.get("type") != "node":
+            continue
+        tags = element.get("tags") or {}
+        name = str(tags.get("name:zh-Hant") or tags.get("name:zh") or tags.get("name") or "").strip()
+        if not name or "機廠" in name:
+            continue
+        blob = " ".join(str(tags.get(key) or "") for key in ("network", "operator", "name"))
+        if "Skytrain" in blob or "skytrain" in blob or "臺糖" in blob or "台糖" in blob:
+            continue
+        try:
+            lon = float(element["lon"])
+            lat = float(element["lat"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        dist = _distance_m(lon, lat, paths)
+        if dist > 80:
+            continue
+        rank = 0 if tags.get("railway") == "station" else 1
+        candidates.append({"name": name, "lon": lon, "lat": lat, "dist": dist, "rank": rank})
+    candidates.sort(key=lambda item: (int(item["rank"]), float(item["dist"]), str(item["name"])))
+    kept: list[dict[str, float | str]] = []
+    for item in candidates:
+        name = str(item["name"])
+        lon = float(item["lon"])
+        lat = float(item["lat"])
+        key = name.replace("台", "臺").replace(" ", "")
+        if any(
+            key == str(other["name"]).replace("台", "臺").replace(" ", "")
+            and _haversine_m(lon, lat, float(other["lon"]), float(other["lat"])) < 180
+            for other in kept
+        ):
+            continue
+        kept.append({"name": name, "lon": round(lon, 5), "lat": round(lat, 5)})
+    kept.sort(key=lambda item: (-float(item["lat"]), float(item["lon"]), str(item["name"])))
+    return kept
+
+
 def build(overpass: dict) -> dict[str, object]:
     grouped: dict[str, list[list[tuple[float, float]]]] = defaultdict(list)
     skipped: list[str] = []
@@ -178,9 +264,17 @@ def build(overpass: dict) -> dict[str, object]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("overpass", type=Path, help="Overpass JSON produced with out geom")
+    parser.add_argument("--stations", type=Path, help="Overpass JSON of station nodes (out body)")
     parser.add_argument("--out", type=Path, default=OUT_PATH)
     args = parser.parse_args(argv)
     payload = build(json.loads(args.overpass.read_text(encoding="utf-8")))
+    if args.stations is not None:
+        elements = json.loads(args.stations.read_text(encoding="utf-8")).get("elements", [])
+        payload["stations"] = stations_from_elements(elements, payload["lines"])
+    elif args.out.exists():
+        previous = json.loads(args.out.read_text(encoding="utf-8"))
+        if isinstance(previous, dict) and previous.get("stations"):
+            payload["stations"] = previous["stations"]
     text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     args.out.write_text(text + "\n", encoding="utf-8")
     print(f"wrote {args.out} ({len(text)} bytes, {len(payload['lines'])} lines)")
