@@ -1,9 +1,15 @@
-import type { FeatureCollection, MultiLineString } from "geojson";
-import type { MetroRoute } from "../types/api";
+import type { Feature, FeatureCollection, MultiLineString, Point } from "geojson";
+import type { MetroRoute, MetroStation } from "../types/api";
 
 /** MapLibre layer id. baseLayers groups this id under the 捷運 toggle. */
 export const METRO_LAYER_ID = "metro-routes";
 export const METRO_SOURCE_ID = "metro-routes";
+/** Station-name labels. Shown only when 捷運 and its 站名 child are both on. */
+export const METRO_STATION_LAYER_ID = "metro-stations";
+export const METRO_STATION_SOURCE_ID = "metro-stations";
+
+/** About 200 m. The same name this close is one station, not two labels. */
+const SAME_STATION_DEGREES = 0.002;
 
 export function metroGeoJSON(routes: MetroRoute[]): FeatureCollection<MultiLineString> {
   return {
@@ -36,6 +42,65 @@ export function metroBeforeId(layers: { id: string; type: string }[]): string | 
     if (seenRail && layer.type === "symbol") return layer.id;
   }
   return undefined;
+}
+
+function usableStation(station: MetroStation): station is MetroStation {
+  return station.name.trim() !== "" && Number.isFinite(station.lon) && Number.isFinite(station.lat);
+}
+
+/** One point per station name. A repeated name on the same spot is drawn once. */
+export function metroStationGeoJSON(routes: MetroRoute[]): FeatureCollection<Point, { name: string }> {
+  const kept: MetroStation[] = [];
+  const features: Feature<Point, { name: string }>[] = [];
+  for (const route of routes) {
+    for (const station of route.stations ?? []) {
+      if (!usableStation(station)) continue;
+      const name = station.name.trim();
+      const duplicate = kept.some(
+        (other) =>
+          other.name === name &&
+          Math.hypot(other.lon - station.lon, other.lat - station.lat) < SAME_STATION_DEGREES,
+      );
+      if (duplicate) continue;
+      const point = { name, lon: station.lon, lat: station.lat };
+      kept.push(point);
+      features.push({
+        type: "Feature",
+        properties: { name },
+        geometry: { type: "Point", coordinates: [station.lon, station.lat] },
+      });
+    }
+  }
+  return { type: "FeatureCollection", features };
+}
+
+export function metroStationLayerSpec(visibility: "visible" | "none") {
+  return {
+    id: METRO_STATION_LAYER_ID,
+    type: "symbol" as const,
+    source: METRO_STATION_SOURCE_ID,
+    layout: {
+      visibility,
+      "text-field": ["get", "name"] as ["get", string],
+      "text-font": ["Noto Sans Regular"],
+      "text-size": ["interpolate", ["linear"], ["zoom"], 10, 11, 14, 13, 17, 15] as [
+        "interpolate",
+        ["linear"],
+        ["zoom"],
+        ...number[],
+      ],
+      "text-anchor": "top" as const,
+      "text-offset": [0, 0.35] as [number, number],
+      "text-padding": 2,
+      "text-max-width": 8,
+    },
+    paint: {
+      "text-color": "#f4f6fb",
+      "text-halo-color": "#0c0e14",
+      "text-halo-width": 1.25,
+      "text-halo-blur": 0.2,
+    },
+  };
 }
 
 export function metroLayerSpec(visibility: "visible" | "none") {

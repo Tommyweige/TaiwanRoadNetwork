@@ -212,6 +212,10 @@
   right: 0;
   z-index: 40;
 }
+.map-layers__nest {
+  display: flex;
+  flex-direction: column;
+}
 .map-layers__item {
   display: flex;
   align-items: center;
@@ -221,6 +225,9 @@
   cursor: pointer;
   user-select: none;
   white-space: nowrap;
+}
+.map-layers__item--child {
+  padding-left: 32px;
 }
 .map-layers__item:hover {
   background: rgba(255, 255, 255, 0.08);

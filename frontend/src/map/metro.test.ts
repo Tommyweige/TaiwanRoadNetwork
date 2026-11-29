@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { MetroRoute } from "../types/api";
-import { metroBeforeId, metroGeoJSON, metroLayerSpec, METRO_LAYER_ID } from "./metro";
+import {
+  metroBeforeId,
+  metroGeoJSON,
+  metroLayerSpec,
+  metroStationGeoJSON,
+  metroStationLayerSpec,
+  METRO_LAYER_ID,
+  METRO_STATION_LAYER_ID,
+} from "./metro";
 
 const wenhu: MetroRoute = {
   id: "TRTC-BR",
@@ -57,5 +65,33 @@ describe("metroLayerSpec", () => {
     expect(spec.paint["line-color"]).toEqual(["to-color", ["get", "color"]]);
     expect(spec.layout.visibility).toBe("none");
     expect(metroLayerSpec("visible").layout.visibility).toBe("visible");
+  });
+});
+
+describe("metro station names", () => {
+  it("places one point per station and drops a blank name or a duplicate on the same spot", () => {
+    const collection = metroStationGeoJSON([
+      {
+        ...wenhu,
+        stations: [
+          { name: "動物園", lon: 121.56, lat: 25.03 },
+          { name: "  ", lon: 121.561, lat: 25.031 },
+          { name: "動物園", lon: 121.5604, lat: 25.0302 },
+          { name: "市政府", lon: 121.56, lat: 25.04 },
+          { name: "市政府", lon: 120.64, lat: 24.16 },
+        ],
+      },
+    ]);
+    expect(collection.features.map((feature) => feature.properties?.name)).toEqual(["動物園", "市政府", "市政府"]);
+    expect(collection.features[0]?.geometry.coordinates).toEqual([121.56, 25.03]);
+  });
+
+  it("labels each station with its name and follows the requested visibility", () => {
+    const hidden = metroStationLayerSpec("none");
+    expect(hidden.id).toBe(METRO_STATION_LAYER_ID);
+    expect(hidden.type).toBe("symbol");
+    expect(hidden.layout.visibility).toBe("none");
+    expect(hidden.layout["text-field"]).toEqual(["get", "name"]);
+    expect(metroStationLayerSpec("visible").layout.visibility).toBe("visible");
   });
 });

@@ -34,7 +34,16 @@ import {
   type BaseGroup,
   type BaseLayerChoice,
 } from "./baseLayers";
-import { metroBeforeId, metroGeoJSON, metroLayerSpec, METRO_SOURCE_ID } from "./metro";
+import type { FeatureCollection } from "geojson";
+import {
+  metroBeforeId,
+  metroGeoJSON,
+  metroLayerSpec,
+  metroStationGeoJSON,
+  metroStationLayerSpec,
+  METRO_SOURCE_ID,
+  METRO_STATION_SOURCE_ID,
+} from "./metro";
 import "./mapLayers.css";
 import { BASE_STYLE_URL, TAIWAN_CENTER, TAIWAN_ZOOM } from "./style";
 
@@ -211,17 +220,33 @@ function applyChoice(map: maplibregl.Map, choice: BaseLayerChoice): void {
   }
 }
 
-/** Add or refresh the 捷運 lines. Visibility of an existing layer is applyChoice's job. */
-function syncMetro(map: maplibregl.Map, choice: BaseLayerChoice, routes: MetroRoute[]): void {
-  const data = metroGeoJSON(routes);
-  const source = map.getSource(METRO_SOURCE_ID);
+/** Add a GeoJSON source once, then refresh its data. Visibility of an existing layer is applyChoice's job. */
+function upsertGeoJSON(
+  map: maplibregl.Map,
+  sourceId: string,
+  data: FeatureCollection,
+  addLayer: () => void,
+): void {
+  const source = map.getSource(sourceId);
   if (source?.type === "geojson") {
     (source as maplibregl.GeoJSONSource).setData(data);
     return;
   }
   if (data.features.length === 0) return;
-  map.addSource(METRO_SOURCE_ID, { type: "geojson", data });
-  map.addLayer(metroLayerSpec(choice.metro ? "visible" : "none"), metroBeforeId(map.getStyle().layers));
+  map.addSource(sourceId, { type: "geojson", data });
+  addLayer();
+}
+
+/** Add or refresh the 捷運 lines and their station names. */
+function syncMetro(map: maplibregl.Map, choice: BaseLayerChoice, routes: MetroRoute[]): void {
+  const lineVisibility = choice.metro ? "visible" : "none";
+  const nameVisibility = choice.metro && choice.metroStationNames ? "visible" : "none";
+  upsertGeoJSON(map, METRO_SOURCE_ID, metroGeoJSON(routes), () => {
+    map.addLayer(metroLayerSpec(lineVisibility), metroBeforeId(map.getStyle().layers));
+  });
+  upsertGeoJSON(map, METRO_STATION_SOURCE_ID, metroStationGeoJSON(routes), () => {
+    map.addLayer(metroStationLayerSpec(nameVisibility));
+  });
 }
 
 function placeText(p: NearbyPlace): string {
@@ -722,7 +747,7 @@ function BaseLayerControl({
 }: {
   choice: BaseLayerChoice;
   hosted: boolean;
-  onToggle: (key: BaseGroup, on: boolean) => void;
+  onToggle: (key: BaseGroup | "metroStationNames", on: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -752,12 +777,29 @@ function BaseLayerControl({
       </button>
       {open && (
         <div id="map-layers-panel" className="map-layers__panel" role="group" aria-label="底圖圖層">
-          {BASE_GROUPS.map((g) => (
-            <label key={g.key} className="map-layers__item">
-              <input type="checkbox" checked={choice[g.key]} onChange={(e) => onToggle(g.key, e.target.checked)} />
-              {g.label}
-            </label>
-          ))}
+          {BASE_GROUPS.map((g) =>
+            g.key === "metro" ? (
+              <div key={g.key} className="map-layers__nest">
+                <label className="map-layers__item">
+                  <input type="checkbox" checked={choice.metro} onChange={(e) => onToggle("metro", e.target.checked)} />
+                  {g.label}
+                </label>
+                <label className="map-layers__item map-layers__item--child">
+                  <input
+                    type="checkbox"
+                    checked={choice.metroStationNames}
+                    onChange={(e) => onToggle("metroStationNames", e.target.checked)}
+                  />
+                  站名
+                </label>
+              </div>
+            ) : (
+              <label key={g.key} className="map-layers__item">
+                <input type="checkbox" checked={choice[g.key]} onChange={(e) => onToggle(g.key, e.target.checked)} />
+                {g.label}
+              </label>
+            ),
+          )}
         </div>
       )}
     </div>

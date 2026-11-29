@@ -1,4 +1,4 @@
-"""捷運 route overlay: official line colors and OpenStreetMap geometries.
+"""捷運 route overlay: official line colors, OpenStreetMap geometries, and station names.
 
 ``metro_routes.json`` holds simplified geometries of Taiwan route relations
 (``route=subway`` and ``route=light_rail``), © OpenStreetMap contributors, ODbL.
@@ -10,7 +10,9 @@ Regenerate the geometries with ``scripts/build_metro_routes.py``.
 
 from __future__ import annotations
 
+import itertools
 import json
+import math
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -219,6 +221,13 @@ def line_for_tags(tags: dict[str, str]) -> str | None:
 
 
 @dataclass(frozen=True)
+class MetroStation:
+    name: str
+    lon: float
+    lat: float
+
+
+@dataclass(frozen=True)
 class MetroRoute:
     id: str
     system: str
@@ -226,6 +235,7 @@ class MetroRoute:
     name: str
     color: str
     paths: list[list[list[float]]]
+    stations: tuple[MetroStation, ...] = ()
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -235,6 +245,7 @@ class MetroRoute:
             "name": self.name,
             "color": self.color,
             "paths": self.paths,
+            "stations": [{"name": station.name, "lon": station.lon, "lat": station.lat} for station in self.stations],
         }
 
 
@@ -269,6 +280,71 @@ def _clean_paths(raw: object) -> list[list[list[float]]]:
     return paths
 
 
+# A label farther than this from every drawn line is not that line's station.
+_STATION_NEAR_M = 150.0
+
+
+def _clean_stations(raw: object) -> list[MetroStation]:
+    """Named points inside Taiwan. Anything else is dropped, not labelled."""
+    if not isinstance(raw, list):
+        return []
+    stations: list[MetroStation] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        name = item.get("name")
+        if not isinstance(name, str) or not name.strip():
+            continue
+        lon = _as_coord(item.get("lon"))
+        lat = _as_coord(item.get("lat"))
+        if lon is None or lat is None:
+            continue
+        if not (120.0 <= lon <= 122.1 and 22.4 <= lat <= 25.3):
+            continue
+        stations.append(MetroStation(name.strip(), lon, lat))
+    return stations
+
+
+def _distance_to_paths_m(lon: float, lat: float, paths: list[list[list[float]]]) -> float:
+    """Meters from a point to the nearest segment, in a local equirectangular plane."""
+    lat_m = 111_320.0
+    lon_m = 111_320.0 * math.cos(math.radians(lat))
+    best = float("inf")
+    for path in paths:
+        for start, end in itertools.pairwise(path):
+            ax = (start[0] - lon) * lon_m
+            ay = (start[1] - lat) * lat_m
+            bx = (end[0] - lon) * lon_m
+            by = (end[1] - lat) * lat_m
+            dx, dy = bx - ax, by - ay
+            if dx == 0.0 and dy == 0.0:
+                dist = math.hypot(ax, ay)
+            else:
+                along = max(0.0, min(1.0, -((ax * dx) + (ay * dy)) / ((dx * dx) + (dy * dy))))
+                dist = math.hypot(ax + along * dx, ay + along * dy)
+            best = min(best, dist)
+    return best
+
+
+def _assign_stations(
+    paths_by_id: dict[str, list[list[list[float]]]],
+    stations: list[MetroStation],
+) -> dict[str, list[MetroStation]]:
+    """Each station is listed once, on the official line whose track it sits nearest."""
+    assigned: dict[str, list[MetroStation]] = {line_id: [] for line_id in paths_by_id}
+    for station in stations:
+        best_id: str | None = None
+        best = _STATION_NEAR_M
+        for line_id, paths in paths_by_id.items():
+            dist = _distance_to_paths_m(station.lon, station.lat, paths)
+            if dist < best:
+                best = dist
+                best_id = line_id
+        if best_id is not None:
+            assigned[best_id].append(station)
+    return assigned
+
+
 def routes_from_payload(payload: dict[str, object]) -> list[MetroRoute]:
     """Paint stored geometries with the official color. Unknown line ids are dropped."""
     lines = payload.get("lines")
@@ -284,6 +360,7 @@ def routes_from_payload(payload: dict[str, object]) -> list[MetroRoute]:
         paths = _clean_paths(item.get("paths"))
         if paths:
             found[line_id] = paths
+    stations_for = _assign_stations(found, _clean_stations(payload.get("stations")))
     painted: list[MetroRoute] = []
     for official in OFFICIAL_LINES:
         paths = found.get(official.id)
@@ -297,6 +374,7 @@ def routes_from_payload(payload: dict[str, object]) -> list[MetroRoute]:
                 name=official.name,
                 color=official.color,
                 paths=paths,
+                stations=tuple(stations_for.get(official.id, [])),
             )
         )
     return painted

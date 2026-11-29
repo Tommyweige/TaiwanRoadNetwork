@@ -204,6 +204,13 @@ export interface GraphStatus {
   edge_count: number;
 }
 
+/** One 捷運 station label. `name` is the local station name. */
+export interface MetroStation {
+  name: string;
+  lon: number;
+  lat: number;
+}
+
 /** One 捷運 line. `color` is that line's official color. `paths` are [lon, lat] linestrings. */
 export interface MetroRoute {
   id: string;
@@ -212,6 +219,8 @@ export interface MetroRoute {
   name: string;
   color: string;
   paths: [number, number][][];
+  /** Stations drawn with this line. Missing on older payloads. */
+  stations?: MetroStation[];
 }
 
 export interface MetroRoutesResponse {

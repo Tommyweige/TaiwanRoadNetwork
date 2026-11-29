@@ -107,6 +107,30 @@ def test_unknown_line_is_dropped_instead_of_given_a_color():
     assert [route.id for route in painted] == ["TRTC-BR"]
     assert painted[0].color == "#b57a25"
     assert painted[0].paths == [[[121.5, 25.0], [121.6, 25.1]]]
+    assert painted[0].stations == ()
+
+
+def test_station_names_stay_with_the_nearest_line_and_bad_ones_are_dropped():
+    painted = routes_from_payload(
+        {
+            "lines": [
+                {"id": "TRTC-BR", "paths": [[[121.50, 25.00], [121.60, 25.00]]]},
+                {"id": "TRTC-R", "paths": [[[121.50, 25.01], [121.60, 25.01]]]},
+            ],
+            "stations": [
+                {"name": "中山", "lon": 121.55, "lat": 25.0001},
+                {"name": "  ", "lon": 121.55, "lat": 25.0},
+                {"name": "遠方", "lon": 120.3, "lat": 22.6},
+                {"lon": 121.55, "lat": 25.0},
+                {"name": "壞座標", "lon": "x", "lat": 25.0},
+            ],
+        }
+    )
+    by_id = {route.id: route for route in painted}
+    assert [(station.name, station.lon, station.lat) for station in by_id["TRTC-BR"].stations] == [
+        ("中山", 121.55, 25.0001)
+    ]
+    assert by_id["TRTC-R"].stations == ()
 
 
 def test_served_routes_use_only_official_colors_and_real_corridors():
@@ -130,6 +154,14 @@ def test_served_routes_use_only_official_colors_and_real_corridors():
     assert _nearest_m(by_id["TYMC-A"], 121.232, 25.077) < 200  # 桃園機場第二航廈
     assert _nearest_m(by_id["TMRT-G"], 120.648, 24.163) < 400  # 臺中市市政府站附近
     assert _nearest_m(by_id["KRTC-R"], 120.302, 22.639) < 400  # 高雄車站
+    stations = [station for route in routes for station in route["stations"]]
+    names = {station["name"] for station in stations}
+    assert {"動物園", "高雄車站", "臺北車站"} <= names
+    assert len(stations) == len({(s["name"], round(s["lon"], 4), round(s["lat"], 4)) for s in stations})
+    for station in stations:
+        assert station["name"].strip()
+        assert 120.0 <= station["lon"] <= 122.1
+        assert 22.4 <= station["lat"] <= 25.3
 
 
 def test_metro_routes_endpoint_returns_the_official_colors():
@@ -141,3 +173,5 @@ def test_metro_routes_endpoint_returns_the_official_colors():
     assert [route["color"] for route in body["routes"]] == [line.color for line in OFFICIAL_LINES]
     assert body["routes"][0]["system"] == "臺北捷運"
     assert len(body["routes"][0]["paths"][0]) >= 2
+    served = [station["name"] for route in body["routes"] for station in route["stations"]]
+    assert "動物園" in served

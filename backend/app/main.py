@@ -263,6 +263,12 @@ class PlaceSuggestResponse(BaseModel):
     suggestions: list[PlaceSuggestion]
 
 
+class MetroStationOut(BaseModel):
+    name: str
+    lon: float
+    lat: float
+
+
 class MetroRouteOut(BaseModel):
     id: str
     system: str
@@ -270,6 +276,7 @@ class MetroRouteOut(BaseModel):
     name: str
     color: str
     paths: list[list[list[float]]]
+    stations: list[MetroStationOut] = Field(default_factory=list)
 
 
 class MetroRoutesResponse(BaseModel):

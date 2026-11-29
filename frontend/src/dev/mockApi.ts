@@ -10,7 +10,7 @@
  *   (those inside the viewbox when any are there). A typed query is a case-insensitive
  *   name match, ranked by prefix, then 景點, then distance, at most 8.
  * - snapCheck(): nearest grid node; farther than 2 km is off the network, within 300 m is ok.
- * - metroRoutes(): one short 文湖線 segment in that line's published color (#b57a25).
+ * - metroRoutes(): one short 文湖線 segment in that line's published color (#b57a25), labelled 動物園.
  */
 import type { Api } from "../api/client";
 import { toPlayback, toRoads } from "../api/convert";
@@ -485,6 +485,7 @@ async function metroRoutes(): Promise<MetroRoute[]> {
           [ORIGIN_LON + STEP * 4, ORIGIN_LAT + STEP * 2],
         ],
       ],
+      stations: [{ name: "動物園", lon: ORIGIN_LON, lat: ORIGIN_LAT }],
     },
   ];
 }
