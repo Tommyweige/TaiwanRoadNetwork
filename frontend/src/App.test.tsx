@@ -276,10 +276,11 @@ async function addTwoFriends(user: UserEvent): Promise<void> {
   expect(screen.getAllByRole("textbox", { name: "朋友名字" })).toHaveLength(2);
 }
 
-/** Meeting tab, two friends, solve. The route is drawn as soon as it is ready. */
+/** Meeting tab, two friends, solve, then skip the search so the result is showing. */
 async function finishMeeting(user: UserEvent): Promise<void> {
   await addTwoFriends(user);
   await user.click(screen.getByRole("button", { name: "找集合點" }));
+  await user.click(await screen.findByRole("button", { name: "看結果" }));
   await screen.findByRole("heading", { name: /^集合點：/, hidden: true });
 }
 
@@ -854,8 +855,9 @@ describe("App", () => {
     await addTwoFriends(user);
     await user.click(screen.getByRole("button", { name: "找集合點" }));
 
-    expect(await screen.findByText("第 1／1 步")).toBeTruthy();
-    expect((screen.getByRole("button", { name: "看結果" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(await screen.findByRole("button", { name: "❚❚ 暫停" })).toBeTruthy();
+    expect(screen.getByText("第 0／1 步")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "看結果" }) as HTMLButtonElement).disabled).toBe(false);
     await user.click(screen.getByRole("button", { name: "重播" }));
     expect(screen.getByText("第 0／1 步")).toBeTruthy();
     expect(screen.getByRole("radio", { name: "逐路口", checked: true })).toBeTruthy();
@@ -923,6 +925,7 @@ describe("App", () => {
     expect(screen.queryByRole("dialog", { name: "附近地點" })).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "找集合點" }));
+    await user.click(await screen.findByRole("button", { name: "看結果" }));
     await screen.findByRole("heading", { name: /^集合點：/, hidden: true });
 
     expect(screen.queryByRole("dialog", { name: "附近地點" })).toBeNull();
