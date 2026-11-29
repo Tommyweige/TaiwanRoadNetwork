@@ -8,6 +8,10 @@ import type { MetroRoute } from "../types/api";
 import { islandFits, islandViewBounds } from "./island";
 import MapView from "./MapView";
 
+const overlayCalls = vi.hoisted(() => ({
+  props: [] as { layers?: { id: string; props: { parameters?: Record<string, unknown> } }[] }[],
+}));
+
 const cameraCalls = vi.hoisted(() => ({
   easeTo: [] as { duration?: number }[],
   fitBounds: [] as { duration?: number }[],
@@ -33,7 +37,9 @@ const mapCalls = vi.hoisted(() => ({
 
 vi.mock("@deck.gl/maplibre", () => ({
   MapLibreOverlay: class {
-    setProps() {}
+    setProps(props: { layers?: { id: string; props: { parameters?: Record<string, unknown> } }[] }) {
+      overlayCalls.props.push(props);
+    }
     pickObject() {
       return null;
     }
@@ -281,6 +287,7 @@ describe("map capsule", () => {
     cameraCalls.flyTo.length = 0;
     cameraCalls.zoomIn.length = 0;
     cameraCalls.zoomOut.length = 0;
+    overlayCalls.props.length = 0;
     reducedMotion(false);
   });
 
@@ -389,6 +396,43 @@ describe("map capsule", () => {
     expect(cameraCalls.fitBounds.map((call) => call.duration)).toEqual([800, 600]);
     expect(cameraCalls.zoomIn.map((call) => call.duration)).toEqual([500]);
     expect(cameraCalls.zoomOut.map((call) => call.duration)).toEqual([500]);
+  });
+
+  it("spreads a clear ring during search instead of a light that covers the map", () => {
+    reducedMotion(true);
+    const stops: { offset: number; color: string }[] = [];
+    const proto = HTMLCanvasElement.prototype;
+    const getContext = proto.getContext;
+    const toDataURL = proto.toDataURL;
+    proto.getContext = (() => ({
+      createRadialGradient: () => ({
+        addColorStop(offset: number, color: string) {
+          stops.push({ offset, color });
+        },
+      }),
+      fillRect() {},
+      fillStyle: "",
+    })) as unknown as typeof proto.getContext;
+    proto.toDataURL = () => "data:image/png;base64,AAAA";
+    try {
+      render(
+        <MapView markers={[friendA]} run={null} searching onMapClick={() => {}} onMoveMarker={() => {}} />,
+      );
+    } finally {
+      proto.getContext = getContext;
+      proto.toDataURL = toDataURL;
+    }
+    const spread = overlayCalls.props.flatMap((props) => props.layers ?? []).find((layer) => layer.id === "search-spread");
+    expect(spread?.props.parameters).toMatchObject({
+      blendColorSrcFactor: "src-alpha",
+      blendColorDstFactor: "one-minus-src-alpha",
+    });
+    expect(stops.map((stop) => stop.color)).toEqual([
+      "rgba(255,255,255,0)",
+      "rgba(255,255,255,0)",
+      "rgba(255,255,255,0.55)",
+      "rgba(255,255,255,0)",
+    ]);
   });
 
   it("stops zooming out once the whole Taiwan island fits", () => {
