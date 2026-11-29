@@ -48,6 +48,7 @@ from app.optimization.meeting_point import (
     solve_meeting,
 )
 from app.places.build import (
+    cache_match_names,
     load_admin_areas,
     load_places,
     locate,
@@ -194,6 +195,7 @@ class PlaygroundService:
         self.graph = RoadGraph.load(cache_dir)
         self.admin_areas = load_admin_areas(cache_dir / "admin_areas.parquet")
         self.places = load_places(cache_dir / "places.parquet")
+        cache_match_names(self.places)
         self.meta = json.loads((cache_dir / "meta.json").read_text(encoding="utf-8"))
         self.data_version = str(self.meta.get("pbf_mtime_iso"))
         self._runs: OrderedDict[str, _Run] = OrderedDict()  # run_id (== request key) -> run

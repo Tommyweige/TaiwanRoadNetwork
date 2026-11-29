@@ -748,6 +748,42 @@ describe("App", () => {
     await waitFor(() => expect(fakeApi.suggest).toHaveBeenCalledWith("咖啡", [120.96, 23.7], null));
   });
 
+  it("shows the traditional place when the search is typed in simplified characters", async () => {
+    const metro = {
+      name: "捷運市政府站",
+      category: "景點",
+      lng: 121.5659,
+      lat: 25.0408,
+      county: "臺北市",
+      district: "信義區",
+    };
+    fakeApi.suggest.mockImplementation((q: string) => Promise.resolve(q === "地铁" ? [metro] : []));
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.type(screen.getByRole("searchbox", { name: "搜尋地點或地址" }), "地铁");
+
+    expect(await screen.findByRole("option", { name: /捷運市政府站/ })).toBeTruthy();
+    expect(screen.getByText("景點 · 信義區")).toBeTruthy();
+    await waitFor(() => expect(fakeApi.suggest).toHaveBeenCalledWith("地铁", [120.96, 23.7], null));
+  });
+
+  it("places a friend when the online search is typed in simplified characters", async () => {
+    fakeApi.suggest.mockResolvedValue([]);
+    fakeApi.geocode.mockImplementation((q: string) =>
+      Promise.resolve(
+        q === "地铁" ? [{ name: "捷運市政府站", address: "臺北市信義區", lat: 25.0408, lng: 121.5659 }] : [],
+      ),
+    );
+    const user = userEvent.setup();
+    render(<App />);
+
+    await searchPlace(user, "地铁");
+
+    expect(await screen.findByRole("textbox", { name: "朋友名字" })).toHaveProperty("value", "捷運市政府站");
+    expect(fakeApi.geocode).toHaveBeenCalledWith("地铁", null);
+  });
+
   it("adds a friend when a suggestion is clicked in 找集合點", async () => {
     fakeApi.suggest.mockResolvedValue(nearby);
     const user = userEvent.setup();
