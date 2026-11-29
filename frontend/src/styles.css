@@ -324,6 +324,62 @@ input {
   color: var(--muted);
 }
 
+.legend {
+  margin: 12px 0 0;
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+.legend figcaption {
+  margin-bottom: 6px;
+}
+.legend ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.legend li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0;
+}
+.legend__line,
+.legend__dot,
+.legend__faint {
+  flex: 0 0 auto;
+}
+.legend__line {
+  width: 18px;
+  height: 3px;
+  border-radius: 2px;
+  background: #5ac8fa;
+}
+.legend__dot {
+  width: 8px;
+  height: 8px;
+  margin: 0 5px;
+  border-radius: 50%;
+  background: #f2f2f7;
+  box-shadow: 0 0 6px #f2f2f7;
+}
+.legend__faint {
+  width: 18px;
+  height: 2px;
+  border-radius: 2px;
+  background: rgba(140, 160, 190, 0.85);
+}
+.pseudocode {
+  margin-top: 8px;
+}
+.pseudocode ol {
+  margin: 8px 0 0;
+  padding-left: 1.25rem;
+}
+.pseudocode li[aria-current="step"] {
+  color: #f2f2f7;
+  font-weight: 600;
+}
+
 .playback {
   margin-top: 14px;
 }
@@ -346,17 +402,19 @@ input {
   font-size: 1.125rem;
   line-height: 1;
 }
-.progress {
+.playback .toggle {
   margin-top: 8px;
-  height: 8px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.1);
-  overflow: hidden;
 }
-.progress .bar {
-  height: 100%;
-  background: var(--accent);
-  box-shadow: 0 0 8px var(--accent);
+.step-count {
+  margin: 8px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+.playback input.progress {
+  display: block;
+  width: 100%;
+  height: 28px;
+  margin: 4px 0 0;
+  accent-color: #0a84ff;
 }
 
 .stats li {

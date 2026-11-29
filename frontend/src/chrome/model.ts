@@ -56,6 +56,9 @@ export interface ChromeModel {
   onRoute: () => void;
   showOneMoreHint: boolean;
   onSkipToEnd: () => void;
+  drawingRoutes: boolean;
+  /** Shown while a search is still computing. */
+  waitMessage: string | null;
   summary: string;
   sheetSize: SheetSize;
   onSheet: (action: SheetAction) => void;

@@ -53,7 +53,9 @@ from app.places.build import (
     locate,
     nearest_places,
 )
-from app.places.build import suggest_places as rank_places
+from app.places.build import (
+    suggest_places as rank_places,
+)
 
 MAX_RUNS = 10
 MAX_SNAP_M = 300.0
