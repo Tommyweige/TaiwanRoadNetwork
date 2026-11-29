@@ -867,20 +867,20 @@ describe("App", () => {
     expect(screen.queryByRole("listbox", { name: "地點建議" })).toBeNull();
   });
 
-  it("shows the 集合點 coordinates and district on the map", async () => {
+  it("shows the 集合點 as 縣市 區 and the road, and opens Google Maps at its coordinates", async () => {
     solveWithPlaces([NEAR_CAFE]);
     const user = userEvent.setup();
     render(<App />);
     await addTwoFriends(user);
 
-    expect(screen.queryByRole("link", { name: /25\.04000/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: "臺北市 信義區 信義路" })).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "找集合點" }));
     await user.click(await screen.findByRole("button", { name: "看結果" }));
     await screen.findByRole("heading", { name: /^集合點：/, hidden: true });
 
-    const link = screen.getByRole("link", { name: /25\.04000/ });
-    expect(link.textContent).toBe("25.04000, 121.55000 · 臺北市 信義區 信義路");
+    const link = screen.getByRole("link", { name: "臺北市 信義區 信義路" });
+    expect(link.textContent).toBe("臺北市 信義區 信義路");
     expect(link.getAttribute("href")).toBe("https://www.google.com/maps/search/?api=1&query=25.04,121.55");
     expect(link.getAttribute("target")).toBe("_blank");
     const card = screen.getByRole("heading", { name: /^集合點：/ }).closest("section");

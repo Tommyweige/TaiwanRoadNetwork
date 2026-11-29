@@ -91,10 +91,9 @@ describe("buildLayers order", () => {
     expect(layers(false, 0.5).map((l) => l.id)).toEqual(SEARCH);
   });
 
-  it("stacks route glows, cores, place dots, the meeting pin, then labels once fully revealed", () => {
+  it("stacks the route line, place dots, the meeting pin, then labels once fully revealed", () => {
     expect(layers(true, 1).map((l) => l.id)).toEqual([
       ...SEARCH,
-      "route-glow",
       "route-core",
       "places",
       "meeting-glow",
@@ -105,7 +104,7 @@ describe("buildLayers order", () => {
   });
 
   it("shows nothing at the meeting point and no route labels while still revealing", () => {
-    expect(layers(true, 0.5).map((l) => l.id)).toEqual([...SEARCH, "route-glow", "route-core", "places"]);
+    expect(layers(true, 0.5).map((l) => l.id)).toEqual([...SEARCH, "route-core", "places"]);
   });
 
   it("does not draw nearby place names on the map", () => {
@@ -118,35 +117,28 @@ describe("buildLayers order", () => {
 
 describe("buildLayers route draw-on", () => {
   it("draws only start points at reveal 0", () => {
-    for (const id of ["route-glow", "route-core"]) {
-      const paths = mapData<number[][]>(layers(true, 0), id, "getPath");
-      for (const p of paths) expect(p.length).toBeLessThanOrEqual(1);
-      expect(paths.flat()).toEqual([
-        [0, 0],
-        [2, 0],
-      ]);
-    }
+    const paths = mapData<number[][]>(layers(true, 0), "route-core", "getPath");
+    for (const p of paths) expect(p.length).toBeLessThanOrEqual(1);
+    expect(paths.flat()).toEqual([
+      [0, 0],
+      [2, 0],
+    ]);
   });
 
   it("draws complete paths at reveal 1", () => {
-    for (const id of ["route-glow", "route-core"]) {
-      expect(mapData(layers(true, 1), id, "getPath")).toEqual(result.friends.map((f) => f.path));
-    }
+    expect(mapData(layers(true, 1), "route-core", "getPath")).toEqual(result.friends.map((f) => f.path));
   });
 
-  it("draws a wide translucent additive glow under a narrow opaque core of the same colour", () => {
+  it("draws each route as one opaque line, with no additive bloom that would wash the basemap", () => {
     const all = layers(true);
-    const glow = props(all, "route-glow");
+    expect(all.some((l) => l.id === "route-glow")).toBe(false);
     const core = props(all, "route-core");
-    for (const p of [glow, core]) expect(p).toMatchObject({ widthUnits: "pixels", capRounded: true, jointRounded: true });
-    expect(glow.getWidth as number).toBeGreaterThan(core.getWidth as number);
-    expect(glow.parameters).toMatchObject({ blendColorDstFactor: "one" });
-    const glowColors = mapData<number[]>(all, "route-glow", "getColor");
-    const coreColors = mapData<number[]>(all, "route-core", "getColor");
-    expect(glowColors.map((c) => c.slice(0, 3))).toEqual(coreColors.map((c) => c.slice(0, 3)));
-    expect(coreColors[0]?.slice(0, 3)).toEqual([255, 0, 0]);
-    for (const c of glowColors) expect(c[3]).toBeLessThan(128);
-    for (const c of coreColors) expect(c[3]).toBe(255);
+    expect(core).toMatchObject({ widthUnits: "pixels", capRounded: true, jointRounded: true, getWidth: 4 });
+    const parameters = (core.parameters ?? {}) as { blendColorDstFactor?: string };
+    expect(parameters.blendColorDstFactor).not.toBe("one");
+    const colors = mapData<number[]>(all, "route-core", "getColor");
+    expect(colors[0]?.slice(0, 3)).toEqual([255, 0, 0]);
+    for (const c of colors) expect(c[3]).toBe(255);
   });
 });
 
@@ -359,7 +351,7 @@ describe("additive blending", () => {
   // With source factor ONE, alpha and layer opacity are ignored: hidden or translucent glows still add full colour.
   it("weights every additive layer by source alpha so opacity is respected", () => {
     const all = layers(true, 1);
-    for (const id of ["frontier-a", "frontier-b", "route-glow", "meeting-glow"]) {
+    for (const id of ["frontier-a", "frontier-b", "meeting-glow"]) {
       expect(props(all, id).parameters).toMatchObject({
         blend: true,
         blendColorOperation: "add",

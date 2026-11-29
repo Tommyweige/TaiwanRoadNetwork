@@ -262,27 +262,19 @@ function routeLayers(result: SolveOk, reveal: number): Layer[] {
     path: trimPath(f.path, reveal),
     offset: offsets[index] ?? 0,
   }));
-  const common = {
-    data: drawn,
-    getPath: (d: DrawnRoute) => d.path,
-    widthUnits: "pixels" as const,
-    capRounded: true,
-    jointRounded: true,
-    updateTriggers: { getPath: reveal },
-  };
+  // One opaque line in ordinary compositing. A wider additive underlay reads as a coloured bloom
+  // and, with destination factor "one", lightens the basemap.
   return [
     new PathLayer<DrawnRoute>({
-      ...common,
-      id: "route-glow",
-      getColor: (d) => [...d.color, 90],
-      getWidth: 14,
-      parameters: ADDITIVE,
-    }),
-    new PathLayer<DrawnRoute>({
-      ...common,
       id: "route-core",
+      data: drawn,
+      getPath: (d) => d.path,
       getColor: (d) => [...d.color, 255],
       getWidth: 4,
+      widthUnits: "pixels",
+      capRounded: true,
+      jointRounded: true,
+      updateTriggers: { getPath: reveal },
       extensions: [pathOffset],
       // PathStyleExtension reads getOffset; PathLayer's props type does not list it.
       ...({ getOffset: (d: DrawnRoute) => d.offset } as object),
