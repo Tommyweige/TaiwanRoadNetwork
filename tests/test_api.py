@@ -723,9 +723,9 @@ def test_graph_labels_weakly_connected_components(cache):
 def counting_service(cache, monkeypatch):
     import app.service as service_mod
 
-    calls = {"regions": 0, "solve": 0, "trace": 0}
-    real_region, real_solve = RoadGraph.region, service_mod.solve_meeting
-    real_trace = Dijkstra.generate_trace
+    calls = {"regions": 0, "solve": 0, "search": 0}
+    real_region, real_solve = RoadGraph.region, service_mod.meeting_from_results
+    real_search = service_mod.search
 
     def region(self, *a, **kw):
         calls["regions"] += 1
@@ -735,13 +735,13 @@ def counting_service(cache, monkeypatch):
         calls["solve"] += 1
         return real_solve(*a, **kw)
 
-    def trace(self, *a, **kw):
-        calls["trace"] += 1
-        return real_trace(self, *a, **kw)
+    def search(*a, **kw):
+        calls["search"] += 1
+        return real_search(*a, **kw)
 
     monkeypatch.setattr(RoadGraph, "region", region)
-    monkeypatch.setattr(service_mod, "solve_meeting", solve)
-    monkeypatch.setattr(Dijkstra, "generate_trace", trace)
+    monkeypatch.setattr(service_mod, "meeting_from_results", solve)
+    monkeypatch.setattr(service_mod, "search", search)
     return PlaygroundService(cache[0]), calls
 
 
@@ -775,7 +775,7 @@ def test_route_across_islands_is_unreachable_after_one_region(counting_service):
         "message": "從起點無法開車到達終點",
     }
     assert calls["regions"] == 1
-    assert calls["trace"] <= 1
+    assert calls["search"] <= 1
 
 
 def test_route_rejects_bad_requests_and_needs_cache(client, tmp_path, monkeypatch):
@@ -991,10 +991,10 @@ def test_fixed_destination_cache_hit_does_not_resolve(counting_service):
     svc, calls = counting_service
     dest = {"lat": DEST[1], "lng": DEST[0]}
     first = svc.solve_fixed(THREE, dest)
-    assert calls["trace"] == 3, "one early-stopping Dijkstra per friend"
+    assert calls["search"] == 3, "one early-stopping Dijkstra per friend"
     assert calls["solve"] == 0
     again = svc.solve_fixed(THREE, dest)
-    assert again["run_id"] == first["run_id"] and calls["trace"] == 3
+    assert again["run_id"] == first["run_id"] and calls["search"] == 3
 
 
 def test_place_suggestions_include_county_and_district(client):
