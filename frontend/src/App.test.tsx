@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { createPortal } from "react-dom";
 import type {
   GraphStatus,
+  NearbyPlace,
   RouteOk,
   RouteRequest,
   SnapCheckPoint,
@@ -164,6 +165,43 @@ function solveOk(req: SolveRequest): SolveOk {
   };
 }
 
+const NEAR_CAFE: NearbyPlace = {
+  place_id: "near",
+  name: "近的咖啡",
+  category: "咖啡店",
+  lon: 121.551,
+  lat: 25.041,
+  distance_m: 40,
+};
+const MID_SHOP: NearbyPlace = {
+  place_id: "mid",
+  name: "中間的店",
+  category: "餐廳",
+  lon: 121.552,
+  lat: 25.042,
+  distance_m: 180,
+};
+const FAR_PARK: NearbyPlace = {
+  place_id: "far",
+  name: "遠的公園",
+  category: "公園",
+  lon: 121.56,
+  lat: 25.05,
+  distance_m: 420,
+};
+
+/** Solve returns these 附近地點 farthest-first, so the popup has to sort them. */
+function solveWithPlaces(places: NearbyPlace[]): void {
+  fakeApi.solve.mockImplementation((req: SolveRequest) => {
+    fakeApi.playback.mockResolvedValue(
+      playbackFor(req.friends.map((friend) => ({ friendId: friend.friend_id, color: friend.color }))),
+    );
+    const ok = solveOk(req);
+    ok.nearby_places = places;
+    return Promise.resolve(ok);
+  });
+}
+
 function routeOk(req: RouteRequest): RouteOk {
   return {
     status: "ok",
@@ -306,6 +344,7 @@ describe("App", () => {
     const user = userEvent.setup();
     render(<App />);
     await finishMeeting(user);
+    expect(await screen.findByRole("dialog", { name: "附近地點" })).toBeTruthy();
 
     const friendsHeading = () => screen.getByRole("heading", { name: /^朋友（/ });
     expect(friendsHeading().textContent).toBe("朋友（2/10）");
@@ -317,6 +356,7 @@ describe("App", () => {
 
     expect(friendsHeading().textContent).toBe("朋友（3/10）");
     expect(screen.getByText(/位置改了，結果是舊的/)).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "附近地點" })).toBeNull();
   });
 
   it("puts a removed friend back in the same place", async () => {
@@ -554,7 +594,7 @@ describe("App", () => {
     expect(card.getAttribute("data-size")).toBe("half");
     expect(mapState.props?.fitPadding).toEqual({ top: 96, bottom: 440, left: 24, right: 72 });
 
-    const summary = screen.getByRole("button", { name: /台北101/ });
+    const summary = screen.getByRole("button", { name: /台北101.*朋友A/ });
     const distanceRows = () =>
       screen.queryAllByRole("listitem").filter((item) => (item.textContent ?? "").includes("0.50 公里"));
     expect(summary.getAttribute("aria-expanded")).toBe("false");
@@ -746,5 +786,139 @@ describe("App", () => {
     await user.keyboard("{Escape}");
 
     expect(screen.queryByRole("listbox", { name: "地點建議" })).toBeNull();
+  });
+
+  it("shows 附近地點 nearest to farthest after 找集合點, and not before the result", async () => {
+    solveWithPlaces([FAR_PARK, MID_SHOP, NEAR_CAFE]);
+    const user = userEvent.setup();
+    render(<App />);
+    await addTwoFriends(user);
+
+    await user.click(screen.getByRole("button", { name: "找集合點" }));
+    const skip = await screen.findByRole("button", { name: "看結果" });
+    expect(screen.queryByRole("dialog", { name: "附近地點" })).toBeNull();
+
+    await user.click(skip);
+
+    const dialog = await screen.findByRole("dialog", { name: "附近地點" });
+    const names = within(dialog)
+      .getAllByRole("button")
+      .map((button) => button.textContent ?? "");
+    expect(names[0]).toContain("近的咖啡");
+    expect(names[1]).toContain("中間的店");
+    expect(names[2]).toContain("遠的公園");
+    expect(within(dialog).getByText("咖啡店 · 40 公尺")).toBeTruthy();
+    expect(within(dialog).getByText("餐廳 · 180 公尺")).toBeTruthy();
+    expect(within(dialog).getByText("公園 · 420 公尺")).toBeTruthy();
+    expect(within(dialog).queryByRole("link", { name: "在 Google 地圖開啟" })).toBeNull();
+  });
+
+  it("includes a Google Maps link for the place that was clicked", async () => {
+    solveWithPlaces([FAR_PARK, NEAR_CAFE]);
+    const user = userEvent.setup();
+    render(<App />);
+    await finishMeeting(user);
+
+    const dialog = await screen.findByRole("dialog", { name: "附近地點" });
+    await user.click(within(dialog).getByRole("button", { name: /遠的公園/ }));
+
+    const farLink = within(dialog).getByRole("link", { name: "在 Google 地圖開啟" });
+    expect(farLink.getAttribute("href")).toBe(
+      "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent("遠的公園@25.05,121.56"),
+    );
+    expect(farLink.getAttribute("target")).toBe("_blank");
+
+    await user.click(within(dialog).getByRole("button", { name: /近的咖啡/ }));
+    const nearLink = within(dialog).getByRole("link", { name: "在 Google 地圖開啟" });
+    expect(nearLink.getAttribute("href")).toBe(
+      "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent("近的咖啡@25.041,121.551"),
+    );
+    expect(within(dialog).getAllByRole("link", { name: "在 Google 地圖開啟" })).toHaveLength(1);
+  });
+
+  it("says when the 集合點 has no 附近地點", async () => {
+    solveWithPlaces([]);
+    const user = userEvent.setup();
+    render(<App />);
+    await finishMeeting(user);
+
+    const dialog = await screen.findByRole("dialog", { name: "附近地點" });
+    expect(within(dialog).getByText("附近 500 公尺內沒有找到地點")).toBeTruthy();
+    expect(within(dialog).queryByRole("link", { name: "在 Google 地圖開啟" })).toBeNull();
+  });
+
+  it("closes the 附近地點 popup and shows it again for the next 集合點", async () => {
+    let solves = 0;
+    fakeApi.solve.mockImplementation((req: SolveRequest) => {
+      solves += 1;
+      fakeApi.playback.mockResolvedValue(
+        playbackFor(req.friends.map((friend) => ({ friendId: friend.friend_id, color: friend.color }))),
+      );
+      const ok = solveOk(req);
+      ok.run_id = `run-${solves}`;
+      ok.nearby_places = [NEAR_CAFE];
+      return Promise.resolve(ok);
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    await finishMeeting(user);
+
+    const dialog = await screen.findByRole("dialog", { name: "附近地點" });
+    await user.click(within(dialog).getByRole("button", { name: "關閉" }));
+    expect(screen.queryByRole("dialog", { name: "附近地點" })).toBeNull();
+
+    await clickMap(user, 121.52, 25.05);
+    await user.click(screen.getByRole("button", { name: "在這裡加人" }));
+    await user.click(screen.getByRole("button", { name: "重新計算" }));
+    await user.click(await screen.findByRole("button", { name: "看結果" }));
+
+    expect(await screen.findByRole("dialog", { name: "附近地點" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /近的咖啡/ })).toBeTruthy();
+  });
+
+  it("closes the 附近地點 popup with Escape", async () => {
+    solveWithPlaces([NEAR_CAFE]);
+    const user = userEvent.setup();
+    render(<App />);
+    await finishMeeting(user);
+    await screen.findByRole("dialog", { name: "附近地點" });
+
+    await user.keyboard("{Escape}");
+
+    expect(screen.queryByRole("dialog", { name: "附近地點" })).toBeNull();
+  });
+
+  it("hides the 附近地點 popup away from 找集合點, including after a route", async () => {
+    solveWithPlaces([NEAR_CAFE]);
+    const user = userEvent.setup();
+    render(<App />);
+    await finishMeeting(user);
+    await screen.findByRole("dialog", { name: "附近地點" });
+
+    await user.click(screen.getByRole("tab", { name: "A→B 路線" }));
+    expect(screen.queryByRole("dialog", { name: "附近地點" })).toBeNull();
+
+    await user.click(screen.getByRole("tab", { name: "找集合點" }));
+    expect(await screen.findByRole("dialog", { name: "附近地點" })).toBeTruthy();
+
+    await user.click(screen.getByRole("tab", { name: "A→B 路線" }));
+    await clickMap(user, 121.5, 25.03);
+    await clickMap(user, 121.51, 25.04);
+    await user.click(screen.getByRole("button", { name: "找路線" }));
+    await user.click(await screen.findByRole("button", { name: "看結果" }));
+    expect(screen.getByRole("heading", { name: /^路線：/ })).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "附近地點" })).toBeNull();
+  });
+
+  it("shows the 附近地點 popup on a phone after 找集合點", async () => {
+    phone = true;
+    solveWithPlaces([NEAR_CAFE]);
+    const user = userEvent.setup();
+    render(<App />);
+    await finishMeeting(user);
+
+    const dialog = await screen.findByRole("dialog", { name: "附近地點" });
+    expect(within(dialog).getByRole("button", { name: /近的咖啡/ })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "控制面板" }).contains(dialog)).toBe(false);
   });
 });
