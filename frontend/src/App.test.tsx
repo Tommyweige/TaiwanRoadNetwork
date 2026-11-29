@@ -575,7 +575,7 @@ describe("App", () => {
     expect(within(inspector).getByRole("button", { name: "開房間" })).toBeTruthy();
     expect(within(inspector).getByLabelText("房間代碼")).toBeTruthy();
 
-    await user.click(screen.getByRole("tab", { name: "A→B 路線" }));
+    await user.click(screen.getByRole("tab", { name: "到指定地點" }));
     expect(screen.queryByRole("button", { name: "一起看地圖" })).toBeNull();
     await user.click(screen.getByRole("tab", { name: "找集合點" }));
     expect(screen.getByRole("button", { name: "一起看地圖" }).getAttribute("aria-expanded")).toBe("true");
