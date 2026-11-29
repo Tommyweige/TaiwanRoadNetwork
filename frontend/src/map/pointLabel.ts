@@ -1,4 +1,4 @@
-import { formatCoord, formatLocation } from "../components/format";
+import { formatLocation } from "../components/format";
 
 export interface SelectedPoint {
   lat: number;
@@ -9,7 +9,7 @@ export interface SelectedPoint {
   road?: string | null;
 }
 
-/** Latitude, longitude, 縣市 區, and the road name, plus a Google Maps link at those coordinates. */
+/** 縣市, 區, and the road name. The link still opens Google Maps at the coordinates. */
 export function selectedPointLabel(point: SelectedPoint): {
   text: string;
   href: string;
@@ -19,7 +19,7 @@ export function selectedPointLabel(point: SelectedPoint): {
   const where = formatLocation(point.county, point.district);
   const road = point.road?.trim();
   return {
-    text: road ? `${formatCoord(point.lon, point.lat)} · ${where} ${road}` : `${formatCoord(point.lon, point.lat)} · ${where}`,
+    text: road ? `${where} ${road}` : where,
     href: `https://www.google.com/maps/search/?api=1&query=${point.lat},${point.lon}`,
     lon: point.lon,
     lat: point.lat,
