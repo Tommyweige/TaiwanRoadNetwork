@@ -172,7 +172,6 @@ function MeetingBody({ model }: { model: ChromeModel }) {
   const inRoom = model.room.selfId !== null;
   return (
     <>
-      <RoomPanel room={model.room} />
       <section>
         <h2>朋友（{model.friends.length}/10）</h2>
         <UndoToast model={model} />
@@ -295,4 +294,10 @@ export function Footnote({ model }: { model: ChromeModel }) {
       <p className="note">{model.graphText}</p>
     </>
   );
+}
+
+/** Shared-map room. Only the meeting tab uses it, and it sits at the bottom of the control panel. */
+export function RoomBlock({ model }: { model: ChromeModel }) {
+  if (model.mode !== "meeting") return null;
+  return <RoomPanel room={model.room} />;
 }
