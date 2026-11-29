@@ -19,6 +19,7 @@ from pyproj import Geod
 from shapely.geometry import Point, Polygon, box
 
 from app import coverage
+from app.chinese import match_key
 
 WGS84 = "EPSG:4326"
 GEOD = Geod(ellps="WGS84")
@@ -141,12 +142,16 @@ def _drop_same_name_nearby(found: pd.DataFrame) -> pd.DataFrame:
     return found.iloc[kept]
 
 
+# Nearest places inside the 500 m radius. Twenty covers a dense block and stays nearest-first.
+DEFAULT_NEAREST_LIMIT = 20
+
+
 def nearest_places(
     places: gpd.GeoDataFrame,
     lon: float,
     lat: float,
     radius_m: float = 500,
-    limit: int = 5,
+    limit: int = DEFAULT_NEAREST_LIMIT,
 ) -> list[dict]:
     """Places within radius_m (geodesic metres), nearest first, at most limit."""
     hits = places.sindex.query(_bbox_around(lon, lat, radius_m), predicate="intersects")
@@ -195,8 +200,32 @@ def _metres(lon1: float, lat1: float, lon2: float, lat2: float) -> float:
 
 
 def _normalize_query(q: str) -> str:
-    """Trimmed, internal whitespace collapsed, casefolded. Blank means no query."""
-    return " ".join(q.split()).casefold()
+    """Trimmed, internal whitespace collapsed, then a Taiwan Traditional match key.
+
+    Blank means no query. Simplified characters and mainland place words share
+    a key with the Traditional name, so 台北 matches 臺北 and 地铁 matches 捷運.
+    """
+    collapsed = " ".join(q.split())
+    if collapsed == "":
+        return ""
+    return match_key(collapsed)
+
+
+def _match_names(places: gpd.GeoDataFrame) -> pd.Series:
+    """Taiwan Traditional match key for each name, cached on the frame."""
+    cached = places.attrs.get("match_names")
+    if isinstance(cached, pd.Series) and cached.index.equals(places.index):
+        return cached
+    keys = places["name"].astype(str).map(match_key)
+    places.attrs["match_names"] = keys
+    return keys
+
+
+def cache_match_names(places: gpd.GeoDataFrame) -> None:
+    """Fill the match-key cache so the first typed suggestion does not pay for it."""
+    if len(places) == 0:
+        return
+    _match_names(places)
 
 
 def suggest_places(
@@ -211,8 +240,9 @@ def suggest_places(
 
     A blank `q` returns 景點 inside `viewbox` (min_lng, min_lat, max_lng, max_lat)
     when any are there, and otherwise every 景點. A typed `q` keeps names that
-    contain it: a prefix match ranks first, then 景點, then distance.
-    Places outside Taiwan island are left out.
+    contain it after folding simplified characters to Taiwan Traditional
+    (台北 matches 臺北, 地铁 matches 捷運): a prefix match ranks first, then
+    景點, then distance. Places outside Taiwan island are left out.
     """
     if len(places) == 0:
         return []
@@ -250,7 +280,7 @@ def suggest_places(
             return []
         idx = idx[np.argsort(dist[idx], kind="mergesort")]
     else:
-        folded = places["name"].astype(str).str.casefold()
+        folded = _match_names(places)
         contains = folded.str.contains(norm_q, regex=False).to_numpy() & on_island
         idx = np.flatnonzero(contains)
         if len(idx) == 0:

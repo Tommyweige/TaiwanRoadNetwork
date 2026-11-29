@@ -248,6 +248,15 @@ def test_nearest_places_respects_limit():
     assert [p["place_id"] for p in result] == [f"node/{i}" for i in range(1, 6)]
 
 
+def test_nearest_places_returns_the_nearest_twenty_by_default():
+    places = _places_at([(i, 10.0 * i) for i in range(1, 25)])
+
+    result = nearest_places(places, *ORIGIN)
+
+    assert [p["place_id"] for p in result] == [f"node/{i}" for i in range(1, 21)]
+    assert [p["distance_m"] for p in result] == sorted(p["distance_m"] for p in result)
+
+
 def test_same_name_within_100_m_is_listed_once():
     pois = _pois(
         [
@@ -430,3 +439,65 @@ def test_the_same_place_mapped_twice_is_suggested_once():
     )
 
     assert _suggested_names(places, "") == ["台北101", "四四南村", "台北101"]
+
+
+def test_simplified_input_finds_the_traditional_place():
+    places = _suggestion_table(
+        [
+            ("臺北車站", "景點", 121.02, 25.0),
+            ("捷運市政府", "景點", 121.03, 25.0),
+            ("國父紀念館", "景點", 121.04, 25.0),
+            ("鐘樓", "景點", 121.05, 25.0),
+            ("高雄車站", "景點", 121.01, 25.0),
+        ]
+    )
+
+    assert _suggested_names(places, "台北") == ["臺北車站"]
+    assert _suggested_names(places, "地铁") == ["捷運市政府"]
+    assert _suggested_names(places, "国父纪念馆") == ["國父紀念館"]
+    assert _suggested_names(places, "钟楼") == ["鐘樓"]
+    assert _suggested_names(places, "高雄") == ["高雄車站"]
+
+
+def test_traditional_input_matches_both_tai_spellings():
+    places = _suggestion_table(
+        [
+            ("台北101", "景點", 121.01, 25.0),
+            ("臺北車站", "景點", 121.04, 25.0),
+            ("捷運台北站", "景點", 121.08, 25.0),
+        ]
+    )
+
+    both = ["台北101", "臺北車站", "捷運台北站"]
+    assert _suggested_names(places, "臺北") == both
+    assert _suggested_names(places, "台北") == both
+    assert _suggested_names(places, "捷運") == ["捷運台北站"]
+    assert _suggested_names(places, "捷运") == ["捷運台北站"]
+
+
+def test_mainland_place_words_find_the_taiwan_name():
+    places = _suggestion_table(
+        [
+            ("交流道", "景點", 121.01, 25.0),
+            ("公車站", "景點", 121.02, 25.0),
+            ("計程車招呼站", "景點", 121.03, 25.0),
+            ("幸福社區", "景點", 121.04, 25.0),
+        ]
+    )
+
+    assert _suggested_names(places, "立交桥") == ["交流道"]
+    assert _suggested_names(places, "公交车") == ["公車站"]
+    assert _suggested_names(places, "出租车") == ["計程車招呼站"]
+    assert _suggested_names(places, "小区") == ["幸福社區"]
+    assert _suggested_names(places, "社區") == ["幸福社區"]
+
+
+def test_simplified_prefix_outranks_a_closer_substring():
+    places = _suggestion_table(
+        [
+            ("小臺北", "餐廳", 121.01, 25.0),
+            ("臺北車站", "餐廳", 121.08, 25.0),
+        ]
+    )
+
+    assert _suggested_names(places, "台北") == ["臺北車站", "小臺北"]

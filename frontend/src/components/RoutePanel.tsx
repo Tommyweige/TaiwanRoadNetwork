@@ -1,5 +1,4 @@
 import type { RouteOk } from "../types/api";
-import { CoachTarget, useTeachableDisabled } from "../coach/Teaching";
 import { formatMeters, formatMs, type Speed } from "./format";
 import { routeView } from "./resultView";
 import { SOURCE_ID, TARGET_ID, endpointName, type Endpoints } from "./route";
@@ -29,35 +28,28 @@ export default function RoutePanel(p: Props) {
   const source = p.endpoints.source;
   const target = p.endpoints.target;
   const empty = !source && !target;
-  const clearDisabled = useTeachableDisabled(empty);
-  const swapDisabled = useTeachableDisabled(!source || !target);
-  const routeDisabled = useTeachableDisabled(!p.canRoute || p.solving);
   return (
     <>
-      <CoachTarget id="route">
-        <section>
-          <h2>起點與終點</h2>
-          <p className="hint">{hintFor(p.endpoints)}</p>
-          {source && <p>起點：{endpointName(source, "起點")}</p>}
-          {p.warnings?.[SOURCE_ID] && <p className="warn small">{p.warnings[SOURCE_ID]}</p>}
-          {target && <p>終點：{endpointName(target, "終點")}</p>}
-          {p.warnings?.[TARGET_ID] && <p className="warn small">{p.warnings[TARGET_ID]}</p>}
-          {p.notice && <p className="warn">{p.notice}</p>}
-          <button type="button" disabled={clearDisabled} onClick={p.onClear}>
-            清除
-          </button>
-          <button type="button" disabled={swapDisabled} onClick={p.onSwap}>
-            對調
-          </button>
-        </section>
-      </CoachTarget>
+      <section>
+        <h2>起點與終點</h2>
+        <p className="hint">{hintFor(p.endpoints)}</p>
+        {source && <p>起點：{endpointName(source, "起點")}</p>}
+        {p.warnings?.[SOURCE_ID] && <p className="warn small">{p.warnings[SOURCE_ID]}</p>}
+        {target && <p>終點：{endpointName(target, "終點")}</p>}
+        {p.warnings?.[TARGET_ID] && <p className="warn small">{p.warnings[TARGET_ID]}</p>}
+        {p.notice && <p className="warn">{p.notice}</p>}
+        <button type="button" disabled={empty} onClick={p.onClear}>
+          清除
+        </button>
+        <button type="button" disabled={!source || !target} onClick={p.onSwap}>
+          對調
+        </button>
+      </section>
       <div className="controls">
         <SpeedPicker speed={p.speed} onSpeed={p.onSpeed} />
-        <CoachTarget id="routeSolve">
-          <button type="button" className="primary" disabled={routeDisabled} onClick={p.onRoute}>
-            {p.solving ? "計算中…" : "找路線"}
-          </button>
-        </CoachTarget>
+        <button type="button" className="primary" disabled={!p.canRoute || p.solving} onClick={p.onRoute}>
+          {p.solving ? "計算中…" : "找路線"}
+        </button>
       </div>
     </>
   );

@@ -179,6 +179,38 @@ def test_no_retry_without_house_number():
     assert len(fetch.calls) == 2
 
 
+def test_simplified_query_is_retried_in_taiwan_traditional():
+    fetch = FakeFetch(
+        nominatim={"捷運市政府": [nominatim_item("捷運市政府站", 25.0408, 121.567)]},
+    )
+    results = make(fetch).search("地铁市政府")
+    assert results[0]["name"] == "捷運市政府站"
+    assert [params["q"] for _, params in fetch.calls] == ["地铁市政府", "地铁市政府", "捷運市政府"]
+
+
+def test_tai_variant_is_retried_when_the_typed_spelling_misses():
+    fetch = FakeFetch(
+        nominatim={"臺北車站": [nominatim_item("臺北車站", 25.0478, 121.517)]},
+    )
+    results = make(fetch).search("台北車站")
+    assert results[0]["name"] == "臺北車站"
+    assert [params["q"] for _, params in fetch.calls] == ["台北車站", "台北車站", "臺北車站"]
+
+
+def test_simplified_house_number_retries_the_taiwan_street():
+    fetch = FakeFetch(
+        nominatim={"捷運市政府": [nominatim_item("捷運市政府站", 25.0408, 121.567)]},
+    )
+    results = make(fetch).search("地铁市政府1號")
+    assert [r["name"] for r in results] == ["捷運市政府站"]
+
+
+def test_simplified_miss_tries_the_taiwan_form_once():
+    fetch = FakeFetch()
+    assert make(fetch).search("地铁") == []
+    assert [params["q"] for _, params in fetch.calls] == ["地铁", "地铁", "捷運", "捷運"]
+
+
 def test_cache_hit_makes_no_second_call():
     fetch = FakeFetch(nominatim={"台北車站": [nominatim_item("臺北車站", 25.0478, 121.517)]})
     geocoder = make(fetch)

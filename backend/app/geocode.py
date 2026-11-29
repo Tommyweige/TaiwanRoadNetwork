@@ -5,6 +5,8 @@ usage policy), then Photon when Nominatim errors or finds nothing. Taiwanese hou
 numbers are rare in OSM, so a query ending in a house number that finds nothing is
 retried once without it, which usually finds the street. Results are cached per query
 and visible-map viewbox. Landmarks rank above parking, entrances and stops.
+A query that finds nothing is tried once more in Taiwan Traditional spelling,
+so simplified input reaches the same places (台北 as 臺北, 地铁 as 捷運).
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from typing import Any
 import requests
 
 from app import coverage
+from app.chinese import to_taiwan
 
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
 PHOTON_URL = "https://photon.komoot.io/api/"
@@ -193,6 +196,16 @@ class Geocoder:
             street = HOUSE_NUMBER.sub("", stripped).strip()
             if street and street != stripped:
                 results, _ = self._lookup(street, viewbox)
+        if not results:
+            taiwan = to_taiwan(stripped)
+            if taiwan != stripped:
+                results, retry_failures = self._lookup(taiwan, viewbox)
+                if retry_failures == 2:
+                    raise GeocodeUnavailable
+                if not results:
+                    street = HOUSE_NUMBER.sub("", taiwan).strip()
+                    if street and street != taiwan:
+                        results, _ = self._lookup(street, viewbox)
 
         results = _rank(results)
         results = _dedupe(results)
