@@ -900,6 +900,11 @@ def test_concurrent_solves_and_bundles_never_500(client):
             assert r.json()["detail"].startswith("找不到 ")
     solves = [r.json() for r, (kind, _) in zip(responses, jobs, strict=True) if kind == "solve"]
     assert all(b["status"] == "ok" for b in solves)
+    # Bundle requests above may have just touched an early run (LRU), so evict for sure.
+    from app.service import MAX_RUNS
+
+    for i in range(18, 18 + MAX_RUNS):
+        assert client.post("/api/meeting/solve", json=_request(_shifted(i))).status_code == 200
     for run in early:
         assert client.get(f"/api/runs/{run}/roads.bin").status_code == 404, "evicted"
 
