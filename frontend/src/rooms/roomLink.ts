@@ -11,7 +11,9 @@ export type RoomPathCode = string | "invalid" | null;
 export function roomCodeFromPath(pathname: string): RoomPathCode {
   const match = /^\/r\/([^/]+)\/?$/.exec(pathname);
   if (match === null) return null;
-  return normalizeRoomCode(match[1]) ?? "invalid";
+  const segment = match[1];
+  if (segment === undefined) return "invalid";
+  return normalizeRoomCode(segment) ?? "invalid";
 }
 
 export function roomPathFor(code: string): string {

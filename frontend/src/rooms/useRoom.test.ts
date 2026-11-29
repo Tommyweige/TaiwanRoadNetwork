@@ -74,9 +74,9 @@ describe("useRoom", () => {
     renderHook(() => useRoom(dispatch, state.room.code, state.room.selfId, () => ({ lng: 121.5, lat: 25 }), "1234"));
 
     await vi.waitFor(() => expect(FakeSocket.instances.length).toBe(1));
-    const socket = FakeSocket.instances[0];
+    const socket = FakeSocket.instances[0]!;
     await vi.waitFor(() => expect(socket.sent.some((line) => line.includes('"op":"join"'))).toBe(true));
-    expect(JSON.parse(socket.sent[0])).toMatchObject({ op: "join", code: "1234" });
+    expect(JSON.parse(socket.sent[0]!)).toMatchObject({ op: "join", code: "1234" });
 
     act(() => {
       socket.serverMessage({
