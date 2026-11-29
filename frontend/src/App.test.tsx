@@ -553,11 +553,14 @@ describe("App", () => {
 
     const toolbar = screen.getByRole("toolbar", { name: "工具列" });
     const reopen = screen.getByRole("button", { name: "展開控制面板" });
+    const search = screen.getByRole("searchbox", { name: "搜尋地點或地址" });
     expect(screen.queryByRole("complementary", { name: "控制面板" })).toBeNull();
     expect(screen.queryByRole("heading", { name: /^朋友（/ })).toBeNull();
     expect(toolbar.contains(reopen)).toBe(true);
     expect(toolbar.contains(screen.getByRole("tab", { name: "找集合點" }))).toBe(true);
-    expect(toolbar.contains(screen.getByRole("searchbox", { name: "搜尋地點或地址" }))).toBe(true);
+    expect(toolbar.contains(search)).toBe(true);
+    expect(search.closest(".chrome-search")?.contains(reopen)).toBe(false);
+    expect(reopen.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
     expect(mapState.props?.fitPadding).toEqual({ top: 96, bottom: 48, left: 48, right: 48 });
 
     await user.click(reopen);

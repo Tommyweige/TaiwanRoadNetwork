@@ -75,9 +75,15 @@
   z-index: 1;
 }
 
-/* Collapsed inspector: the toolbar keeps its own inset. Nothing else sits on the map. */
-.chrome-toolbar.is-panel-collapsed {
-  right: 12px;
+/* Collapsed inspector: keep the open toolbar's right inset.
+   Stretching the bar to the screen edge parked 展開控制面板 on the search field and on the map. */
+.chrome-toolbar.is-panel-collapsed .chrome-segments,
+.chrome-toolbar.is-panel-collapsed .chrome-search {
+  min-width: 0;
+}
+
+.chrome-toolbar.is-panel-collapsed .chrome-search .search-row {
+  overflow: hidden;
 }
 
 .chrome-inspector__toggle,
@@ -98,7 +104,7 @@
   padding: 6px 12px;
 }
 
-/* Reopen control lives in the toolbar, so it does not cover the map or its edge. */
+/* First item in the toolbar: clear of the search field, and inside the bar so it is not on the map. */
 .chrome-toolbar .chrome-panel-toggle {
   flex: 0 0 auto;
   align-self: center;
