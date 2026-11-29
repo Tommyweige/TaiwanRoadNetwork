@@ -37,21 +37,31 @@ describe("placesNearestFirst", () => {
   it("returns an empty list when there are no places", () => {
     expect(placesNearestFirst([])).toEqual([]);
   });
+
+  it("keeps every place the result has, past five, nearest first", () => {
+    const places = [6, 1, 4, 2, 5, 3].map((n) => place({ name: `地點${n}`, distance_m: n * 10 }));
+
+    expect(placesNearestFirst(places).map((p) => p.name)).toEqual([
+      "地點1",
+      "地點2",
+      "地點3",
+      "地點4",
+      "地點5",
+      "地點6",
+    ]);
+  });
 });
 
 describe("googleMapsPlaceUrl", () => {
-  it("opens the place in Google Maps by name and coordinates", () => {
-    const url = googleMapsPlaceUrl({ name: "近的咖啡", lat: 25.041, lon: 121.551 });
-
-    expect(url.startsWith("https://www.google.com/maps/search/?api=1&query=")).toBe(true);
-    expect(decodeURIComponent(url.slice(url.indexOf("query=") + "query=".length))).toBe("近的咖啡@25.041,121.551");
+  it("opens Google Maps at the latitude and longitude", () => {
+    expect(googleMapsPlaceUrl({ name: "近的咖啡", lat: 25.041, lon: 121.551 })).toBe(
+      "https://www.google.com/maps/search/?api=1&query=25.041,121.551",
+    );
   });
 
-  it("encodes a name that contains characters a URL would otherwise split on", () => {
-    const url = googleMapsPlaceUrl({ name: "A&B 咖啡", lat: 25.1, lon: 121.5 });
-
-    expect(url).toBe(
-      "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent("A&B 咖啡@25.1,121.5"),
+  it("keeps the coordinates when the name contains characters a URL would split on", () => {
+    expect(googleMapsPlaceUrl({ name: "A&B 咖啡", lat: 25.1, lon: 121.5 })).toBe(
+      "https://www.google.com/maps/search/?api=1&query=25.1,121.5",
     );
   });
 });

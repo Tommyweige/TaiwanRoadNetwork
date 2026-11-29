@@ -139,12 +139,16 @@ def _drop_same_name_nearby(found: pd.DataFrame) -> pd.DataFrame:
     return found.iloc[kept]
 
 
+# Nearest places inside the 500 m radius. Twenty covers a dense block and stays nearest-first.
+DEFAULT_NEAREST_LIMIT = 20
+
+
 def nearest_places(
     places: gpd.GeoDataFrame,
     lon: float,
     lat: float,
     radius_m: float = 500,
-    limit: int = 5,
+    limit: int = DEFAULT_NEAREST_LIMIT,
 ) -> list[dict]:
     """Places within radius_m (geodesic metres), nearest first, at most limit."""
     hits = places.sindex.query(_bbox_around(lon, lat, radius_m), predicate="intersects")

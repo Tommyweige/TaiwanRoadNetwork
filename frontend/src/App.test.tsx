@@ -357,7 +357,8 @@ describe("App", () => {
     const user = userEvent.setup();
     render(<App />);
     await finishMeeting(user);
-    expect(await screen.findByRole("dialog", { name: "附近地點" })).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "附近地點" })).toBeNull();
+    expect(screen.getByRole("button", { name: "查看附近地點" })).toBeTruthy();
 
     const friendsHeading = () => screen.getByRole("heading", { name: /^朋友（/ });
     expect(friendsHeading().textContent).toBe("朋友（2/10）");
@@ -369,6 +370,7 @@ describe("App", () => {
 
     expect(friendsHeading().textContent).toBe("朋友（3/10）");
     expect(screen.getByText(/位置改了，結果是舊的/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "查看附近地點" })).toBeNull();
     expect(screen.queryByRole("dialog", { name: "附近地點" })).toBeNull();
   });
 
@@ -949,52 +951,70 @@ describe("App", () => {
     expect(screen.queryByRole("listbox", { name: "地點建議" })).toBeNull();
   });
 
-  it("shows 附近地點 nearest to farthest after 找集合點, and not before the result", async () => {
+  it("shows a 附近地點 hint after 找集合點 and keeps the list closed until that hint is clicked", async () => {
     solveWithPlaces([FAR_PARK, MID_SHOP, NEAR_CAFE]);
     const user = userEvent.setup();
     render(<App />);
     await addTwoFriends(user);
 
+    expect(screen.queryByRole("button", { name: "查看附近地點" })).toBeNull();
+    expect(screen.queryByRole("list", { name: "附近地點" })).toBeNull();
     expect(screen.queryByRole("dialog", { name: "附近地點" })).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "找集合點" }));
+    await screen.findByRole("heading", { name: /^集合點：/, hidden: true });
 
-    // The route is drawn as soon as it is ready, so the popup opens with the result.
-    const dialog = await screen.findByRole("dialog", { name: "附近地點" });
-    expect(screen.getByRole("heading", { name: /^集合點：/, hidden: true })).toBeTruthy();
-    const names = within(dialog)
-      .getAllByRole("button")
-      .map((button) => button.textContent ?? "");
+    expect(screen.queryByRole("dialog", { name: "附近地點" })).toBeNull();
+    expect(screen.queryByRole("list", { name: "附近地點" })).toBeNull();
+    expect(screen.queryByRole("link", { name: /近的咖啡/ })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "查看附近地點" }));
+
+    const list = screen.getByRole("list", { name: "附近地點" });
+    const names = within(list).getAllByRole("link").map((link) => link.textContent ?? "");
     expect(names[0]).toContain("近的咖啡");
     expect(names[1]).toContain("中間的店");
     expect(names[2]).toContain("遠的公園");
-    expect(within(dialog).getByText("咖啡店 · 40 公尺")).toBeTruthy();
-    expect(within(dialog).getByText("餐廳 · 180 公尺")).toBeTruthy();
-    expect(within(dialog).getByText("公園 · 420 公尺")).toBeTruthy();
-    expect(within(dialog).queryByRole("link", { name: "在 Google 地圖開啟" })).toBeNull();
+    expect(within(list).getByText("咖啡店 · 40 公尺")).toBeTruthy();
+    expect(within(list).getByText("餐廳 · 180 公尺")).toBeTruthy();
+    expect(within(list).getByText("公園 · 420 公尺")).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "附近地點" })).toBeNull();
   });
 
-  it("includes a Google Maps link for the place that was clicked", async () => {
+  it("opens the first 附近地點 in Google Maps at its coordinates", async () => {
     solveWithPlaces([FAR_PARK, NEAR_CAFE]);
     const user = userEvent.setup();
     render(<App />);
     await finishMeeting(user);
 
-    const dialog = await screen.findByRole("dialog", { name: "附近地點" });
-    await user.click(within(dialog).getByRole("button", { name: /遠的公園/ }));
+    await user.click(screen.getByRole("button", { name: "查看附近地點" }));
+    const first = within(screen.getByRole("list", { name: "附近地點" })).getAllByRole("link")[0];
+    expect(first?.textContent).toContain("近的咖啡");
+    expect(first?.getAttribute("href")).toBe("https://www.google.com/maps/search/?api=1&query=25.041,121.551");
+    expect(first?.getAttribute("target")).toBe("_blank");
+  });
 
-    const farLink = within(dialog).getByRole("link", { name: "在 Google 地圖開啟" });
-    expect(farLink.getAttribute("href")).toBe(
-      "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent("遠的公園@25.05,121.56"),
-    );
-    expect(farLink.getAttribute("target")).toBe("_blank");
+  it("lists every 附近地點 the result already has, nearest first", async () => {
+    const extra: NearbyPlace[] = [450, 80, 200, 120].map((distance, index) => ({
+      place_id: `extra-${distance}`,
+      name: `地點${index + 1}`,
+      category: "餐廳",
+      lon: 121.55,
+      lat: 25.04 + index * 0.001,
+      distance_m: distance,
+    }));
+    solveWithPlaces([FAR_PARK, ...extra, NEAR_CAFE]);
+    const user = userEvent.setup();
+    render(<App />);
+    await finishMeeting(user);
 
-    await user.click(within(dialog).getByRole("button", { name: /近的咖啡/ }));
-    const nearLink = within(dialog).getByRole("link", { name: "在 Google 地圖開啟" });
-    expect(nearLink.getAttribute("href")).toBe(
-      "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent("近的咖啡@25.041,121.551"),
-    );
-    expect(within(dialog).getAllByRole("link", { name: "在 Google 地圖開啟" })).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "查看附近地點" }));
+    const names = within(screen.getByRole("list", { name: "附近地點" }))
+      .getAllByRole("link")
+      .map((link) => link.textContent ?? "");
+    expect(names).toHaveLength(6);
+    expect(names[0]).toContain("近的咖啡");
+    expect(names[5]).toContain("地點1");
   });
 
   it("says when the 集合點 has no 附近地點", async () => {
@@ -1003,12 +1023,16 @@ describe("App", () => {
     render(<App />);
     await finishMeeting(user);
 
-    const dialog = await screen.findByRole("dialog", { name: "附近地點" });
-    expect(within(dialog).getByText("附近 500 公尺內沒有找到地點")).toBeTruthy();
-    expect(within(dialog).queryByRole("link", { name: "在 Google 地圖開啟" })).toBeNull();
+    expect(screen.queryByRole("list", { name: "附近地點" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "查看附近地點" }));
+
+    const region = screen.getByRole("region", { name: "附近地點" });
+    expect(within(region).getByText("附近 500 公尺內沒有找到地點")).toBeTruthy();
+    expect(within(region).queryByRole("link")).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "附近地點" })).toBeNull();
   });
 
-  it("closes the 附近地點 popup and shows it again for the next 集合點", async () => {
+  it("keeps the next 集合點's 附近地點 hidden until the hint is clicked", async () => {
     let solves = 0;
     fakeApi.solve.mockImplementation((req: SolveRequest) => {
       solves += 1;
@@ -1024,43 +1048,32 @@ describe("App", () => {
     render(<App />);
     await finishMeeting(user);
 
-    const dialog = await screen.findByRole("dialog", { name: "附近地點" });
-    await user.click(within(dialog).getByRole("button", { name: "關閉" }));
-    expect(screen.queryByRole("dialog", { name: "附近地點" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "查看附近地點" }));
+    expect(screen.getByRole("link", { name: /近的咖啡/ })).toBeTruthy();
 
     await clickMap(user, 121.52, 25.05);
     await user.click(screen.getByRole("button", { name: "在這裡加人" }));
     await user.click(screen.getByRole("button", { name: "重新計算" }));
     await user.click(await screen.findByRole("button", { name: "看結果" }));
 
-    expect(await screen.findByRole("dialog", { name: "附近地點" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /近的咖啡/ })).toBeTruthy();
-  });
-
-  it("closes the 附近地點 popup with Escape", async () => {
-    solveWithPlaces([NEAR_CAFE]);
-    const user = userEvent.setup();
-    render(<App />);
-    await finishMeeting(user);
-    await screen.findByRole("dialog", { name: "附近地點" });
-
-    await user.keyboard("{Escape}");
-
+    expect(screen.getByRole("button", { name: "查看附近地點" })).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "附近地點" })).toBeNull();
     expect(screen.queryByRole("dialog", { name: "附近地點" })).toBeNull();
   });
 
-  it("hides the 附近地點 popup away from 找集合點, including after a route", async () => {
+  it("hides the 附近地點 hint away from 找集合點, including after a route", async () => {
     solveWithPlaces([NEAR_CAFE]);
     const user = userEvent.setup();
     render(<App />);
     await finishMeeting(user);
-    await screen.findByRole("dialog", { name: "附近地點" });
+    expect(screen.getByRole("button", { name: "查看附近地點" })).toBeTruthy();
 
     await user.click(screen.getByRole("tab", { name: "A→B 路線" }));
-    expect(screen.queryByRole("dialog", { name: "附近地點" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "查看附近地點" })).toBeNull();
 
     await user.click(screen.getByRole("tab", { name: "找集合點" }));
-    expect(await screen.findByRole("dialog", { name: "附近地點" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "查看附近地點" })).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "附近地點" })).toBeNull();
 
     await user.click(screen.getByRole("tab", { name: "A→B 路線" }));
     await clickMap(user, 121.5, 25.03);
@@ -1068,18 +1081,22 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: "找路線" }));
     await user.click(await screen.findByRole("button", { name: "看結果" }));
     expect(screen.getByRole("heading", { name: /^路線：/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "查看附近地點" })).toBeNull();
     expect(screen.queryByRole("dialog", { name: "附近地點" })).toBeNull();
   });
 
-  it("shows the 附近地點 popup on a phone after 找集合點", async () => {
+  it("shows the 附近地點 hint on the map after 找集合點 on a phone", async () => {
     phone = true;
     solveWithPlaces([NEAR_CAFE]);
     const user = userEvent.setup();
     render(<App />);
     await finishMeeting(user);
 
-    const dialog = await screen.findByRole("dialog", { name: "附近地點" });
-    expect(within(dialog).getByRole("button", { name: /近的咖啡/ })).toBeTruthy();
-    expect(screen.getByRole("region", { name: "控制面板" }).contains(dialog)).toBe(false);
+    const hint = screen.getByRole("button", { name: "查看附近地點" });
+    expect(screen.getByRole("region", { name: "控制面板" }).contains(hint)).toBe(false);
+    expect(screen.queryByRole("dialog", { name: "附近地點" })).toBeNull();
+
+    await user.click(hint);
+    expect(screen.getByRole("link", { name: /近的咖啡/ })).toBeTruthy();
   });
 });

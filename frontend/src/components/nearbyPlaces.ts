@@ -9,10 +9,9 @@ export function placesNearestFirst(places: readonly NearbyPlace[]): NearbyPlace[
 }
 
 /**
- * Google Maps search for this place. The query is `name@lat,lng` (latitude, then longitude)
- * so the map opens that name at those coordinates. This is a link, not a Maps API call.
+ * Google Maps search at this place's coordinates. The query is `latitude,longitude`.
+ * This is a link, not a Maps API call.
  */
-export function googleMapsPlaceUrl(place: { name: string; lat: number; lon: number }): string {
-  const query = `${place.name}@${place.lat},${place.lon}`;
-  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
+export function googleMapsPlaceUrl(place: { name?: string; lat: number; lon: number }): string {
+  return `https://www.google.com/maps/search/?api=1&query=${place.lat},${place.lon}`;
 }
