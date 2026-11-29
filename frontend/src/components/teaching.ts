@@ -25,10 +25,10 @@ export function activePseudocode(progress: number, status: PlayerStatus): string
 }
 
 const SAME_COUNT_NOTE =
-  "集合點要算出每位朋友到分析區域裡每個路口的道路距離，所以每人的已確定路口數一樣。A→B 路線到終點就停。";
+  "集合點要算出每位朋友到分析區域裡每個路口的道路距離，所以每人的已確定路口數一樣。";
 
 /** Why every friend shows the same settled count. Only meeting mode, and only when they really match. */
-export function sameSearchNote(mode: "meeting" | "fixed" | "route", counts: number[]): string | null {
+export function sameSearchNote(mode: "meeting" | "fixed", counts: number[]): string | null {
   if (mode !== "meeting" || counts.length < 2) return null;
   const first = counts[0];
   if (first === undefined || counts.some((count) => count !== first)) return null;

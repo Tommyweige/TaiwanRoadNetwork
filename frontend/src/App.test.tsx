@@ -7,8 +7,6 @@ import { createPortal } from "react-dom";
 import type {
   GraphStatus,
   NearbyPlace,
-  RouteOk,
-  RouteRequest,
   SnapCheckPoint,
   SnapCheckResult,
   SolveOk,
@@ -37,7 +35,6 @@ const mapState = vi.hoisted(() => ({
 
 const fakeApi = vi.hoisted(() => ({
   solve: vi.fn(),
-  route: vi.fn(),
   roads: vi.fn(),
   playback: vi.fn(),
   graphStatus: vi.fn(),
@@ -210,26 +207,6 @@ function solveWithPlaces(places: NearbyPlace[]): void {
   });
 }
 
-function routeOk(req: RouteRequest): RouteOk {
-  return {
-    status: "ok",
-    run_id: "route-1",
-    kind: "route",
-    region_bbox: [121.5, 25.0, 121.6, 25.1],
-    source: { snapped_lon: req.source.lng, snapped_lat: req.source.lat, snap_distance_m: 5 },
-    target: { snapped_lon: req.target.lng, snapped_lat: req.target.lat, snap_distance_m: 5 },
-    distance_m: 1500,
-    path: [
-      [req.source.lng, req.source.lat],
-      [req.target.lng, req.target.lat],
-    ],
-    visited_nodes: 4,
-    explored_edges: 6,
-    execution_time_ms: 3,
-    notes: ["結果只限分析區域內"],
-  };
-}
-
 function okSnap(points: SnapCheckPoint[]): SnapCheckResult[] {
   return points.map((point) => ({
     id: point.id,
@@ -302,10 +279,6 @@ describe("App", () => {
         playbackFor(req.friends.map((friend) => ({ friendId: friend.friend_id, color: friend.color }))),
       );
       return Promise.resolve(solveOk(req));
-    });
-    fakeApi.route.mockImplementation((req: RouteRequest) => {
-      fakeApi.playback.mockResolvedValue(playbackFor([{ friendId: "source", color: "#00E5FF" }]));
-      return Promise.resolve(routeOk(req));
     });
     fakeApi.roads.mockResolvedValue(emptyRoads());
     fakeApi.playback.mockResolvedValue(playbackFor([]));
@@ -395,41 +368,6 @@ describe("App", () => {
 
     await user.click(screen.getByRole("button", { name: "復原" }));
     expect(names()).toEqual(["朋友A", "朋友B"]);
-  });
-
-  it("replaces the route end when a third place is picked", async () => {
-    const places: Record<string, { name: string; address: string; lat: number; lng: number }> = {
-      台北車站: { name: "台北車站", address: "臺北市中正區", lat: 25.0478, lng: 121.517 },
-      台北101: { name: "台北101", address: "臺北市信義區", lat: 25.034, lng: 121.5645 },
-      高雄駁二: { name: "高雄駁二", address: "高雄市鹽埕區", lat: 22.6195, lng: 120.2816 },
-    };
-    fakeApi.geocode.mockImplementation((q: string) => {
-      const place = places[q];
-      return Promise.resolve(place ? [place] : []);
-    });
-
-    const user = userEvent.setup();
-    render(<App />);
-    await user.click(screen.getByRole("tab", { name: "A→B 路線" }));
-
-    const pick = async (query: string) => {
-      const input = screen.getByRole("searchbox", { name: "搜尋地點或地址" });
-      await user.clear(input);
-      await user.type(input, query);
-      await user.click(screen.getByRole("button", { name: "搜尋" }));
-    };
-
-    await pick("台北車站");
-    expect(await screen.findByText("起點：台北車站")).toBeTruthy();
-    await pick("台北101");
-    expect(await screen.findByText("終點：台北101")).toBeTruthy();
-    await pick("高雄駁二");
-    expect(await screen.findByText("終點：高雄駁二")).toBeTruthy();
-    expect(screen.getByText("起點：台北車站")).toBeTruthy();
-
-    await user.click(screen.getByRole("button", { name: "對調" }));
-    expect(screen.getByText("起點：高雄駁二")).toBeTruthy();
-    expect(screen.getByText("終點：台北車站")).toBeTruthy();
   });
 
   it("drops a search pick that finishes after the tab changed", async () => {
@@ -558,13 +496,13 @@ describe("App", () => {
     render(<App />);
     const before = mapState.props?.camera?.seq ?? 0;
 
-    await user.click(screen.getByRole("tab", { name: "A→B 路線" }));
+    await user.click(screen.getByRole("tab", { name: "到指定地點" }));
 
     expect(mapState.props?.camera?.event).toBe("tab-switched");
     expect(mapState.props?.camera?.seq ?? 0).toBeGreaterThan(before);
 
     const seq = mapState.props?.camera?.seq;
-    await user.click(screen.getByRole("tab", { name: "A→B 路線" }));
+    await user.click(screen.getByRole("tab", { name: "到指定地點" }));
     expect(mapState.props?.camera?.seq).toBe(seq);
   });
 
@@ -573,6 +511,9 @@ describe("App", () => {
 
     const toolbar = screen.getByRole("toolbar", { name: "工具列" });
     expect(toolbar.contains(screen.getByRole("tab", { name: "找集合點" }))).toBe(true);
+    expect(toolbar.contains(screen.getByRole("tab", { name: "到指定地點" }))).toBe(true);
+    expect(screen.queryByRole("tab", { name: "A→B 路線" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "找路線" })).toBeNull();
     expect(toolbar.contains(screen.getByRole("searchbox", { name: "搜尋地點或地址" }))).toBe(true);
 
     const inspector = screen.getByRole("complementary", { name: "控制面板" });
@@ -628,6 +569,8 @@ describe("App", () => {
     const tabs = screen.getByRole("tablist", { name: "模式" });
     expect(card.contains(tabs)).toBe(false);
     expect(screen.getByRole("tab", { name: "找集合點" }).querySelector("svg")).toBeTruthy();
+    expect(screen.queryByRole("tab", { name: "A→B 路線" })).toBeNull();
+    expect(tabs.querySelectorAll('[role="tab"]')).toHaveLength(2);
 
     await user.click(screen.getByRole("tab", { name: "到指定地點" }));
     expect(screen.getByRole("tab", { name: "到指定地點" }).getAttribute("aria-selected")).toBe("true");
@@ -734,26 +677,6 @@ describe("App", () => {
     expect(await screen.findByText("高雄駁二")).toBeTruthy();
     expect(screen.queryByText("台北車站")).toBeNull();
     expect(screen.getByRole("textbox", { name: "名字" })).toHaveProperty("value", "台北101");
-  });
-
-  it("replaces the route start when the start target is chosen", async () => {
-    fakeApi.geocode.mockImplementation((q: string) => {
-      const place = places[q];
-      return Promise.resolve(place ? [place] : []);
-    });
-    const user = userEvent.setup();
-    render(<App />);
-    await user.click(screen.getByRole("tab", { name: "A→B 路線" }));
-
-    await searchPlace(user, "台北車站");
-    expect(await screen.findByText("起點：台北車站")).toBeTruthy();
-    await searchPlace(user, "台北101");
-    expect(await screen.findByText("終點：台北101")).toBeTruthy();
-
-    await user.click(await screen.findByRole("button", { name: "放到：終點（點一下切換）" }));
-    await searchPlace(user, "高雄駁二");
-    expect(await screen.findByText("起點：高雄駁二")).toBeTruthy();
-    expect(screen.getByText("終點：台北101")).toBeTruthy();
   });
 
   const nearby = [
@@ -932,18 +855,6 @@ describe("App", () => {
     expect(screen.getByRole("radio", { name: "一段", checked: true })).toBeTruthy();
   });
 
-  it("does not explain identical counts on an A to B route", async () => {
-    const user = userEvent.setup();
-    render(<App />);
-    await user.click(screen.getByRole("tab", { name: "A→B 路線" }));
-    await clickMap(user, 121.5, 25.03);
-    await clickMap(user, 121.51, 25.04);
-    await user.click(screen.getByRole("button", { name: "找路線" }));
-    await user.click(await screen.findByText("演算法細節"));
-
-    expect(screen.queryByText(/每人的已確定路口數一樣/)).toBeNull();
-  });
-
   it("closes the suggestion list on Escape", async () => {
     fakeApi.suggest.mockResolvedValue(nearby);
     const user = userEvent.setup();
@@ -956,20 +867,20 @@ describe("App", () => {
     expect(screen.queryByRole("listbox", { name: "地點建議" })).toBeNull();
   });
 
-  it("shows the 集合點 coordinates and district on the map", async () => {
+  it("shows the 集合點 as 縣市 區 and the road, and opens Google Maps at its coordinates", async () => {
     solveWithPlaces([NEAR_CAFE]);
     const user = userEvent.setup();
     render(<App />);
     await addTwoFriends(user);
 
-    expect(screen.queryByRole("link", { name: /25\.04000/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: "臺北市 信義區 信義路" })).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "找集合點" }));
     await user.click(await screen.findByRole("button", { name: "看結果" }));
     await screen.findByRole("heading", { name: /^集合點：/, hidden: true });
 
-    const link = screen.getByRole("link", { name: /25\.04000/ });
-    expect(link.textContent).toBe("25.04000, 121.55000 · 臺北市 信義區 信義路");
+    const link = screen.getByRole("link", { name: "臺北市 信義區 信義路" });
+    expect(link.textContent).toBe("臺北市 信義區 信義路");
     expect(link.getAttribute("href")).toBe("https://www.google.com/maps/search/?api=1&query=25.04,121.55");
     expect(link.getAttribute("target")).toBe("_blank");
     const card = screen.getByRole("heading", { name: /^集合點：/ }).closest("section");
@@ -1088,27 +999,19 @@ describe("App", () => {
     expect(screen.queryByRole("dialog", { name: "附近地點" })).toBeNull();
   });
 
-  it("hides the 附近地點 hint away from 找集合點, including after a route", async () => {
+  it("hides the 附近地點 hint away from 找集合點", async () => {
     solveWithPlaces([NEAR_CAFE]);
     const user = userEvent.setup();
     render(<App />);
     await finishMeeting(user);
     expect(screen.getByRole("button", { name: "查看附近地點" })).toBeTruthy();
 
-    await user.click(screen.getByRole("tab", { name: "A→B 路線" }));
+    await user.click(screen.getByRole("tab", { name: "到指定地點" }));
     expect(screen.queryByRole("button", { name: "查看附近地點" })).toBeNull();
 
     await user.click(screen.getByRole("tab", { name: "找集合點" }));
     expect(screen.getByRole("button", { name: "查看附近地點" })).toBeTruthy();
     expect(screen.queryByRole("list", { name: "附近地點" })).toBeNull();
-
-    await user.click(screen.getByRole("tab", { name: "A→B 路線" }));
-    await clickMap(user, 121.5, 25.03);
-    await clickMap(user, 121.51, 25.04);
-    await user.click(screen.getByRole("button", { name: "找路線" }));
-    await user.click(await screen.findByRole("button", { name: "看結果" }));
-    expect(screen.getByRole("heading", { name: /^路線：/ })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "查看附近地點" })).toBeNull();
     expect(screen.queryByRole("dialog", { name: "附近地點" })).toBeNull();
   });
 
@@ -1152,11 +1055,11 @@ describe("App", () => {
     expect(screen.queryByRole("textbox", { name: "朋友名字" })).toBeNull();
     expect(fakeApi.snapCheck).not.toHaveBeenCalled();
 
-    await user.click(screen.getByRole("tab", { name: "A→B 路線" }));
+    await user.click(screen.getByRole("tab", { name: "到指定地點" }));
     await clickMap(user, 118.317, 24.449);
 
     expect(screen.getByRole("alert").textContent).toBe(offIsland);
-    expect(screen.queryByText(/起點：/)).toBeNull();
+    expect(screen.getByText("在地圖上點一下放目的地")).toBeTruthy();
     expect(fakeApi.snapCheck).not.toHaveBeenCalled();
   });
 

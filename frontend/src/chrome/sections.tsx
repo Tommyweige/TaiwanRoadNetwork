@@ -8,7 +8,6 @@ import SearchLegend from "../components/SearchLegend";
 import { sameSearchNote } from "../components/teaching";
 import PlaceSearch from "../components/PlaceSearch";
 import ResultPanel, { MeetingDetails } from "../components/ResultPanel";
-import RoutePanel, { RouteDetails, RouteResult } from "../components/RoutePanel";
 import SolveControls from "../components/SolveControls";
 import SpeedPicker from "../components/SpeedPicker";
 import { DESTINATION_COLOR, DESTINATION_ID, destinationName } from "../components/destination";
@@ -18,7 +17,6 @@ import type { ChromeModel } from "./model";
 export function ModeSegments({ model }: { model: ChromeModel }) {
   const tabs: { value: ChromeModel["mode"]; label: string }[] = [
     { value: "meeting", label: "找集合點" },
-    { value: "route", label: "A→B 路線" },
     { value: "fixed", label: "到指定地點" },
   ];
   return (
@@ -76,13 +74,7 @@ export function ResultBlock({ model, attachRef = true }: { model: ChromeModel; a
   if (!model.run || !model.shownResult) return null;
   return (
     <div ref={attachRef ? model.resultRef : undefined} className="result-anchor">
-      {model.isRoute ? (
-        model.finished && model.routeResult ? (
-          <RouteResult result={model.routeResult} />
-        ) : (
-          <p className="hint">搜尋動畫播完後會畫出最短路線。</p>
-        )
-      ) : model.finished ? (
+      {model.finished ? (
         model.isFixed ? (
           <ResultPanel result={model.shownResult} title="目的地" />
         ) : (
@@ -114,12 +106,7 @@ export function AlgoBlock({ model }: { model: ChromeModel }) {
       <FriendStats player={run.player} result={shown} />
       {sameCount && <p className="hint">{sameCount}</p>}
       <Pseudocode progress={run.player.progress} status={run.player.status} />
-      {model.finished &&
-        (model.isRoute ? (
-          model.routeResult && <RouteDetails result={model.routeResult} />
-        ) : (
-          <MeetingDetails result={shown} />
-        ))}
+      {model.finished && <MeetingDetails result={shown} />}
     </details>
   );
 }
@@ -254,31 +241,10 @@ function FixedBody({ model }: { model: ChromeModel }) {
   );
 }
 
-function RouteBody({ model }: { model: ChromeModel }) {
-  return (
-    <>
-      <RoutePanel
-        endpoints={model.endpoints}
-        notice={model.notice}
-        onClear={model.onClearEndpoints}
-        onSwap={model.onSwap}
-        speed={model.speed}
-        onSpeed={model.onSpeed}
-        canRoute={model.canRoute}
-        solving={model.solving}
-        onRoute={model.onRoute}
-        warnings={model.warnings}
-      />
-      <SearchStatus model={model} />
-      <SummaryLine model={model} />
-    </>
-  );
-}
-
 export function ModeBody({ model }: { model: ChromeModel }) {
   return (
     <>
-      {model.isRoute ? <RouteBody model={model} /> : model.isFixed ? <FixedBody model={model} /> : <MeetingBody model={model} />}
+      {model.isFixed ? <FixedBody model={model} /> : <MeetingBody model={model} />}
       {model.error && (
         <p className="error" role="alert">
           {model.error}

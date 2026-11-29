@@ -21,6 +21,7 @@ import {
   type LngLat,
 } from "./camera";
 import { FriendMarkers } from "./friendMarkers";
+import { googleMapsIcon } from "./googleMapsIcon";
 import { buildLayers, type PreparedRun } from "./layers";
 import { motionDuration } from "./motion";
 import { shouldAnnounceRouteDraw } from "./routeDraw";
@@ -64,7 +65,7 @@ export interface MapRun {
 }
 
 interface Props {
-  /** Draggable markers to show (friends, or route endpoints). */
+  /** Draggable markers to show (friends, or the destination and the people leaving from it). */
   markers: Friend[];
   run: MapRun | null;
   onMapClick: (lng: number, lat: number) => void;
@@ -95,7 +96,7 @@ interface Props {
   onDrawingRoutes?: (drawing: boolean) => void;
   /** True while the route is still being computed. The search spreads across the view. */
   searching?: boolean;
-  /** Coordinates and 縣市/區 of the selected point. A click opens Google Maps there. */
+  /** 縣市, 區, and road of the selected point. A click opens Google Maps at its coordinates. */
   pointLabel?: { text: string; href: string; lon: number; lat: number } | null;
   /**
    * When set, the layers button and its menu render into this element.
@@ -493,7 +494,7 @@ export default function MapView({
     if (!popup.isOpen()) popup.addTo(map);
   }, [pending, pendingLabel]);
 
-  // The selected point's coordinates and 縣市/區, sitting on that point. A click opens Google Maps.
+  // 縣市, 區, and the road, sitting on that point. The pin marks it as a Google Maps link.
   useEffect(() => {
     const map = mapRef.current;
     pointMarkerRef.current?.remove();
@@ -504,7 +505,10 @@ export default function MapView({
     link.href = pointLabel.href;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
-    link.textContent = pointLabel.text;
+    link.setAttribute("aria-label", `${pointLabel.text}，Google 地圖`);
+    const text = document.createElement("span");
+    text.textContent = pointLabel.text;
+    link.append(googleMapsIcon(), text);
     link.addEventListener("click", (event) => event.stopPropagation());
     const marker = new maplibregl.Marker({ element: link, anchor: "bottom", offset: [0, -28] })
       .setLngLat([pointLabel.lon, pointLabel.lat])
