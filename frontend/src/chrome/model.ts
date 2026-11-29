@@ -3,13 +3,12 @@ import { NETWORK_MESSAGE } from "../api/errors";
 import type { Destination } from "../components/destination";
 import type { Speed } from "../components/format";
 import type { Friend } from "../components/friends";
-import type { Endpoints } from "../components/route";
 import type { PointState, SearchTarget } from "../components/search";
 import type { Mode } from "../components/session";
 import type { SheetAction, SheetSize } from "../components/sheet";
 import type { MapRun } from "../map/MapView";
 import type { RoomPanelModel } from "../rooms/useRoom";
-import type { GraphStatus, Objective, RouteOk, SolveOk, ViewBox } from "../types/api";
+import type { GraphStatus, Objective, SolveOk, ViewBox } from "../types/api";
 
 /** State and actions the chrome renders. Behaviour stays in App. */
 export interface ChromeModel {
@@ -29,9 +28,7 @@ export interface ChromeModel {
   onRecalculate: () => void;
   run: MapRun | null;
   shownResult: SolveOk | null;
-  routeResult: RouteOk | null;
   finished: boolean;
-  isRoute: boolean;
   isFixed: boolean;
   objective: Objective;
   onObjective: (objective: Objective) => void;
@@ -47,17 +44,12 @@ export interface ChromeModel {
   error: string | null;
   destination: Destination;
   onResetDestination: () => void;
-  endpoints: Endpoints;
-  onClearEndpoints: () => void;
-  onSwap: () => void;
   speed: Speed;
   onSpeed: (speed: Speed) => void;
   canSolve: boolean;
   onSolve: () => void;
   canFixed: boolean;
   onFixedSolve: () => void;
-  canRoute: boolean;
-  onRoute: () => void;
   showOneMoreHint: boolean;
   onSkipToEnd: () => void;
   drawingRoutes: boolean;

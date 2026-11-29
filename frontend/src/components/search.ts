@@ -1,29 +1,25 @@
 import type { GeocodeResult, PlaceSuggestion, ViewBox } from "../types/api";
 import { MAX_FRIENDS } from "./friends";
 
-export type SearchMode = "meeting" | "route" | "fixed";
+export type SearchMode = "meeting" | "fixed";
 
-export type SearchTarget = "friend" | "destination" | "person" | "source" | "target";
+export type SearchTarget = "friend" | "destination" | "person";
 
 export interface PointState {
   hasDestination: boolean;
-  hasSource: boolean;
-  hasTarget: boolean;
   friendCount: number;
 }
 
 /** Where a search pick goes before the user chooses otherwise. */
 export function defaultTarget(mode: SearchMode, s: PointState): SearchTarget {
   if (mode === "meeting") return "friend";
-  if (mode === "fixed") return s.hasDestination ? "person" : "destination";
-  return s.hasSource ? "target" : "source";
+  return s.hasDestination ? "person" : "destination";
 }
 
 /** Targets the user can place in `mode`. Meeting has only one. */
 export function targetChoices(mode: SearchMode): SearchTarget[] {
   if (mode === "meeting") return ["friend"];
-  if (mode === "fixed") return ["destination", "person"];
-  return ["source", "target"];
+  return ["destination", "person"];
 }
 
 /** Short name shown on the search target. */
@@ -35,10 +31,6 @@ export function targetLabel(t: SearchTarget): string {
       return "目的地";
     case "person":
       return "出發的人";
-    case "source":
-      return "起點";
-    case "target":
-      return "終點";
   }
 }
 
@@ -51,10 +43,6 @@ export function targetPlaceholder(t: SearchTarget): string {
       return "搜尋目的地，例如 台北車站";
     case "person":
       return "搜尋出發的人在哪，例如 台北車站";
-    case "source":
-      return "搜尋起點，例如 台北車站";
-    case "target":
-      return "搜尋終點，例如 台北車站";
   }
 }
 
@@ -65,10 +53,6 @@ export function nextPointHint(target: SearchTarget, s: PointState): string {
   switch (target) {
     case "destination":
       return s.hasDestination ? "換成這個目的地" : "放為目的地";
-    case "source":
-      return s.hasSource ? "換成起點" : "設為起點";
-    case "target":
-      return s.hasTarget ? "換成終點" : "設為終點";
     case "friend":
       return s.friendCount >= MAX_FRIENDS ? FULL : "加入朋友";
     case "person":

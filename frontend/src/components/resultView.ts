@@ -1,4 +1,4 @@
-import type { RouteOk, SolveOk } from "../types/api";
+import type { SolveOk } from "../types/api";
 import { formatKm } from "./format";
 
 export const DRIVE_KMH = 40;
@@ -67,22 +67,4 @@ export function cleanNotes(notes: string[]): string[] {
     cleaned.push(text);
   }
   return cleaned;
-}
-
-export interface RouteView {
-  distanceText: string;
-  driveText: string;
-  sourceSnapNote: string | null;
-  targetSnapNote: string | null;
-  notes: string[];
-}
-
-export function routeView(result: RouteOk): RouteView {
-  return {
-    distanceText: formatKm(result.distance_m),
-    driveText: driveTimeText(result.distance_m),
-    sourceSnapNote: snapNote(result.source.snap_distance_m),
-    targetSnapNote: snapNote(result.target.snap_distance_m),
-    notes: cleanNotes(result.notes),
-  };
 }

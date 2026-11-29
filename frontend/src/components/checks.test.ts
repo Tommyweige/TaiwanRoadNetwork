@@ -2,15 +2,12 @@ import { describe, expect, it } from "vitest";
 import { DESTINATION_ID } from "./destination";
 import type { Destination } from "./destination";
 import type { Friend } from "./friends";
-import { SOURCE_ID, TARGET_ID } from "./route";
-import type { Endpoints } from "./route";
 import type { SnapCheckPoint, SnapCheckResult } from "../types/api";
 import {
   SEARCH_SNAP_MAX_M,
   fixedCheckPoints,
   meetingCheckPoints,
   pointWarnings,
-  routeCheckPoints,
   searchPlacement,
   toChecks,
   warningSummary,
@@ -65,24 +62,6 @@ describe("check points", () => {
     ]);
     expect(fixedCheckPoints(null, [A])).toEqual([{ id: "a", lng: 121.5, lat: 25 }]);
     expect(fixedCheckPoints(DEST, [])).toEqual([{ id: DESTINATION_ID, lng: 121.7, lat: 25.2 }]);
-  });
-
-  it("lists only the route endpoints that are set, source then target", () => {
-    const both: Endpoints = {
-      source: { lng: 121.1, lat: 24.9, name: "台北車站" },
-      target: { lng: 121.2, lat: 25 },
-    };
-    expect(routeCheckPoints(both)).toEqual([
-      { id: SOURCE_ID, lng: 121.1, lat: 24.9 },
-      { id: TARGET_ID, lng: 121.2, lat: 25 },
-    ]);
-    expect(routeCheckPoints({ source: both.source, target: null })).toEqual([
-      { id: SOURCE_ID, lng: 121.1, lat: 24.9 },
-    ]);
-    expect(routeCheckPoints({ source: null, target: both.target })).toEqual([
-      { id: TARGET_ID, lng: 121.2, lat: 25 },
-    ]);
-    expect(routeCheckPoints({ source: null, target: null })).toEqual([]);
   });
 });
 
@@ -149,13 +128,13 @@ describe("pointWarnings", () => {
     expect(pointWarnings(points, checks, DESTINATION_ID)).toEqual({ a: ISLAND, b: ISLAND });
   });
 
-  it("compares islands to the source even when the source is not the earliest point", () => {
-    const points = [point(TARGET_ID, 121.2, 25), point(SOURCE_ID, 121.1, 24.9)];
+  it("compares islands to the reference even when it is not the earliest point", () => {
+    const points = [point("other", 121.2, 25), point("ref", 121.1, 24.9)];
     const checks = {
-      [TARGET_ID]: checked(121.2, 25, snap(TARGET_ID, { island: 1 })),
-      [SOURCE_ID]: checked(121.1, 24.9, snap(SOURCE_ID, { island: 0 })),
+      other: checked(121.2, 25, snap("other", { island: 1 })),
+      ref: checked(121.1, 24.9, snap("ref", { island: 0 })),
     };
-    expect(pointWarnings(points, checks, SOURCE_ID)).toEqual({ [TARGET_ID]: ISLAND });
+    expect(pointWarnings(points, checks, "ref")).toEqual({ other: ISLAND });
   });
 
   it("uses the majority when the reference point has moved", () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { FriendResult, RouteOk, SolveOk } from "../types/api";
-import { cleanNotes, driveTimeText, farthestFriend, rankFriends, routeView, snapNote } from "./resultView";
+import type { FriendResult, SolveOk } from "../types/api";
+import { cleanNotes, driveTimeText, farthestFriend, rankFriends, snapNote } from "./resultView";
 
 function friend(
   over: Pick<FriendResult, "friend_id" | "name" | "color" | "distance_m" | "snap_distance_m">,
@@ -183,32 +183,5 @@ describe("cleanNotes", () => {
       "只搜尋這幾個點周圍的道路",
       "x",
     ]);
-  });
-});
-
-describe("routeView", () => {
-  it("composes distance, drive time, both snap notes, and cleaned notes", () => {
-    const result: RouteOk = {
-      status: "ok",
-      run_id: "run-9",
-      kind: "route",
-      region_bbox: [121, 24, 122, 26],
-      source: { snapped_lon: 121.5, snapped_lat: 25.0, snap_distance_m: 50 },
-      target: { snapped_lon: 121.6, snapped_lat: 25.1, snap_distance_m: 51 },
-      distance_m: 20_000,
-      path: [],
-      visited_nodes: 0,
-      explored_edges: 0,
-      execution_time_ms: 0,
-      notes: ["未考慮轉彎限制", "結果只限分析區域內", "未考慮轉彎限制。", "x。", "x"],
-    };
-
-    expect(routeView(result)).toEqual({
-      distanceText: "20.00 公里",
-      driveText: "約 30 分鐘",
-      sourceSnapNote: null,
-      targetSnapNote: "從 51 公尺外最近的道路算起",
-      notes: ["只搜尋這幾個點周圍的道路", "x"],
-    });
   });
 });

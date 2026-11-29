@@ -7,7 +7,6 @@ import {
   fixedCheckPoints,
   meetingCheckPoints,
   pointWarnings,
-  routeCheckPoints,
   searchPlacement,
   toChecks,
   warningSummary,
@@ -23,14 +22,6 @@ import {
 import NearbyPlacesHint from "./components/NearbyPlacesHint";
 import { DEFAULT_SPEED, formatKm, speedDurationMs, type Speed } from "./components/format";
 import { toFriendInputs, withFriendNames } from "./components/friends";
-import {
-  SOURCE_ID,
-  TARGET_ID,
-  endpointMarkers,
-  endpointName,
-  routeToSolveView,
-  toRouteRequest,
-} from "./components/route";
 import { suggestionCenter, type SearchTarget } from "./components/search";
 import { useRoom } from "./rooms/useRoom";
 import { onTaiwanIsland } from "./map/island";
@@ -44,7 +35,7 @@ import MapView, { type CameraRequest, type MapRun } from "./map/MapView";
 import { scrollBehavior } from "./map/motion";
 import { selectedPointLabel } from "./map/pointLabel";
 import { meetingTitle } from "./map/routeGeometry";
-import type { GraphStatus, MetroRoute, Objective, RouteOk, SnapCheckResult, SolveOk, ViewBox } from "./types/api";
+import type { GraphStatus, MetroRoute, Objective, SnapCheckResult, SolveOk, ViewBox } from "./types/api";
 import "./styles.css";
 
 function objectiveLabel(objective: Objective): string {
@@ -117,7 +108,6 @@ export default function App() {
     }
     return locked;
   }, [session.room.selfId, session.meeting.friends]);
-  const endpoints = session.route.endpoints;
   const destination = session.fixed.destination;
   const objective = session.meeting.objective;
   const notice = active.notice;
@@ -140,9 +130,7 @@ export default function App() {
       ? `正在計算最短路徑…已等待 ${waitSeconds} 秒`
       : "正在計算最短路徑…";
   const run = active.run;
-  const routeResult = active.routeResult;
-  const lastRemoved =
-    mode === "meeting" ? session.meeting.lastRemoved : mode === "fixed" ? session.fixed.lastRemoved : null;
+  const lastRemoved = mode === "meeting" ? session.meeting.lastRemoved : session.fixed.lastRemoved;
 
   usePlayer(run?.player ?? null);
 
@@ -214,30 +202,10 @@ export default function App() {
 
   const fixedMarkers = useMemo(() => [...destinationMarker(destination), ...friends], [destination, friends]);
 
-  const onPlaceEndpoint = (lng: number, lat: number, direct?: boolean) => {
-    dispatch({ type: "placeEndpoint", lng, lat, direct });
-  };
-
-  const onMoveEndpoint = useCallback((id: string, lng: number, lat: number) => {
-    if (!onTaiwanIsland(lng, lat)) {
-      setOffIsland(true);
-      return;
-    }
-    setOffIsland(false);
-    dispatch({ type: "moveEndpoint", id, lng, lat });
-  }, []);
-
-  const onClearEndpoints = () => {
-    dispatch({ type: "clearEndpoints" });
-  };
-
-  const routeMarkers = useMemo(() => endpointMarkers(endpoints), [endpoints]);
-
   const checkPoints = useMemo(() => {
     if (mode === "meeting") return meetingCheckPoints(session.meeting.friends);
-    if (mode === "fixed") return fixedCheckPoints(session.fixed.destination, session.fixed.friends);
-    return routeCheckPoints(session.route.endpoints);
-  }, [mode, session.meeting.friends, session.fixed.destination, session.fixed.friends, session.route.endpoints]);
+    return fixedCheckPoints(session.fixed.destination, session.fixed.friends);
+  }, [mode, session.meeting.friends, session.fixed.destination, session.fixed.friends]);
 
   const checkKey = JSON.stringify(checkPoints.map((p) => ({ id: p.id, lng: p.lng, lat: p.lat })));
 
@@ -271,15 +239,13 @@ export default function App() {
       pointWarnings(
         checkPoints,
         active.checks,
-        mode === "fixed" ? DESTINATION_ID : mode === "route" ? SOURCE_ID : undefined,
+        mode === "fixed" ? DESTINATION_ID : undefined,
       ),
     [checkPoints, active.checks, mode],
   );
   const names: Record<string, string> = {};
   for (const friend of friends) names[friend.id] = friend.name;
   names[DESTINATION_ID] = destinationName(destination);
-  names[SOURCE_ID] = endpointName(endpoints.source, "起點");
-  names[TARGET_ID] = endpointName(endpoints.target, "終點");
   const summaryLine = warningSummary(
     warnings,
     names,
@@ -294,8 +260,7 @@ export default function App() {
       return;
     }
     setOffIsland(false);
-    if (mode === "route") onPlaceEndpoint(lng, lat);
-    else if (mode === "fixed") onFixedMapClick(lng, lat);
+    if (mode === "fixed") onFixedMapClick(lng, lat);
     else onAddFriend(lng, lat);
   };
 
@@ -320,24 +285,18 @@ export default function App() {
     }
     setOffIsland(false);
     if (target === "friend") onAddFriend(p.lng, p.lat, name, true);
-    else if (target === "destination" || target === "person") {
-      dispatch({ type: "fixedClick", lng: p.lng, lat: p.lat, name, direct: true, as: target });
-    } else {
-      dispatch({ type: "placeEndpoint", lng: p.lng, lat: p.lat, name, direct: true, end: target });
-    }
+    else dispatch({ type: "fixedClick", lng: p.lng, lat: p.lat, name, direct: true, as: target });
     setCamera((prev) => ({ event: "search-pick", seq: (prev?.seq ?? 0) + 1 }));
     setSearchNote(p.message);
   };
 
   // Renaming keeps the current run (and any solve in flight); its names are overlaid below.
   const onRename = (id: string, name: string) => {
-    if (mode === "route") return;
     dispatch({ type: "renameFriend", tab: mode, id, name });
     if (mode === "meeting") roomApi.renameIfSelf(id, name);
   };
 
   const onRemove = (id: string) => {
-    if (mode === "route") return;
     dispatch({ type: "removeFriend", tab: mode, id });
   };
 
@@ -365,7 +324,6 @@ export default function App() {
     tab: Mode,
     token: number,
     result: SolveOk,
-    routeOk?: RouteOk,
     endLabel?: string,
   ): Promise<void> => {
     if (sessionRef.current[tab].token !== token) return;
@@ -380,7 +338,6 @@ export default function App() {
       tab,
       token,
       run: { result, prepared: prepareRun(roads, playback, result.region_bbox), player, endLabel },
-      routeResult: routeOk,
     });
   };
 
@@ -440,28 +397,7 @@ export default function App() {
         dispatch({ type: "runFailed", tab, token, error: solveFailureMessage(res) });
         return;
       }
-      await startRun(api, tab, token, res, undefined, destinationName(session.fixed.destination));
-    } catch (e) {
-      onRunError(tab, token, e);
-    } finally {
-      dispatch({ type: "runSettled", tab, token });
-    }
-  };
-
-  const onRoute = async () => {
-    const tab = "route" as const;
-    const req = toRouteRequest(session.route.endpoints);
-    if (req === null) return;
-    const token = beginRun(tab);
-    try {
-      const api = await getApi();
-      const res = await api.route(req);
-      if (sessionRef.current[tab].token !== token) return;
-      if (res.status !== "ok") {
-        dispatch({ type: "runFailed", tab, token, error: res.message });
-        return;
-      }
-      await startRun(api, tab, token, routeToSolveView(res), res, endpointName(session.route.endpoints.target, "終點"));
+      await startRun(api, tab, token, res, destinationName(session.fixed.destination));
     } catch (e) {
       onRunError(tab, token, e);
     } finally {
@@ -470,21 +406,20 @@ export default function App() {
   };
 
   const tooFew = friends.length < 2;
-  const isRoute = mode === "route";
   const isFixed = mode === "fixed";
 
-  /** The run's result as shown: in meeting and fixed mode with the friends' current names (renames keep the run). */
+  /** The run's result as shown, with the friends' current names (renames keep the run). */
   const shownResult = useMemo(
-    () => (run === null ? null : isRoute ? run.result : withFriendNames(run.result, friends)),
-    [run, isRoute, friends],
+    () => (run === null ? null : withFriendNames(run.result, friends)),
+    [run, friends],
   );
 
   const finished = run?.player.status === "finished";
   const showPlacesHint =
     mode === "meeting" && finished === true && shownResult !== null && !active.stale;
   const pointLabel = useMemo(
-    () => (mode !== "route" && finished && shownResult ? selectedPointLabel(shownResult.meeting) : null),
-    [mode, finished, shownResult],
+    () => (finished && shownResult ? selectedPointLabel(shownResult.meeting) : null),
+    [finished, shownResult],
   );
 
   // On phones, bring the sheet to half once per run when its result appears, so the route draw-on is visible.
@@ -505,49 +440,29 @@ export default function App() {
 
   // Dismiss the undo toast for the tab that is showing it.
   useEffect(() => {
-    if (lastRemoved === null || (mode !== "meeting" && mode !== "fixed")) return;
+    if (lastRemoved === null) return;
     const tab = mode;
     const timer = window.setTimeout(() => dispatch({ type: "dismissUndo", tab }), 8000);
     return () => window.clearTimeout(timer);
   }, [lastRemoved, mode]);
 
-  const canRecalculate = isRoute
-    ? toRouteRequest(endpoints) !== null
-    : isFixed
-      ? toFixedSolveRequest(friends, destination) !== null
-      : !tooFew;
+  const canRecalculate = isFixed ? toFixedSolveRequest(friends, destination) !== null : !tooFew;
 
   const onRecalculate = () => {
-    if (isRoute) return onRoute();
     if (isFixed) return onFixedSolve();
     return onSolve();
   };
 
-  const pendingLabel =
-    mode === "meeting"
-      ? "在這裡加人"
-      : mode === "fixed"
-        ? destination !== null
-          ? "在這裡加人"
-          : "放目的地"
-        : endpoints.source === null
-          ? "放起點"
-          : endpoints.target === null
-            ? "放終點"
-            : "改放終點";
+  const pendingLabel = mode === "meeting" || destination !== null ? "在這裡加人" : "放目的地";
 
   const summary =
-    finished && isRoute && routeResult
-      ? `路線 ${formatKm(routeResult.distance_m)}`
-      : finished && isFixed && shownResult
-        ? fixedSummary(shownResult)
-        : finished && !isRoute && shownResult
-          ? `集合點：${meetingTitle(shownResult)} · 總距離 ${formatKm(shownResult.total_distance_m)}`
-          : isRoute
-            ? "A→B 路線"
-            : isFixed
-              ? `到指定地點 · ${friends.length} 人`
-              : `找集合點 · ${friends.length} 位朋友`;
+    finished && isFixed && shownResult
+      ? fixedSummary(shownResult)
+      : finished && shownResult
+        ? `集合點：${meetingTitle(shownResult)} · 總距離 ${formatKm(shownResult.total_distance_m)}`
+        : isFixed
+          ? `到指定地點 · ${friends.length} 人`
+          : `找集合點 · ${friends.length} 位朋友`;
 
   const compareText = session.meeting.previous
     ? `改用「${objectiveLabel(session.meeting.previous.objective)}」時：總距離 ${formatKm(session.meeting.previous.total_distance_m)}，最遠那位 ${formatKm(session.meeting.previous.max_distance_m)}`
@@ -564,8 +479,6 @@ export default function App() {
     getViewbox: () => viewboxRef.current?.() ?? null,
     points: {
       hasDestination: destination !== null,
-      hasSource: endpoints.source !== null,
-      hasTarget: endpoints.target !== null,
       friendCount: friends.length,
     },
     stale: active.stale,
@@ -574,9 +487,7 @@ export default function App() {
     onRecalculate,
     run,
     shownResult,
-    routeResult,
     finished,
-    isRoute,
     isFixed,
     objective,
     onObjective,
@@ -588,24 +499,19 @@ export default function App() {
     warnings,
     notice,
     undo:
-      lastRemoved !== null && (mode === "meeting" || mode === "fixed")
+      lastRemoved !== null
         ? { name: lastRemoved.friend.name || "這位", onUndo: () => dispatch({ type: "undoRemove", tab: mode }) }
         : null,
     summaryLine,
     error,
     destination,
     onResetDestination,
-    endpoints,
-    onClearEndpoints,
-    onSwap: () => dispatch({ type: "swapEndpoints" }),
     speed,
     onSpeed,
     canSolve: !tooFew,
     onSolve: () => void onSolve(),
     canFixed: toFixedSolveRequest(friends, destination) !== null,
     onFixedSolve: () => void onFixedSolve(),
-    canRoute: toRouteRequest(endpoints) !== null,
-    onRoute: () => void onRoute(),
     showOneMoreHint: mode === "meeting" && friends.length === 1,
     onSkipToEnd: () => resultRef.current?.scrollIntoView({ block: "start", behavior: scrollBehavior() }),
     drawingRoutes,
@@ -620,11 +526,11 @@ export default function App() {
   return (
     <div className="app">
       <MapView
-        markers={isRoute ? routeMarkers : isFixed ? fixedMarkers : friends}
+        markers={isFixed ? fixedMarkers : friends}
         run={run}
         onMapClick={onMapClick}
-        onMoveMarker={isRoute ? onMoveEndpoint : isFixed ? onFixedMove : onMoveFriend}
-        lockedFriendIds={isRoute || isFixed ? undefined : lockedFriendIds}
+        onMoveMarker={isFixed ? onFixedMove : onMoveFriend}
+        lockedFriendIds={isFixed ? undefined : lockedFriendIds}
         onOffIsland={() => setOffIsland(true)}
         fitPadding={fitPadding(isPhone, sheetSize, window.innerHeight, inspectorOpen)}
         layersHost={isPhone ? layersHost : null}
