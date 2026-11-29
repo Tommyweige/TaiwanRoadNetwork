@@ -30,6 +30,7 @@ import {
   routeToSolveView,
   toRouteRequest,
 } from "./components/route";
+import type { SearchTarget } from "./components/search";
 import { initialSession, sessionReducer, type Mode } from "./components/session";
 import DesktopChrome from "./chrome/DesktopChrome";
 import PhoneChrome from "./chrome/PhoneChrome";
@@ -213,7 +214,7 @@ export default function App() {
 
   // A search pick is named and applied immediately. Map clicks stay unnamed and wait for confirmation.
   // A pick within 2 km of a road is moved onto that road; any snap error places the original point.
-  const onSearchPick = async (lng: number, lat: number, name: string) => {
+  const onSearchPick = async (lng: number, lat: number, name: string, target: SearchTarget) => {
     const pickMode = mode;
     let r: SnapCheckResult | null = null;
     try {
@@ -224,9 +225,12 @@ export default function App() {
     }
     if (modeRef.current !== pickMode) return;
     const p = searchPlacement(lng, lat, r ?? null);
-    if (pickMode === "route") dispatch({ type: "placeEndpoint", lng: p.lng, lat: p.lat, name, direct: true });
-    else if (pickMode === "fixed") onFixedMapClick(p.lng, p.lat, name, true);
-    else onAddFriend(p.lng, p.lat, name, true);
+    if (target === "friend") onAddFriend(p.lng, p.lat, name, true);
+    else if (target === "destination" || target === "person") {
+      dispatch({ type: "fixedClick", lng: p.lng, lat: p.lat, name, direct: true, as: target });
+    } else {
+      dispatch({ type: "placeEndpoint", lng: p.lng, lat: p.lat, name, direct: true, end: target });
+    }
     setCamera((prev) => ({ event: "search-pick", seq: (prev?.seq ?? 0) + 1 }));
     setSearchNote(p.message);
   };

@@ -46,6 +46,17 @@ export function replaceTarget(e: Endpoints, lng: number, lat: number, name?: str
   return { ...e, target: pointAt(lng, lat, name) };
 }
 
+/** Set one end, replacing it when that end is already set. The other end is left as it was. */
+export function setEndpoint(
+  e: Endpoints,
+  end: "source" | "target",
+  lng: number,
+  lat: number,
+  name?: string,
+): Endpoints {
+  return { ...e, [end]: pointAt(lng, lat, name) };
+}
+
 /** Exchange start and end. Each point keeps the name it already has. */
 export function swapEndpoints(e: Endpoints): Endpoints {
   return { source: e.target, target: e.source };
