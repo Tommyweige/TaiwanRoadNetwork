@@ -204,3 +204,51 @@ def test_apply_and_snapping_mutate_nothing(graph):
     assert region.adjacency() == adj_before
     assert graph.edges.drop(columns="way_ids").equals(edges_before.drop(columns="way_ids"))
     assert len(graph.edges) == len(edges_before)
+
+
+def _reference_nearest(graph, region, lon, lat, max_snap_m):
+    """The per-edge loop ``_nearest_edge`` used before it was vectorised (the oracle)."""
+    from app.graph.snap import _TO_TM2, _geodesic, _Lines
+    from app.graph.store import buffer_degrees
+    from shapely.geometry import Point
+
+    lines = _Lines(graph)
+    pt = Point(*_TO_TM2.transform(lon, lat))
+    radius = max(float(max_snap_m), 1.0)
+    rb = region.bbox
+    while True:
+        _, dlat = buffer_degrees(radius, 0.0)
+        dlon, _ = buffer_degrees(radius, min(abs(lat) + dlat, 89.0))
+        box = (lon - dlon, lat - dlat, lon + dlon, lat + dlat)
+        import shapely
+
+        idx = graph.tree.query(shapely.box(*box))
+        best = None
+        for eid in sorted(int(i) for i in idx if region.edge_mask[i]):
+            line = lines[eid]
+            along = float(line.tm.project(pt))
+            qlon, qlat = line.lonlat_at(along)
+            d = _geodesic(lon, lat, qlon, qlat)
+            if best is None or d < best[1]:
+                best = (eid, d, along, (qlon, qlat))
+        if best is not None and best[1] <= radius:
+            return best
+        if best is not None:
+            radius = best[1] * 1.01 + 1.0
+            continue
+        if box[0] <= rb[0] and box[1] <= rb[1] and box[2] >= rb[2] and box[3] >= rb[3]:
+            return None
+        radius *= 4.0
+
+
+def test_vectorised_nearest_edge_matches_the_per_edge_loop(graph):
+    from app.graph.snap import _Lines, _nearest_edge
+
+    rng = np.random.default_rng(7)
+    region = graph.region(120.99, 24.99, 121.01, 25.02, buffer_m=0)
+    points = [(121.000 + 0.002 * x, 25.000 + 0.01 * y) for x in (0, 0.5, 1) for y in (0, 0.5, 1)]
+    points += [tuple(p) for p in rng.uniform((120.995, 24.995), (121.007, 25.015), (200, 2))]
+    for lon, lat in points:
+        for max_m in (5.0, 300.0, 2000.0):
+            got = _nearest_edge(graph, region, _Lines(graph), lon, lat, max_m)
+            assert got == _reference_nearest(graph, region, lon, lat, max_m)

@@ -822,6 +822,18 @@ def test_rename_and_recolour_reuse_the_run_without_resolving(counting_service):
     assert svc.playback(first["run_id"])["friends"][0]["color"] == "#123456"
 
 
+def test_recolour_refreshes_the_prebuilt_gzipped_playback(cache):
+    import gzip
+
+    svc = PlaygroundService(cache[0])
+    first = svc.solve(THREE)
+    _, meta = decode_bundle(gzip.decompress(svc.gzipped_bundle(first["run_id"], "playback.bin")))
+    assert meta["friends"][0]["color"] == "#4285F4"
+    svc.solve([dict(THREE[0], color="#123456"), *THREE[1:]])
+    _, meta = decode_bundle(gzip.decompress(svc.gzipped_bundle(first["run_id"], "playback.bin")))
+    assert meta["friends"][0]["color"] == "#123456"
+
+
 def test_rename_over_http_keeps_run_id_and_moving_a_friend_does_not(client):
     first = client.post("/api/meeting/solve", json=_request(THREE)).json()
     renamed = [dict(THREE[0], name="阿明"), *THREE[1:]]
@@ -840,7 +852,10 @@ def test_run_cache_keeps_only_encoded_bundles(cache):
     roads, playback = svc.roads(run_id), svc.playback(run_id)
     svc.roads_bundle(run_id)
     svc.playback_bundle(run_id)
-    assert set(svc._runs[run_id]._cache) == {"roads.bin", "playback.bin"}
+    # The gzipped ones may already be there: they are prebuilt in the background.
+    cached = set(svc._runs[run_id]._cache)
+    assert {"roads.bin", "playback.bin"} <= cached
+    assert cached <= {"roads.bin", "playback.bin", "roads.bin.gz", "playback.bin.gz"}
     assert json.dumps(svc.roads(run_id)) == json.dumps(roads)
     assert json.dumps(svc.playback(run_id)) == json.dumps(playback)
     assert svc.roads_bundle(run_id) is svc.roads_bundle(run_id)
