@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { TAIWAN_ISLAND, islandMinZoom, onTaiwanIsland, viewportWithinIsland } from "./island";
+import { TAIWAN_ISLAND, islandFits, islandMinZoom, islandViewBounds, onTaiwanIsland } from "./island";
 
 /** Shoreline extremes of Taiwan island, which stay selectable. */
 const ON_ISLAND: Array<[string, number, number]> = [
@@ -46,25 +46,28 @@ describe("islandMinZoom", () => {
   it("is absent until the map has a size", () => {
     expect(islandMinZoom(0, 768)).toBeNull();
     expect(islandMinZoom(1024, 0)).toBeNull();
+    expect(islandViewBounds(0, 768)).toBeNull();
   });
 
-  it("is the furthest zoom-out that still keeps the viewport inside the island", () => {
-    const zoom = islandMinZoom(1024, 768);
+  it.each([
+    ["desktop", 1024, 768],
+    ["wide", 1600, 400],
+    ["tall", 400, 1200],
+    ["phone", 390, 844],
+  ])("fits the whole island in a %s viewport and crops it when zoomed further in", (_name, width, height) => {
+    const zoom = islandMinZoom(width, height);
     expect(zoom).not.toBeNull();
     if (zoom === null) return;
-    expect(viewportWithinIsland(zoom, 1024, 768)).toBe(true);
-    expect(viewportWithinIsland(zoom - 0.05, 1024, 768)).toBe(false);
-  });
+    expect(islandFits(zoom, width, height)).toBe(true);
+    expect(islandFits(zoom + 0.05, width, height)).toBe(false);
 
-  it("follows the wider axis on a short map and the taller axis on a narrow map", () => {
-    const wide = islandMinZoom(1600, 400);
-    const tall = islandMinZoom(400, 1200);
-    expect(wide).not.toBeNull();
-    expect(tall).not.toBeNull();
-    if (wide === null || tall === null) return;
-    expect(viewportWithinIsland(wide, 1600, 400)).toBe(true);
-    expect(viewportWithinIsland(wide - 0.05, 1600, 400)).toBe(false);
-    expect(viewportWithinIsland(tall, 400, 1200)).toBe(true);
-    expect(viewportWithinIsland(tall - 0.05, 400, 1200)).toBe(false);
+    const bounds = islandViewBounds(width, height);
+    expect(bounds).not.toBeNull();
+    if (bounds === null) return;
+    const [[west, south], [east, north]] = bounds;
+    expect(west).toBeLessThan(TAIWAN_ISLAND.minLng);
+    expect(south).toBeLessThan(TAIWAN_ISLAND.minLat);
+    expect(east).toBeGreaterThan(TAIWAN_ISLAND.maxLng);
+    expect(north).toBeGreaterThan(TAIWAN_ISLAND.maxLat);
   });
 });

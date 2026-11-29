@@ -44,7 +44,7 @@ import {
   METRO_STATION_SOURCE_ID,
 } from "./metro";
 import "./mapLayers.css";
-import { TAIWAN_ISLAND, islandMinZoom } from "./island";
+import { TAIWAN_ISLAND, islandMinZoom, islandViewBounds } from "./island";
 import { BASE_STYLE_URL, TAIWAN_CENTER, TAIWAN_ZOOM } from "./style";
 
 export interface MapRun {
@@ -335,15 +335,13 @@ export default function MapView({
     if (!container.current) return;
     ignoreCloseRef.current = false;
     let alive = true;
+    const initialView = islandViewBounds(container.current.clientWidth, container.current.clientHeight);
     const map = new maplibregl.Map({
       container: container.current,
       style: BASE_STYLE_URL,
       center: TAIWAN_CENTER,
       zoom: TAIWAN_ZOOM,
-      maxBounds: [
-        [TAIWAN_ISLAND.minLng, TAIWAN_ISLAND.minLat],
-        [TAIWAN_ISLAND.maxLng, TAIWAN_ISLAND.maxLat],
-      ],
+      ...(initialView ? { maxBounds: initialView } : {}),
       attributionControl: false,
     });
     map.on("style.load", () => {
@@ -361,7 +359,9 @@ export default function MapView({
     const applyIslandZoom = () => {
       const box = map.getContainer();
       const zoom = islandMinZoom(box.clientWidth, box.clientHeight);
-      if (zoom !== null) {
+      const view = islandViewBounds(box.clientWidth, box.clientHeight);
+      if (zoom !== null && view) {
+        map.setMaxBounds(view);
         map.setMinZoom(zoom);
         if (map.getZoom() < zoom) map.setZoom(zoom);
       }
