@@ -13,12 +13,21 @@ describe("runErrorMessage", () => {
     expect(runErrorMessage(new ApiError("路網資料尚未載入"))).toBe("路網資料尚未載入");
   });
 
-  it("hides a plain Error's text behind the fixed Chinese message", () => {
-    expect(runErrorMessage(new Error("bad magic"))).toBe(UNEXPECTED_MESSAGE);
+  it("shows a plain Error's text after the fixed Chinese message", () => {
+    expect(runErrorMessage(new Error("bad magic"))).toBe(`${UNEXPECTED_MESSAGE}（Error: bad magic）`);
   });
 
-  it("hides a TypeError behind the fixed Chinese message", () => {
-    expect(runErrorMessage(new TypeError("x is undefined"))).toBe(UNEXPECTED_MESSAGE);
+  it("shows the real DataCloneError instead of the network message", () => {
+    const e = new DOMException("ArrayBuffer at index 3 is a duplicate", "DataCloneError");
+    const msg = runErrorMessage(e);
+    expect(msg).toContain("DataCloneError: ArrayBuffer at index 3 is a duplicate");
+    expect(msg).not.toContain(NETWORK_MESSAGE);
+  });
+
+  it("shows a TypeError's text after the fixed Chinese message", () => {
+    expect(runErrorMessage(new TypeError("x is undefined"))).toBe(
+      `${UNEXPECTED_MESSAGE}（TypeError: x is undefined）`,
+    );
   });
 
   it("uses the fixed Chinese message for non-Error values", () => {
@@ -27,7 +36,8 @@ describe("runErrorMessage", () => {
   });
 
   it("has the fixed Chinese text", () => {
-    expect(UNEXPECTED_MESSAGE).toBe("現在連不上，請稍等一下再按一次");
+    expect(UNEXPECTED_MESSAGE).toBe("畫面處理時發生錯誤，請重新整理頁面後再試一次");
+    expect(UNEXPECTED_MESSAGE).not.toBe(NETWORK_MESSAGE);
   });
 });
 
