@@ -23,13 +23,13 @@ export default function DesktopChrome({
         role="toolbar"
         aria-label="工具列"
       >
-        <ModeSegments model={model} />
-        <SearchBlock model={model} />
         {!open && (
           <button type="button" className="chrome-panel-toggle" aria-expanded={false} onClick={onToggle}>
             展開控制面板
           </button>
         )}
+        <ModeSegments model={model} />
+        <SearchBlock model={model} />
       </div>
       {open ? (
         <aside id="desktop-inspector" className="chrome-inspector chrome-glass chrome-glass--readable" aria-label="控制面板">
