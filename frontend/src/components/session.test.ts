@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { meetingCheckPoints, toChecks, type Checks } from "./checks";
 import { DESTINATION_ID } from "./destination";
 import type { Friend } from "./friends";
-import { ROOM_OWN_PIN_MESSAGE, initialSession, sessionReducer, type Mode, type Session } from "./session";
+import { initialSession, sessionReducer, type Mode, type Session } from "./session";
 import type { SnapCheckResult } from "../types/api";
 
 /** Stand-in for MapRun. The reducer never reads it. */
