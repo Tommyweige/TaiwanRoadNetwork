@@ -4,6 +4,7 @@ import { destinationName } from "../components/destination";
 import type { SheetAction, SheetSize } from "../components/sheet";
 import { resultSummary } from "./resultSummary";
 import type { ChromeModel } from "./model";
+import { ShopCategories } from "../components/SolveControls";
 import { AlgoBlock, Footnote, ModeBody, PlaybackBlock, ResultBlock, RoomBlock, SearchBlock, StaleBar } from "./sections";
 import "./chrome.css";
 
@@ -154,33 +155,41 @@ function canSend(model: ChromeModel): boolean {
 }
 
 function TabBar({ model }: { model: ChromeModel }) {
+  const showCategories = !model.isFixed && model.friends.length >= 1;
   return (
     <div className="chrome-tabbar chrome-glass chrome-glass--thin">
-      <div className="chrome-tabs" role="tablist" aria-label="模式">
-        {TABS.map((tab) => (
-          <button
-            key={tab.value}
-            type="button"
-            role="tab"
-            aria-selected={model.mode === tab.value}
-            className={model.mode === tab.value ? "is-selected" : undefined}
-            onClick={() => model.onMode(tab.value)}
-          >
-            <tab.Icon size={20} aria-hidden />
-            <span>{tab.label}</span>
-          </button>
-        ))}
+      {showCategories && (
+        <div className="chrome-tabbar__categories">
+          <ShopCategories categories={model.categories} onToggleCategory={model.onToggleCategory} />
+        </div>
+      )}
+      <div className="chrome-tabbar__row">
+        <div className="chrome-tabs" role="tablist" aria-label="模式">
+          {TABS.map((tab) => (
+            <button
+              key={tab.value}
+              type="button"
+              role="tab"
+              aria-selected={model.mode === tab.value}
+              className={model.mode === tab.value ? "is-selected" : undefined}
+              onClick={() => model.onMode(tab.value)}
+            >
+              <tab.Icon size={20} aria-hidden />
+              <span>{tab.label}</span>
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          className="chrome-send"
+          aria-label="送出"
+          title="送出"
+          disabled={!canSend(model)}
+          onClick={() => (model.isFixed ? model.onFixedSolve() : model.onSolve())}
+        >
+          <Send size={20} aria-hidden />
+        </button>
       </div>
-      <button
-        type="button"
-        className="chrome-send"
-        aria-label="送出"
-        title="送出"
-        disabled={!canSend(model)}
-        onClick={() => (model.isFixed ? model.onFixedSolve() : model.onSolve())}
-      >
-        <Send size={20} aria-hidden />
-      </button>
     </div>
   );
 }

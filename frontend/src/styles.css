@@ -455,6 +455,12 @@ input {
 }
 
 /* Shop kinds, then the ranked list. Shops are not drawn on the map. */
+.solve-wait progress {
+  width: 100%;
+  height: 6px;
+  margin: 6px 0;
+}
+
 .shop-categories {
   display: flex;
   flex-wrap: wrap;

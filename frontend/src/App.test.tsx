@@ -79,9 +79,9 @@ vi.mock("./map/MapView", () => ({
   },
 }));
 
-// App imports prepareRun from here; the real module pulls in deck.gl.
-vi.mock("./map/layers", () => ({
-  prepareRun: () => ({
+// App prepares runs off-thread in production; tests use a stub.
+vi.mock("./map/prepareRunClient", () => ({
+  prepareRunAsync: async () => ({
     roads: { length: 0, startIndices: new Uint32Array(), attributes: {} },
     friends: [],
   }),
@@ -1081,7 +1081,10 @@ describe("App", () => {
     render(<App />);
     await finishMeeting(user);
 
-    expect(fakeApi.solve).toHaveBeenCalledWith(expect.objectContaining({ categories: ["restaurant"] }));
+    expect(fakeApi.solve).toHaveBeenCalledWith(
+      expect.objectContaining({ categories: ["restaurant"] }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
     const list = screen.getByRole("list", { name: "公平的店" });
     const rows = within(list).getAllByRole("button");
     expect(rows[0]?.textContent).toContain("紅鍋");

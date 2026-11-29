@@ -353,7 +353,7 @@ describe("additive blending", () => {
   // With source factor ONE, alpha and layer opacity are ignored: hidden or translucent glows still add full colour.
   it("weights every additive layer by source alpha so opacity is respected", () => {
     const all = layers(true, 1);
-    for (const id of ["frontier-a", "frontier-b", "meeting-glow"]) {
+    for (const id of ["frontier-a", "frontier-b"]) {
       expect(props(all, id).parameters).toMatchObject({
         blend: true,
         blendColorOperation: "add",

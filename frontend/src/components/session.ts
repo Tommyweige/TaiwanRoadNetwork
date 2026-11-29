@@ -88,6 +88,7 @@ export type SessionAction<R> =
   | { type: "runSettled"; tab: Mode; token: number }
   | { type: "checkStarted"; tab: Mode; token: number }
   | { type: "checkDone"; tab: Mode; token: number; checks: Checks }
+  | { type: "patchChecks"; tab: Mode; checks: Checks }
   | { type: "roomEntered"; code: string; selfId: string; friends: Friend[] }
   | { type: "roomFriends"; friends: Friend[] }
   | { type: "roomLeft" };
@@ -232,8 +233,15 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
 
     case "addFriend": {
       if (s.room.selfId !== null) {
-        if (s.meeting.notice === ROOM_OWN_PIN_MESSAGE) return s;
-        return { ...s, meeting: { ...s.meeting, notice: ROOM_OWN_PIN_MESSAGE } };
+        const selfId = s.room.selfId;
+        if (!s.meeting.friends.some((friend) => friend.id === selfId)) return s;
+        return {
+          ...s,
+          meeting: editMeeting(s.meeting, {
+            friends: moveFriend(s.meeting.friends, selfId, a.lng, a.lat),
+            notice: null,
+          }),
+        };
       }
       if (a.direct !== true) {
         const held = holdClick(s, "meeting", a.lng, a.lat);
@@ -432,6 +440,18 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
 
     case "checkDone": {
       if (s[a.tab].checkToken !== a.token) return s;
+      const merged: Checks = { ...s[a.tab].checks, ...a.checks };
+      const live = pointIds(s, a.tab);
+      const checks: Checks = {};
+      for (const id of Object.keys(merged)) {
+        if (!live.has(id)) continue;
+        const point = merged[id];
+        if (point !== undefined) checks[id] = point;
+      }
+      return patch(s, a.tab, { checks });
+    }
+
+    case "patchChecks": {
       const merged: Checks = { ...s[a.tab].checks, ...a.checks };
       const live = pointIds(s, a.tab);
       const checks: Checks = {};

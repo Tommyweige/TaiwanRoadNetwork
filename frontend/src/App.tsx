@@ -7,7 +7,6 @@ import {
   fixedCheckPoints,
   meetingCheckPoints,
   pointWarnings,
-  searchPlacement,
   toChecks,
   warningSummary,
 } from "./components/checks";
@@ -32,12 +31,14 @@ import DesktopChrome from "./chrome/DesktopChrome";
 import PhoneChrome from "./chrome/PhoneChrome";
 import { fitPadding } from "./chrome/fitPadding";
 import { graphStatusText, type ChromeModel } from "./chrome/model";
-import { prepareRun } from "./map/layers";
+import { prepareRunAsync } from "./map/prepareRunClient";
+import { placementChecks, placementFromSnap } from "./components/placement";
+import { SOLVE_TIMEOUT_MS, solveProgressLabel, type SolvePhase } from "./components/solveProgress";
 import MapView, { type CameraRequest, type MapRun } from "./map/MapView";
 import { scrollBehavior } from "./map/motion";
 import { selectedPointLabel } from "./map/pointLabel";
 import { meetingTitle } from "./map/routeGeometry";
-import type { GraphStatus, MetroRoute, Objective, SnapCheckResult, SolveOk, ViewBox } from "./types/api";
+import type { GraphStatus, MetroRoute, Objective, SolveOk, ViewBox } from "./types/api";
 import "./styles.css";
 
 function objectiveLabel(objective: Objective): string {
@@ -84,6 +85,10 @@ export default function App() {
   const [camera, setCamera] = useState<CameraRequest | null>(null);
   const [drawingRoutes, setDrawingRoutes] = useState(false);
   const [waitSeconds, setWaitSeconds] = useState(0);
+  const [solvePhase, setSolvePhase] = useState<SolvePhase>("idle");
+  const [prepareProgress, setPrepareProgress] = useState<number | null>(null);
+  const [showSolveRetry, setShowSolveRetry] = useState(false);
+  const solveAbortRef = useRef<AbortController | null>(null);
   /** Note when a search pick was moved onto a nearby road. */
   const [searchNote, setSearchNote] = useState<string | null>(null);
   const [offIsland, setOffIsland] = useState(false);
@@ -123,7 +128,7 @@ export default function App() {
   const error = active.error;
   const solving = active.solving;
   useEffect(() => {
-    if (!solving) {
+    if (solvePhase !== "computing") {
       setWaitSeconds(0);
       return;
     }
@@ -132,12 +137,8 @@ export default function App() {
       setWaitSeconds(Math.floor((performance.now() - started) / 1000));
     }, 1000);
     return () => window.clearInterval(id);
-  }, [solving]);
-  const waitMessage = !solving
-    ? null
-    : waitSeconds >= 1
-      ? `正在計算最短路徑…已等待 ${waitSeconds} 秒`
-      : "正在計算最短路徑…";
+  }, [solvePhase]);
+  const waitMessage = solveProgressLabel(solvePhase, waitSeconds, prepareProgress);
   const run = active.run;
   const lastRemoved = mode === "meeting" ? session.meeting.lastRemoved : session.fixed.lastRemoved;
 
@@ -178,6 +179,28 @@ export default function App() {
   };
 
   const moveIfSelf = roomApi.moveIfSelf;
+  const mergePlacementCheck = useCallback(
+    (tab: Mode, id: string, lng: number, lat: number, result: import("./types/api").SnapCheckResult | null) => {
+      const checks = placementChecks(id, lng, lat, result);
+      if (Object.keys(checks).length > 0) dispatch({ type: "patchChecks", tab, checks });
+    },
+    [],
+  );
+
+  const snapPlace = useCallback(async (id: string, lng: number, lat: number) => {
+    try {
+      const [result] = await (await getApi()).snapCheck([{ id, lng, lat }]);
+      const placed = placementFromSnap(lng, lat, result ?? null);
+      return {
+        ...placed,
+        result: result !== undefined ? { ...result, id } : null,
+      };
+    } catch (e) {
+      if (!(e instanceof ApiError)) console.error(e);
+      return placementFromSnap(lng, lat, null);
+    }
+  }, []);
+
   const onMoveFriend = useCallback(
     (id: string, lng: number, lat: number) => {
       if (!onTaiwanIsland(lng, lat)) {
@@ -189,6 +212,25 @@ export default function App() {
       moveIfSelf(id, lng, lat);
     },
     [moveIfSelf],
+  );
+
+  const onPlaceFriend = useCallback(
+    async (id: string, lng: number, lat: number) => {
+      if (!onTaiwanIsland(lng, lat)) {
+        setOffIsland(true);
+        return;
+      }
+      setOffIsland(false);
+      const placed = await snapPlace(id, lng, lat);
+      if (!onTaiwanIsland(placed.lng, placed.lat)) {
+        setOffIsland(true);
+        return;
+      }
+      dispatch({ type: "moveFriend", id, lng: placed.lng, lat: placed.lat });
+      mergePlacementCheck("meeting", id, placed.lng, placed.lat, placed.result);
+      moveIfSelf(id, placed.lng, placed.lat);
+    },
+    [mergePlacementCheck, moveIfSelf, snapPlace],
   );
 
   // First click places the destination; later clicks add a friend. `name` only names that friend.
@@ -204,6 +246,24 @@ export default function App() {
     setOffIsland(false);
     dispatch({ type: "moveFixed", id, lng, lat });
   }, []);
+
+  const onPlaceFixed = useCallback(
+    async (id: string, lng: number, lat: number) => {
+      if (!onTaiwanIsland(lng, lat)) {
+        setOffIsland(true);
+        return;
+      }
+      setOffIsland(false);
+      const placed = await snapPlace(id, lng, lat);
+      if (!onTaiwanIsland(placed.lng, placed.lat)) {
+        setOffIsland(true);
+        return;
+      }
+      dispatch({ type: "moveFixed", id, lng: placed.lng, lat: placed.lat });
+      mergePlacementCheck("fixed", id, placed.lng, placed.lat, placed.result);
+    },
+    [mergePlacementCheck, snapPlace],
+  );
 
   const onResetDestination = () => {
     dispatch({ type: "resetDestination" });
@@ -264,13 +324,22 @@ export default function App() {
   // A search pick is named and applied immediately. Map clicks stay unnamed and wait for confirmation.
   // A pick within 2 km of a road is moved onto that road; any snap error places the original point.
   const onMapClick = (lng: number, lat: number) => {
-    if (!onTaiwanIsland(lng, lat)) {
-      setOffIsland(true);
-      return;
-    }
-    setOffIsland(false);
-    if (mode === "fixed") onFixedMapClick(lng, lat);
-    else onAddFriend(lng, lat);
+    void (async () => {
+      if (!onTaiwanIsland(lng, lat)) {
+        setOffIsland(true);
+        return;
+      }
+      setOffIsland(false);
+      const placed = await snapPlace("map", lng, lat);
+      if (!onTaiwanIsland(placed.lng, placed.lat)) {
+        setOffIsland(true);
+        return;
+      }
+      const tab = modeRef.current;
+      if (tab === "fixed") onFixedMapClick(placed.lng, placed.lat, undefined, true);
+      else onAddFriend(placed.lng, placed.lat, undefined, sessionRef.current[tab].run !== null ? undefined : true);
+      if (tab === "meeting") setSearchNote(placed.message);
+    })();
   };
 
   const onSearchPick = async (lng: number, lat: number, name: string, target: SearchTarget) => {
@@ -279,24 +348,17 @@ export default function App() {
       return;
     }
     const pickMode = mode;
-    let r: SnapCheckResult | null = null;
-    try {
-      const [result] = await (await getApi()).snapCheck([{ id: "search", lng, lat }]);
-      r = result ?? null;
-    } catch (e) {
-      if (!(e instanceof ApiError)) console.error(e);
-    }
+    const placed = await snapPlace("search", lng, lat);
     if (modeRef.current !== pickMode) return;
-    const p = searchPlacement(lng, lat, r ?? null);
-    if (!onTaiwanIsland(p.lng, p.lat)) {
+    if (!onTaiwanIsland(placed.lng, placed.lat)) {
       setOffIsland(true);
       return;
     }
     setOffIsland(false);
-    if (target === "friend") onAddFriend(p.lng, p.lat, name, true);
-    else dispatch({ type: "fixedClick", lng: p.lng, lat: p.lat, name, direct: true, as: target });
+    if (target === "friend") onAddFriend(placed.lng, placed.lat, name, true);
+    else dispatch({ type: "fixedClick", lng: placed.lng, lat: placed.lat, name, direct: true, as: target });
     setCamera((prev) => ({ event: "search-pick", seq: (prev?.seq ?? 0) + 1 }));
-    setSearchNote(p.message);
+    setSearchNote(placed.message);
   };
 
   // Renaming keeps the current run (and any solve in flight); its names are overlaid below.
@@ -336,17 +398,20 @@ export default function App() {
     endLabel?: string,
   ): Promise<void> => {
     if (sessionRef.current[tab].token !== token) return;
+    setSolvePhase("loading");
+  setPrepareProgress(null);
     const [roads, playback] = await Promise.all([api.roads(result.run_id), api.playback(result.run_id)]);
     if (sessionRef.current[tab].token !== token) return;
+    setSolvePhase("preparing");
+    const prepared = await prepareRunAsync(roads, playback, result.region_bbox, setPrepareProgress);
+    if (sessionRef.current[tab].token !== token) return;
     const player = new Player(playback, durationMsRef.current);
-    // Start the search now. The camera is already moving from compute-started, and
-    // the route draws on the frame the trace finishes. 看結果 is what skips ahead.
     player.play(performance.now());
     dispatch({
       type: "runSucceeded",
       tab,
       token,
-      run: { result, prepared: prepareRun(roads, playback, result.region_bbox), player, endLabel },
+      run: { result, prepared, player, endLabel },
     });
   };
 
@@ -356,18 +421,29 @@ export default function App() {
     dispatch({ type: "runFailed", tab, token, error: runErrorMessage(e) });
   };
 
+  const solveCancelledRef = useRef(false);
+
   const onSolve = async (objectiveOverride?: Objective) => {
     const tab = "meeting" as const;
     const meeting = sessionRef.current.meeting;
     if (meeting.categories.length === 0 || meeting.friends.length < 2) return;
+    setShowSolveRetry(false);
+    solveCancelledRef.current = false;
+    setSolvePhase("computing");
     const token = beginRun(tab);
+    const controller = new AbortController();
+    solveAbortRef.current = controller;
+    const timeout = window.setTimeout(() => controller.abort(), SOLVE_TIMEOUT_MS);
     try {
       const api = await getApi();
-      const res = await api.solve({
-        friends: toFriendInputs(meeting.friends),
-        objective: objectiveOverride ?? meeting.objective,
-        categories: meeting.categories,
-      });
+      const res = await api.solve(
+        {
+          friends: toFriendInputs(meeting.friends),
+          objective: objectiveOverride ?? meeting.objective,
+          categories: meeting.categories,
+        },
+        { signal: controller.signal },
+      );
       if (sessionRef.current[tab].token !== token) return;
       if (res.status !== "ok") {
         dispatch({ type: "runFailed", tab, token, error: solveFailureMessage(res) });
@@ -375,8 +451,25 @@ export default function App() {
       }
       await startRun(api, tab, token, res);
     } catch (e) {
+      if (sessionRef.current[tab].token !== token) return;
+      if (e instanceof DOMException && e.name === "AbortError") {
+        if (!solveCancelledRef.current) {
+          dispatch({
+            type: "runFailed",
+            tab,
+            token,
+            error: `計算超過 ${SOLVE_TIMEOUT_MS / 1000} 秒，請稍後再試`,
+          });
+          setShowSolveRetry(true);
+        }
+        return;
+      }
       onRunError(tab, token, e);
     } finally {
+      window.clearTimeout(timeout);
+      solveAbortRef.current = null;
+      setSolvePhase("idle");
+      setPrepareProgress(null);
       dispatch({ type: "runSettled", tab, token });
     }
   };
@@ -402,10 +495,16 @@ export default function App() {
     const tab = "fixed" as const;
     const req = toFixedSolveRequest(session.fixed.friends, session.fixed.destination);
     if (req === null) return;
+    setShowSolveRetry(false);
+    solveCancelledRef.current = false;
+    setSolvePhase("computing");
     const token = beginRun(tab);
+    const controller = new AbortController();
+    solveAbortRef.current = controller;
+    const timeout = window.setTimeout(() => controller.abort(), SOLVE_TIMEOUT_MS);
     try {
       const api = await getApi();
-      const res = await api.solve(req);
+      const res = await api.solve(req, { signal: controller.signal });
       if (sessionRef.current[tab].token !== token) return;
       if (res.status !== "ok") {
         dispatch({ type: "runFailed", tab, token, error: solveFailureMessage(res) });
@@ -413,10 +512,43 @@ export default function App() {
       }
       await startRun(api, tab, token, res, destinationName(session.fixed.destination));
     } catch (e) {
+      if (sessionRef.current[tab].token !== token) return;
+      if (e instanceof DOMException && e.name === "AbortError") {
+        if (!solveCancelledRef.current) {
+          dispatch({
+            type: "runFailed",
+            tab,
+            token,
+            error: `計算超過 ${SOLVE_TIMEOUT_MS / 1000} 秒，請稍後再試`,
+          });
+          setShowSolveRetry(true);
+        }
+        return;
+      }
       onRunError(tab, token, e);
     } finally {
+      window.clearTimeout(timeout);
+      solveAbortRef.current = null;
+      setSolvePhase("idle");
+      setPrepareProgress(null);
       dispatch({ type: "runSettled", tab, token });
     }
+  };
+
+  const onCancelSolve = useCallback(() => {
+    solveCancelledRef.current = true;
+    solveAbortRef.current?.abort();
+    setSolvePhase("idle");
+    setPrepareProgress(null);
+    const tab = modeRef.current;
+    const token = sessionRef.current[tab].token;
+    if (token !== 0) dispatch({ type: "runSettled", tab, token });
+  }, []);
+
+  const onRetrySolve = () => {
+    setShowSolveRetry(false);
+    if (modeRef.current === "fixed") void onFixedSolve();
+    else void onSolve();
   };
 
   const tooFew = friends.length < 2;
@@ -537,6 +669,12 @@ export default function App() {
     onSkipToEnd: () => resultRef.current?.scrollIntoView({ block: "start", behavior: scrollBehavior() }),
     drawingRoutes,
     waitMessage,
+    solvePhase,
+    prepareProgress,
+    onCancelSolve: solving ? onCancelSolve : null,
+    onRetrySolve: showSolveRetry ? onRetrySolve : null,
+    showSolveRetry,
+    shopCategoriesInPanel: !isPhone,
     summary,
     sheetSize,
     onSheet: dispatchSheet,
@@ -551,6 +689,7 @@ export default function App() {
         run={run}
         onMapClick={onMapClick}
         onMoveMarker={isFixed ? onFixedMove : onMoveFriend}
+        onPlaceMarker={isFixed ? onPlaceFixed : onPlaceFriend}
         lockedFriendIds={isFixed ? undefined : lockedFriendIds}
         onOffIsland={() => setOffIsland(true)}
         fitPadding={fitPadding(isPhone, sheetSize, window.innerHeight, inspectorOpen)}
@@ -564,7 +703,17 @@ export default function App() {
         metroRoutes={metroRoutes}
         pending={active.pending}
         pendingLabel={pendingLabel}
-        onConfirmPending={() => dispatch({ type: "confirmPending" })}
+        onConfirmPending={() => {
+          void (async () => {
+            const pending = active.pending;
+            if (pending === null) return;
+            const placed = await snapPlace("pending", pending.lng, pending.lat);
+            dispatch({ type: "cancelPending" });
+            if (mode === "fixed") onFixedMapClick(placed.lng, placed.lat, undefined, true);
+            else onAddFriend(placed.lng, placed.lat, undefined, true);
+            if (mode === "meeting") setSearchNote(placed.message);
+          })();
+        }}
         onCancelPending={() => dispatch({ type: "cancelPending" })}
         pointLabel={pointLabel}
       />

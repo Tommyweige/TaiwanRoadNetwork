@@ -290,10 +290,9 @@ function meetingPinLayers(result: SolveOk): Layer[] {
       id: "meeting-glow",
       data: [m],
       getPosition: at,
-      getFillColor: [255, 255, 255, 60],
+      getFillColor: [255, 255, 255, 48],
       getRadius: 18,
       radiusUnits: "pixels",
-      parameters: ADDITIVE,
     }),
     new ScatterplotLayer({
       id: "meeting",

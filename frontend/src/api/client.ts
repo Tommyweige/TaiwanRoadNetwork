@@ -20,8 +20,12 @@ import type { Roads } from "../types/roads";
 import { playbackFromBundle, roadsFromBundle } from "./bundle";
 import { ApiError, NETWORK_MESSAGE, httpErrorMessage } from "./errors";
 
+export interface SolveOptions {
+  signal?: AbortSignal;
+}
+
 export interface Api {
-  solve(req: SolveRequest): Promise<SolveResponse>;
+  solve(req: SolveRequest, options?: SolveOptions): Promise<SolveResponse>;
   /** Single-pair shortest path; its run_id works with roads() and playback(). */
   route(req: RouteRequest): Promise<RouteResponse>;
   roads(runId: string): Promise<Roads>;
@@ -45,7 +49,7 @@ async function send(url: string, init?: RequestInit): Promise<Response> {
   }
 }
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
+async function request<T>(url: string, init?: RequestInit & { signal?: AbortSignal }): Promise<T> {
   const res = await send(url, init);
   const body: unknown = await res.json().catch(() => null);
   if (!res.ok) throw new ApiError(httpErrorMessage(res.status, body));
@@ -88,11 +92,12 @@ export function suggestUrl(q: string, center: [number, number], viewbox?: ViewBo
 }
 
 export const httpApi: Api = {
-  solve: (req) =>
+  solve: (req, options) =>
     request<SolveResponse>("/api/meeting/solve", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(req),
+      signal: options?.signal,
     }),
   route: (req) =>
     request<RouteResponse>("/api/algorithm/dijkstra", {

@@ -1145,8 +1145,8 @@ describe("shared room", () => {
     expect(sessionReducer(s, { type: "removeFriend", tab: "meeting", id: "me" })).toBe(s);
     const added = sessionReducer(s, { type: "addFriend", lng: 121.8, lat: 25.2, direct: true });
     expect(added.meeting.friends).toHaveLength(2);
-    expect(added.meeting.notice).toBe(ROOM_OWN_PIN_MESSAGE);
-    expect(sessionReducer(added, { type: "addFriend", lng: 121.9, lat: 25.3, direct: true })).toBe(added);
+    expect(added.meeting.friends[0]).toMatchObject({ id: "me", lng: 121.8, lat: 25.2 });
+    expect(added.meeting.notice).toBeNull();
   });
 
   it("keeps your pin when someone else moves, and marks a finished search stale", () => {

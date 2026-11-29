@@ -68,6 +68,8 @@ interface Props {
   run: MapRun | null;
   onMapClick: (lng: number, lat: number) => void;
   onMoveMarker: (id: string, lng: number, lat: number) => void;
+  /** Final drop after a drag; when set this runs instead of onMoveMarker on dragend. */
+  onPlaceMarker?: (id: string, lng: number, lat: number) => void;
   /** A drag ended outside Taiwan island and was put back. */
   onOffIsland?: () => void;
   /** Padding for fitting a run's region, so overlapping UI (sheet, card) doesn't hide it. */
@@ -302,6 +304,7 @@ export default function MapView({
   run,
   onMapClick,
   onMoveMarker,
+  onPlaceMarker,
   onOffIsland,
   fitPadding,
   labelResult,
@@ -327,6 +330,8 @@ export default function MapView({
   const pendingPopupRef = useRef<maplibregl.Popup | null>(null);
   const clickRef = useRef(onMapClick);
   clickRef.current = onMapClick;
+  const placeRef = useRef(onPlaceMarker);
+  placeRef.current = onPlaceMarker;
   const refuseRef = useRef(onOffIsland);
   refuseRef.current = onOffIsland;
   const pendingRef = useRef(pending);
@@ -441,7 +446,12 @@ export default function MapView({
     mapRef.current = map;
     overlayRef.current = overlay;
     pendingPopupRef.current = pendingPopup;
-    markersRef.current = new FriendMarkers(map, onMoveMarker, () => refuseRef.current?.());
+    markersRef.current = new FriendMarkers(
+      map,
+      onMoveMarker,
+      () => refuseRef.current?.(),
+      (id, lng, lat) => placeRef.current?.(id, lng, lat),
+    );
     if (viewboxRef) viewboxRef.current = () => currentViewbox(mapRef.current);
     return () => {
       alive = false;
@@ -580,6 +590,31 @@ export default function MapView({
     }
   }, [choice]);
 
+  // Route overlays must not leave the basemap layers hidden; re-apply the user's toggles when a run appears.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleReadyRef.current) return;
+    applyChoice(map, choiceRef.current);
+    syncMetro(map, choiceRef.current, metroRef.current);
+    map.resize?.();
+  }, [run]);
+
+  // Resize when chrome panels grow or shrink.
+  useEffect(() => {
+    const el = container.current;
+    const map = mapRef.current;
+    if (!el || !map) return;
+    if (typeof ResizeObserver === "undefined") {
+      map.resize?.();
+      return;
+    }
+    const ro = new ResizeObserver(() => {
+      map.resize?.();
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
   // Routes often arrive after the style. Draw them without waiting for another toggle.
   useEffect(() => {
     const map = mapRef.current;
@@ -588,8 +623,9 @@ export default function MapView({
 
   useEffect(() => {
     markersRef.current?.setMoveHandler(onMoveMarker);
+    markersRef.current?.setPlaceHandler(onPlaceMarker ?? null);
     markersRef.current?.setRefuseHandler(() => onOffIsland?.());
-  }, [onMoveMarker, onOffIsland]);
+  }, [onMoveMarker, onPlaceMarker, onOffIsland]);
 
   useEffect(() => {
     markersRef.current?.sync(markers, markerWarnings ?? {}, lockedFriendIds);

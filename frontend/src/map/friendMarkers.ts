@@ -3,6 +3,7 @@ import type { Friend } from "../components/friends";
 import { onTaiwanIsland } from "./island";
 
 type MoveHandler = (id: string, lng: number, lat: number) => void;
+type PlaceHandler = (id: string, lng: number, lat: number) => void;
 
 /** Default names are 朋友A, 朋友B, ...; their initial is the suffix, not the shared 「朋」. */
 const DEFAULT_NAME = /^朋友(.+)$/u;
@@ -69,19 +70,26 @@ export class FriendMarkers {
   private readonly markers = new Map<string, maplibregl.Marker>();
   private readonly dragging = new Set<string>();
   private onMove: MoveHandler;
+  private onPlace: PlaceHandler | null;
   private onRefuse: () => void;
 
   constructor(
     private readonly map: maplibregl.Map,
     onMove: MoveHandler,
     onRefuse: () => void = () => {},
+    onPlace: PlaceHandler | null = null,
   ) {
     this.onMove = onMove;
+    this.onPlace = onPlace;
     this.onRefuse = onRefuse;
   }
 
   setMoveHandler(onMove: MoveHandler): void {
     this.onMove = onMove;
+  }
+
+  setPlaceHandler(onPlace: PlaceHandler | null): void {
+    this.onPlace = onPlace;
   }
 
   setRefuseHandler(onRefuse: () => void): void {
@@ -125,7 +133,8 @@ export class FriendMarkers {
             this.onRefuse();
             return;
           }
-          this.onMove(f.id, p.lng, p.lat);
+          if (this.onPlace) this.onPlace(f.id, p.lng, p.lat);
+          else this.onMove(f.id, p.lng, p.lat);
         });
         this.markers.set(f.id, marker);
       } else if (marker.isDraggable() === isLocked) {
