@@ -20,6 +20,8 @@ export interface SolveRequest {
   objective: Objective;
   /** Fixed-destination mode: route every friend here instead of choosing a meeting point (friends may then be 1–10). */
   destination?: LatLng;
+  /** Shop category ids. When set, the result is real shops instead of an intersection. */
+  categories?: string[];
 }
 
 export interface MeetingPoint {
@@ -30,6 +32,8 @@ export interface MeetingPoint {
   district: string | null;
   /** Road at this 路口. Null when every incident edge is unnamed. */
   road?: string | null;
+  /** Shop name when this point is a real shop. */
+  name?: string | null;
 }
 
 export interface FriendResult {
@@ -56,6 +60,27 @@ export interface NearbyPlace {
   distance_m: number;
 }
 
+export interface ShopLeg {
+  friend_id: string;
+  name: string;
+  distance_m: number;
+  path: [number, number][];
+}
+
+/** One real shop ranked by the fairness objective. */
+export interface FairShop {
+  place_id: string;
+  name: string;
+  category: string;
+  lon: number;
+  lat: number;
+  county: string | null;
+  district: string | null;
+  total_distance_m: number;
+  max_distance_m: number;
+  friends: ShopLeg[];
+}
+
 export interface SolveOk {
   status: "ok";
   run_id: string;
@@ -68,6 +93,8 @@ export interface SolveOk {
   tie_note: string;
   friends: FriendResult[];
   nearby_places: NearbyPlace[];
+  /** Fairest shops when the request named categories. Empty for an intersection result. */
+  shops?: FairShop[];
   notes: string[];
 }
 
@@ -83,7 +110,12 @@ export interface SolveUnreachable {
   message: string;
 }
 
-export type SolveResponse = SolveOk | SolveSnapFailed | SolveUnreachable;
+export interface SolveNoShop {
+  status: "no_shop";
+  message: string;
+}
+
+export type SolveResponse = SolveOk | SolveSnapFailed | SolveUnreachable | SolveNoShop;
 
 export interface RouteRequest {
   source: LatLng;

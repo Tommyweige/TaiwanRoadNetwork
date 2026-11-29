@@ -454,44 +454,63 @@ input {
   gap: 8px;
 }
 
-/* 附近地點 hint after 找集合點. Sits on the map, above the phone sheet and the layer menu. */
-.places-hint {
-  position: fixed;
-  z-index: 50;
-  top: 80px;
-  left: 50%;
-  width: min(360px, calc(100% - 32px));
-  max-height: min(70vh, 520px);
-  overflow: auto;
-  padding: 8px;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  background: var(--surface);
-  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
-  transform: translateX(-50%);
+/* Shop kinds, then the ranked list. Shops are not drawn on the map. */
+.shop-categories {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
-.places-hint__toggle {
-  width: 100%;
-  text-align: left;
+.shop-categories button {
+  flex: 0 1 auto;
+  border-radius: 999px;
 }
-.places-hint .search-results {
-  margin-bottom: 0;
+.shop-categories button.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+  font-weight: 700;
 }
-.places-hint .search-results a {
+.shop-list {
+  margin-top: 8px;
+}
+.shop-list ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.shop-list li + li {
+  margin-top: 6px;
+}
+.shop-list button {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 2px;
   width: 100%;
-  min-height: var(--tap);
-  padding: 6px 12px;
-  border-radius: 6px;
-  color: inherit;
   text-align: left;
-  text-decoration: none;
 }
-.places-hint .search-results a:hover {
-  background: var(--field-hover);
+.shop-list button[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+.shop-list__name {
+  font-weight: 700;
+}
+.shop-list__meta,
+.shop-list__legs {
+  font-weight: 400;
+}
+.shop-list button[aria-pressed="true"] .shop-list__meta,
+.shop-list button[aria-pressed="true"] .shop-list__legs {
+  color: var(--accent-text);
+}
+.shop-list__share {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
 }
 
 /* MapLibre controls, attribution and popups on the dark map. */

@@ -8,6 +8,7 @@ import type { Mode } from "../components/session";
 import type { SheetAction, SheetSize } from "../components/sheet";
 import type { MapRun } from "../map/MapView";
 import type { RoomPanelModel } from "../rooms/useRoom";
+import type { ShopCategoryId } from "../components/shopCategories";
 import type { GraphStatus, Objective, SolveOk, ViewBox } from "../types/api";
 
 /** State and actions the chrome renders. Behaviour stays in App. */
@@ -32,6 +33,10 @@ export interface ChromeModel {
   isFixed: boolean;
   objective: Objective;
   onObjective: (objective: Objective) => void;
+  categories: readonly ShopCategoryId[];
+  onToggleCategory: (id: ShopCategoryId) => void;
+  selectedShopId: string | null;
+  onSelectShop: (placeId: string) => void;
   compareText: string | null;
   resultRef: RefObject<HTMLDivElement>;
   friends: Friend[];

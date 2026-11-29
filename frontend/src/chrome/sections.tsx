@@ -8,6 +8,7 @@ import SearchLegend from "../components/SearchLegend";
 import { sameSearchNote } from "../components/teaching";
 import PlaceSearch from "../components/PlaceSearch";
 import ResultPanel, { MeetingDetails } from "../components/ResultPanel";
+import ShopList from "../components/ShopList";
 import SolveControls from "../components/SolveControls";
 import SpeedPicker from "../components/SpeedPicker";
 import { DESTINATION_COLOR, DESTINATION_ID, destinationName } from "../components/destination";
@@ -80,12 +81,17 @@ export function ResultBlock({ model, attachRef = true }: { model: ChromeModel; a
         ) : (
           <>
             <ResultPanel result={model.shownResult} objective={model.objective} />
+            <ShopList
+              shops={model.shownResult.shops ?? []}
+              selectedId={model.selectedShopId}
+              onSelect={model.onSelectShop}
+            />
             {model.compareText && <p className="muted compare">{model.compareText}</p>}
           </>
         )
       ) : (
         <p className="hint">
-          {model.isFixed ? "動畫播完後會畫出每個人到目的地的路線。" : "搜尋動畫播完後會畫出每位朋友的路線和集合點。"}
+          {model.isFixed ? "動畫播完後會畫出每個人到目的地的路線。" : "搜尋動畫播完後會列出最公平的店，點一家就畫出路線。"}
         </p>
       )}
     </div>
@@ -177,6 +183,8 @@ function MeetingBody({ model }: { model: ChromeModel }) {
       </section>
       <SummaryLine model={model} />
       <SolveControls
+        categories={model.categories}
+        onToggleCategory={model.onToggleCategory}
         objective={model.objective}
         onObjective={model.onObjective}
         speed={model.speed}

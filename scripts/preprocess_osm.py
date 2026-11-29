@@ -27,6 +27,7 @@ from app.places.build import (
     build_places,
     save_admin_areas,
     save_places,
+    snap_places_to_nodes,
 )
 from tqdm import tqdm
 
@@ -83,12 +84,27 @@ def _build_admin(pbf: Path, path: Path):
     return admin
 
 
-def _build_places(pbf: Path, path: Path):
+def _build_places(pbf: Path, path: Path, nodes):
+    """Named places, each snapped to the nearest driving intersection.
+
+    ``extra_attributes`` keeps ``cuisine`` as a column without requiring that tag,
+    so a restaurant is still read when it has no cuisine. Snapping uses node
+    coordinates only: road geometries stay out of this step.
+    """
     import pyrosm
 
-    pois = pyrosm.OSM(str(pbf)).get_pois(custom_filter=POI_FILTER)
+    pois = pyrosm.OSM(str(pbf)).get_pois(custom_filter=POI_FILTER, extra_attributes=["cuisine"])
     places = build_places(pois)
+    del pois
+    places = snap_places_to_nodes(
+        places,
+        nodes["node_id"].to_numpy(),
+        nodes["lon"].to_numpy(),
+        nodes["lat"].to_numpy(),
+    )
     save_places(places, path)
+    snapped = int((places["node_id"].to_numpy() >= 0).sum())
+    log.info("places snapped to a road node: %d of %d", snapped, len(places))
     return places
 
 
@@ -168,7 +184,7 @@ def main(argv: list[str] | None = None) -> int:
         _timed_step(bar, steps[3], nodes.to_parquet, out / "nodes.parquet", index=False)
         _timed_step(bar, steps[4], edges.to_parquet, out / "edges.parquet", index=False)
         admin = _timed_step(bar, steps[5], _build_admin, pbf, out / "admin_areas.parquet")
-        places = _timed_step(bar, steps[6], _build_places, pbf, out / "places.parquet")
+        places = _timed_step(bar, steps[6], _build_places, pbf, out / "places.parquet", nodes)
         log.info("admin areas: %d, places: %d", len(admin), len(places))
 
     stat = pbf.stat()

@@ -17,8 +17,9 @@ export default function ResultPanel({
   return (
     <section className="result result-card">
       <h2>
-        {title}：{formatLocation(m.county, m.district)}
+        {title}：{m.name ? m.name : formatLocation(m.county, m.district)}
       </h2>
+      {m.name && <p className="muted">{formatLocation(m.county, m.district)}</p>}
       <ol className="ranked">
         {ranked.map((f) => (
           <li key={f.friend_id}>

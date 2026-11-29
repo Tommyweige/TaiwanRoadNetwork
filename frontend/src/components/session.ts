@@ -1,4 +1,5 @@
 import type { Objective } from "../types/api";
+import type { ShopCategoryId } from "./shopCategories";
 import { fixedCheckPoints, meetingCheckPoints, type Checks } from "./checks";
 import { isDestinationId, type Destination } from "./destination";
 import { addFriend, moveFriend, removeFriend, renameFriend, type Friend } from "./friends";
@@ -32,6 +33,8 @@ export interface RunSlot<R> {
 
 export interface MeetingTab<R> extends RunSlot<R> {
   friends: Friend[];
+  /** Shop kinds the group wants. Empty means the search stays disabled. */
+  categories: ShopCategoryId[];
   objective: Objective;
   /** Summary of the result under the previous objective, shown for comparison after switching. */
   previous: ObjectiveSummary | null;
@@ -73,6 +76,7 @@ export type SessionAction<R> =
   | { type: "dismissUndo"; tab: Mode }
   | { type: "renameFriend"; tab: Mode; id: string; name: string }
   | { type: "setObjective"; objective: Objective; summary?: { total_distance_m: number; max_distance_m: number } }
+  | { type: "toggleCategory"; id: ShopCategoryId }
   | { type: "fixedClick"; lng: number; lat: number; name?: string; direct?: boolean; as?: "destination" | "person" }
   | { type: "moveFixed"; id: string; lng: number; lat: number }
   | { type: "resetDestination" }
@@ -105,7 +109,7 @@ function emptySlot<R>(): RunSlot<R> {
 export function initialSession<R>(): Session<R> {
   return {
     mode: "meeting",
-    meeting: { ...emptySlot(), friends: [], objective: "min_sum", previous: null, lastRemoved: null },
+    meeting: { ...emptySlot(), friends: [], categories: [], objective: "min_sum", previous: null, lastRemoved: null },
     fixed: { ...emptySlot(), destination: null, friends: [], lastRemoved: null },
     room: EMPTY_ROOM,
   };
@@ -290,6 +294,17 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
       return {
         ...s,
         fixed: { ...s.fixed, friends: renameFriend(s.fixed.friends, a.id, a.name) },
+      };
+    }
+
+    case "toggleCategory": {
+      const current = s.meeting.categories;
+      const categories = current.includes(a.id)
+        ? current.filter((id) => id !== a.id)
+        : [...current, a.id];
+      return {
+        ...s,
+        meeting: { ...invalidate(s.meeting), categories, previous: null, stale: false, pending: null },
       };
     }
 

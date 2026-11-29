@@ -10,6 +10,7 @@ The functions here take the GeoDataFrames that pyrosm returns
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import geopandas as gpd
@@ -20,6 +21,7 @@ from shapely.geometry import Point, Polygon, box
 
 from app import coverage
 from app.chinese import match_key
+from app.places.categories import matching_shop_ids, shop_label
 
 WGS84 = "EPSG:4326"
 GEOD = Geod(ellps="WGS84")
@@ -27,15 +29,17 @@ GEOD = Geod(ellps="WGS84")
 COUNTY_LEVEL = "4"
 DISTRICT_LEVELS = ("7", "8")
 
-# (OSM tag, accepted values, label). Order is priority: first match wins.
-CATEGORY_RULES = (
-    ("amenity", ("restaurant", "fast_food"), "餐廳"),
-    ("amenity", ("cafe",), "咖啡店"),
-    ("shop", ("coffee",), "咖啡店"),
-    ("shop", ("convenience",), "便利商店"),
+# Labels that are not fair-shop categories. Shop kinds come from categories.py.
+# Order is priority, and only applies when no shop category matched.
+OTHER_RULES = (
     ("leisure", ("park",), "公園"),
     ("tourism", ("attraction", "viewpoint", "museum"), "景點"),
 )
+
+# A shop farther than this from every driving intersection is not drivable.
+SNAP_MAX_M = 800.0
+_M_PER_DEG = 111_320.0
+_SNAP_LAT = 23.5
 
 
 def _has_name(names: pd.Series) -> pd.Series:
@@ -79,21 +83,45 @@ def build_admin_areas(boundaries: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     ).reset_index(drop=True)
 
 
-def _category(pois: pd.DataFrame) -> pd.Series:
-    """First matching label from CATEGORY_RULES per row; NA when none match."""
-    category = pd.Series(pd.NA, index=pois.index, dtype="object")
-    for tag, values, label in CATEGORY_RULES:
+def _column(pois: pd.DataFrame, name: str) -> pd.Series:
+    if name not in pois.columns:
+        return pd.Series([None] * len(pois), index=pois.index, dtype="object")
+    return pois[name]
+
+
+def _other_label(pois: pd.DataFrame) -> pd.Series:
+    """Park / attraction label; NA when none of OTHER_RULES match."""
+    label = pd.Series(pd.NA, index=pois.index, dtype="object")
+    for tag, values, text in OTHER_RULES:
         if tag not in pois.columns:
             continue
-        matches = pois[tag].isin(values) & category.isna()
-        category[matches] = label
-    return category
+        matches = pois[tag].isin(values) & label.isna()
+        label[matches] = text
+    return label
+
+
+def _shop_columns(pois: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
+    """(category_ids joined by comma, shop label or NA) in table order."""
+    amenity = _column(pois, "amenity")
+    shop = _column(pois, "shop")
+    cuisine = _column(pois, "cuisine")
+    ids: list[str] = []
+    labels: list[object] = []
+    for a, s, c in zip(amenity.tolist(), shop.tolist(), cuisine.tolist(), strict=True):
+        matched = matching_shop_ids(a, s, c)
+        ids.append(",".join(matched))
+        labels.append(shop_label(matched) or pd.NA)
+    return (
+        pd.Series(ids, index=pois.index, dtype="object"),
+        pd.Series(labels, index=pois.index, dtype="object"),
+    )
 
 
 def build_places(pois: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     """Named 附近地點 candidates: place_id, name, category, lon, lat, geometry."""
     pois = pois.to_crs(WGS84)
-    category = _category(pois)
+    category_ids, shop_labels = _shop_columns(pois)
+    category = shop_labels.fillna(_other_label(pois))
     place_id = pois["osm_type"].astype(str) + "/" + pois["id"].astype(str)
     keep = category.notna() & _has_name(pois["name"])
     keep &= ~(place_id.where(keep).duplicated() & keep)
@@ -105,12 +133,69 @@ def build_places(pois: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
             "place_id": place_id[keep].to_numpy(),
             "name": pois["name"].astype(str).to_numpy(),
             "category": category[keep].astype(str).to_numpy(),
+            "category_ids": category_ids[keep].astype(str).to_numpy(),
             "lon": points.x.astype(float).to_numpy(),
             "lat": points.y.astype(float).to_numpy(),
         },
         geometry=gpd.GeoSeries(points.to_numpy(), crs=WGS84),
         crs=WGS84,
     )
+
+
+def snap_places_to_nodes(
+    places: gpd.GeoDataFrame,
+    node_ids: np.ndarray,
+    node_lon: np.ndarray,
+    node_lat: np.ndarray,
+    max_m: float = SNAP_MAX_M,
+) -> gpd.GeoDataFrame:
+    """Nearest driving intersection within ``max_m``. ``node_id`` is -1 when none is close enough.
+
+    Nodes are dropped into a grid of ``max_m`` so this never builds an index of road
+    geometries. The grid and the distance use the same equirectangular scale at
+    ``_SNAP_LAT``, so a 3 by 3 neighbourhood covers every node inside ``max_m``.
+    """
+    out = places.copy()
+    snapped = np.full(len(places), -1, dtype=np.int64)
+    node_ids = np.asarray(node_ids, dtype=np.int64)
+    node_lon = np.asarray(node_lon, dtype=np.float64)
+    node_lat = np.asarray(node_lat, dtype=np.float64)
+    if len(places) == 0 or len(node_ids) == 0 or max_m <= 0:
+        out["node_id"] = snapped
+        return out
+
+    lon_scale = _M_PER_DEG * math.cos(math.radians(_SNAP_LAT))
+
+    def cell_of(lon: float, lat: float) -> tuple[int, int]:
+        return (math.floor(lon * lon_scale / max_m), math.floor(lat * _M_PER_DEG / max_m))
+
+    buckets: dict[tuple[int, int], list[int]] = {}
+    for index, (lon, lat) in enumerate(zip(node_lon.tolist(), node_lat.tolist(), strict=True)):
+        buckets.setdefault(cell_of(lon, lat), []).append(index)
+
+    place_lon = places["lon"].to_numpy(dtype=np.float64)
+    place_lat = places["lat"].to_numpy(dtype=np.float64)
+    limit = max_m * max_m
+    for row in range(len(places)):
+        ix, iy = cell_of(float(place_lon[row]), float(place_lat[row]))
+        best = limit
+        best_index = -1
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for index in buckets.get((ix + dx, iy + dy), ()):
+                    ddx = (float(node_lon[index]) - float(place_lon[row])) * lon_scale
+                    ddy = (float(node_lat[index]) - float(place_lat[row])) * _M_PER_DEG
+                    dist2 = ddx * ddx + ddy * ddy
+                    nearer = dist2 < best or (
+                        dist2 == best and best_index >= 0 and int(node_ids[index]) < int(node_ids[best_index])
+                    )
+                    if dist2 <= limit and (best_index < 0 or nearer):
+                        best = dist2
+                        best_index = index
+        if best_index >= 0:
+            snapped[row] = int(node_ids[best_index])
+    out["node_id"] = snapped
+    return out
 
 
 def _bbox_around(lon: float, lat: float, radius_m: float) -> Polygon:

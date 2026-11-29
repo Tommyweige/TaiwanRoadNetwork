@@ -135,8 +135,8 @@ def test_place_categories_use_traditional_chinese_labels():
     assert _categories(places) == {
         "node/1": "餐廳",
         "node/2": "餐廳",
-        "node/3": "咖啡店",
-        "node/4": "咖啡店",
+        "node/3": "咖啡廳",
+        "node/4": "咖啡廳",
         "node/5": "便利商店",
         "node/6": "公園",
         "node/7": "景點",
@@ -144,8 +144,9 @@ def test_place_categories_use_traditional_chinese_labels():
         "node/9": "景點",
     }
     assert list(places.columns) == [
-        "place_id", "name", "category", "lon", "lat", "geometry"
+        "place_id", "name", "category", "category_ids", "lon", "lat", "geometry"
     ]
+    assert places.set_index("place_id").loc["node/1", "category_ids"] == "restaurant"
 
 
 def test_first_matching_category_wins():
@@ -156,7 +157,7 @@ def test_first_matching_category_wins():
         ]
     )
 
-    assert _categories(build_places(pois)) == {"node/1": "餐廳", "node/2": "咖啡店"}
+    assert _categories(build_places(pois)) == {"node/1": "餐廳", "node/2": "咖啡廳"}
 
 
 def test_unmapped_tags_and_unnamed_places_are_dropped():
