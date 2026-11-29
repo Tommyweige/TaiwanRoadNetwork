@@ -2,6 +2,7 @@ import type { Objective } from "../types/api";
 import type { Speed } from "./format";
 import { SHOP_CATEGORIES, type ShopCategoryId } from "./shopCategories";
 import SpeedPicker from "./SpeedPicker";
+import type { SolvePhase } from "./solveProgress";
 
 interface Props {
   categories: readonly ShopCategoryId[];
@@ -13,6 +14,14 @@ interface Props {
   canSolve: boolean;
   solving: boolean;
   onSolve: () => void;
+  solvePhase?: SolvePhase;
+  prepareProgress?: number | null;
+  waitMessage?: string | null;
+  onCancelSolve?: () => void;
+  onRetrySolve?: () => void;
+  showRetry?: boolean;
+  /** When false, category chips render elsewhere (phone tab bar). */
+  showCategoryPicker?: boolean;
 }
 
 /** Visible names for the two meeting goals. The values sent to the solver stay min_sum and minimax. */
@@ -26,26 +35,39 @@ const OBJECTIVES: { value: Objective; label: string }[] = [
   { value: "minimax", label: OBJECTIVE_LABEL.minimax },
 ];
 
+export function ShopCategories({
+  categories,
+  onToggleCategory,
+}: Pick<Props, "categories" | "onToggleCategory">) {
+  return (
+    <div className="shop-categories" role="group" aria-label="想去的種類">
+      {SHOP_CATEGORIES.map((cat) => {
+        const on = categories.includes(cat.id);
+        return (
+          <button
+            key={cat.id}
+            type="button"
+            aria-pressed={on}
+            className={on ? "on" : undefined}
+            onClick={() => onToggleCategory(cat.id)}
+          >
+            {cat.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export default function SolveControls(p: Props) {
   return (
     <div className="controls">
-      <div className="shop-categories" role="group" aria-label="想去的種類">
-        {SHOP_CATEGORIES.map((cat) => {
-          const on = p.categories.includes(cat.id);
-          return (
-            <button
-              key={cat.id}
-              type="button"
-              aria-pressed={on}
-              className={on ? "on" : undefined}
-              onClick={() => p.onToggleCategory(cat.id)}
-            >
-              {cat.label}
-            </button>
-          );
-        })}
-      </div>
-      {p.categories.length === 0 && <p className="hint">先選想去的種類</p>}
+      {p.showCategoryPicker !== false && (
+        <>
+          <ShopCategories categories={p.categories} onToggleCategory={p.onToggleCategory} />
+          {p.categories.length === 0 && <p className="hint">先選想去的種類</p>}
+        </>
+      )}
       <div className="toggle" role="radiogroup" aria-label="集合點目標">
         {OBJECTIVES.map((o) => (
           <button
@@ -61,6 +83,25 @@ export default function SolveControls(p: Props) {
         ))}
       </div>
       <SpeedPicker speed={p.speed} onSpeed={p.onSpeed} />
+      {p.waitMessage && (
+        <div className="solve-wait" role="status">
+          <p className="hint">{p.waitMessage}</p>
+          {p.solvePhase === "preparing" && p.prepareProgress !== null && p.prepareProgress !== undefined && (
+            <progress max={100} value={p.prepareProgress} aria-label="準備搜尋動畫" />
+          )}
+          {(p.solvePhase === "computing" || p.solvePhase === "loading" || p.solvePhase === "preparing") &&
+            p.onCancelSolve && (
+              <button type="button" className="link" onClick={p.onCancelSolve}>
+                取消
+              </button>
+            )}
+          {p.showRetry && p.onRetrySolve && (
+            <button type="button" className="primary" onClick={p.onRetrySolve}>
+              重試
+            </button>
+          )}
+        </div>
+      )}
       <button type="button" className="primary" disabled={!p.canSolve || p.solving} onClick={p.onSolve}>
         {p.solving ? "計算中…" : "找集合點"}
       </button>

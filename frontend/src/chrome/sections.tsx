@@ -117,15 +117,6 @@ export function AlgoBlock({ model }: { model: ChromeModel }) {
   );
 }
 
-function SearchStatus({ model }: { model: ChromeModel }) {
-  if (!model.waitMessage) return null;
-  return (
-    <p className="hint" role="status">
-      {model.waitMessage}
-    </p>
-  );
-}
-
 export function PlaybackBlock({ model }: { model: ChromeModel }) {
   if (!model.run || !model.shownResult) return null;
   return (
@@ -192,8 +183,14 @@ function MeetingBody({ model }: { model: ChromeModel }) {
         canSolve={model.canSolve}
         solving={model.solving}
         onSolve={model.onSolve}
+        solvePhase={model.solvePhase}
+        prepareProgress={model.prepareProgress}
+        waitMessage={model.waitMessage}
+        onCancelSolve={model.onCancelSolve ?? undefined}
+        onRetrySolve={model.onRetrySolve ?? undefined}
+        showRetry={model.showSolveRetry}
+        showCategoryPicker={model.shopCategoriesInPanel}
       />
-      <SearchStatus model={model} />
     </>
   );
 }
@@ -239,11 +236,28 @@ function FixedBody({ model }: { model: ChromeModel }) {
       <SummaryLine model={model} />
       <div className="controls">
         <SpeedPicker speed={model.speed} onSpeed={model.onSpeed} />
+        {model.waitMessage && (
+          <div className="solve-wait" role="status">
+            <p className="hint">{model.waitMessage}</p>
+            {model.solvePhase === "preparing" && model.prepareProgress !== null && (
+              <progress max={100} value={model.prepareProgress} aria-label="準備搜尋動畫" />
+            )}
+            {model.solving && model.onCancelSolve && (
+              <button type="button" className="link" onClick={model.onCancelSolve}>
+                取消
+              </button>
+            )}
+            {model.showSolveRetry && model.onRetrySolve && (
+              <button type="button" className="primary" onClick={model.onRetrySolve}>
+                重試
+              </button>
+            )}
+          </div>
+        )}
         <button type="button" className="primary" disabled={!model.canFixed || model.solving} onClick={model.onFixedSolve}>
           {model.solving ? "計算中…" : "開始計算"}
         </button>
       </div>
-      <SearchStatus model={model} />
     </>
   );
 }

@@ -9,6 +9,7 @@ import type { SheetAction, SheetSize } from "../components/sheet";
 import type { MapRun } from "../map/MapView";
 import type { RoomPanelModel } from "../rooms/useRoom";
 import type { ShopCategoryId } from "../components/shopCategories";
+import type { SolvePhase } from "../components/solveProgress";
 import type { GraphStatus, Objective, SolveOk, ViewBox } from "../types/api";
 
 /** State and actions the chrome renders. Behaviour stays in App. */
@@ -60,6 +61,12 @@ export interface ChromeModel {
   drawingRoutes: boolean;
   /** Shown while a search is still computing. */
   waitMessage: string | null;
+  solvePhase: SolvePhase;
+  prepareProgress: number | null;
+  onCancelSolve: (() => void) | null;
+  onRetrySolve: (() => void) | null;
+  showSolveRetry: boolean;
+  shopCategoriesInPanel: boolean;
   summary: string;
   sheetSize: SheetSize;
   onSheet: (action: SheetAction) => void;
