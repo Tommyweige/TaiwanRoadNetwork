@@ -1,4 +1,4 @@
-"""HTTP API: graph status, meeting solve, route, run result / roads / playback / events."""
+"""HTTP API: graph status, meeting solve, route, place suggestions, run result / roads / playback / events."""
 
 import itertools
 import json
@@ -107,6 +107,8 @@ def _write_cache(path, extra_rows=()):
         ("node/2", "便利乙", "便利商店", 121.0060, 25.0040),
         ("node/3", "公園丙", "公園", 121.0035, 25.0055),
         ("node/4", "遠方餐廳", "餐廳", 121.0150, 25.0150),
+        ("node/5", "象山", "景點", 121.005, 25.005),
+        ("node/6", "北海岸", "景點", 121.50, 25.30),
     ]
     places = gpd.GeoDataFrame(
         {
@@ -924,6 +926,46 @@ def test_fixed_destination_cache_hit_does_not_resolve(counting_service):
     assert calls["solve"] == 0
     again = svc.solve_fixed(THREE, dest)
     assert again["run_id"] == first["run_id"] and calls["trace"] == 3
+
+
+def test_place_suggestions_include_county_and_district(client):
+    r = client.get("/api/places/suggest", params={"q": "", "center": "121.005,25.005"})
+
+    assert r.status_code == 200
+    body = r.json()
+    assert list(body) == ["suggestions"]
+    assert [p["name"] for p in body["suggestions"]] == ["象山", "北海岸"]
+    xiangshan, coast = body["suggestions"]
+    assert set(xiangshan) == {"name", "category", "lng", "lat", "county", "district"}
+    assert xiangshan["category"] == "景點"
+    assert (xiangshan["lng"], xiangshan["lat"]) == pytest.approx((121.005, 25.005))
+    assert (xiangshan["county"], xiangshan["district"]) == ("臺北市", "信義區")
+    assert coast["category"] == "景點"
+    assert (coast["county"], coast["district"]) == (None, None)
+
+
+def test_place_suggestions_reject_bad_center_viewbox_and_long_query(client):
+    bad_center = client.get("/api/places/suggest", params={"center": "181,25"})
+    bad_viewbox = client.get(
+        "/api/places/suggest",
+        params={"center": "121.5,25.0", "viewbox": "121.8,24.9,121.4,25.3"},
+    )
+    long_query = client.get(
+        "/api/places/suggest", params={"center": "121.5,25.0", "q": "x" * 101}
+    )
+
+    assert bad_center.status_code == 422
+    assert bad_viewbox.status_code == 422
+    assert long_query.status_code == 422
+
+
+def test_place_suggestions_are_empty_when_no_data_is_loaded(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRN_CACHE_DIR", str(tmp_path / "nothing"))
+    with TestClient(app) as c:
+        r = c.get("/api/places/suggest", params={"center": "121.5,25.0"})
+
+    assert r.status_code == 200
+    assert r.json() == {"suggestions": []}
 
 
 def test_fixed_destination_run_serves_roads_and_playback_bins(client):

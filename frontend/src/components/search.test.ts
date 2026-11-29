@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { enterAction, nextPointHint, normalizeQuery, placeFriendName, resultLabel } from "./search";
+import {
+  defaultTarget,
+  enterAction,
+  nextPointHint,
+  nextSuggestionIndex,
+  normalizeQuery,
+  placeFriendName,
+  resultLabel,
+  suggestionCenter,
+  suggestionSubtitle,
+  targetChoices,
+  targetLabel,
+  targetPlaceholder,
+} from "./search";
 
 describe("resultLabel", () => {
   it("shows the address in full-width brackets after the name", () => {
@@ -29,27 +42,86 @@ describe("normalizeQuery", () => {
   });
 });
 
+describe("defaultTarget", () => {
+  const empty = { hasDestination: false, hasSource: false, hasTarget: false, friendCount: 0 };
+  const full = { hasDestination: true, hasSource: true, hasTarget: true, friendCount: 10 };
+
+  it("is a friend in meeting mode for every point state", () => {
+    expect(defaultTarget("meeting", empty)).toBe("friend");
+    expect(defaultTarget("meeting", full)).toBe("friend");
+  });
+
+  it("is the destination in fixed mode until one exists, then a person", () => {
+    expect(defaultTarget("fixed", empty)).toBe("destination");
+    expect(defaultTarget("fixed", { ...empty, friendCount: 10 })).toBe("destination");
+    expect(defaultTarget("fixed", { ...empty, hasDestination: true })).toBe("person");
+    expect(defaultTarget("fixed", { ...full, hasSource: false, hasTarget: false })).toBe("person");
+  });
+
+  it("is the start in route mode until one exists, then the end", () => {
+    expect(defaultTarget("route", empty)).toBe("source");
+    expect(defaultTarget("route", { ...empty, hasTarget: true })).toBe("source");
+    expect(defaultTarget("route", { ...empty, hasSource: true })).toBe("target");
+    expect(defaultTarget("route", { ...empty, hasSource: true, hasTarget: true })).toBe("target");
+  });
+});
+
+describe("targetChoices", () => {
+  it("offers one target in meeting mode and both ends in the other modes", () => {
+    expect(targetChoices("meeting")).toEqual(["friend"]);
+    expect(targetChoices("fixed")).toEqual(["destination", "person"]);
+    expect(targetChoices("route")).toEqual(["source", "target"]);
+  });
+});
+
+describe("targetLabel", () => {
+  it("names each target", () => {
+    expect(targetLabel("friend")).toBe("加為朋友");
+    expect(targetLabel("destination")).toBe("目的地");
+    expect(targetLabel("person")).toBe("出發的人");
+    expect(targetLabel("source")).toBe("起點");
+    expect(targetLabel("target")).toBe("終點");
+  });
+});
+
+describe("targetPlaceholder", () => {
+  it("tells the user what the search will place", () => {
+    expect(targetPlaceholder("friend")).toBe("搜尋朋友的位置，例如 台北車站");
+    expect(targetPlaceholder("destination")).toBe("搜尋目的地，例如 台北車站");
+    expect(targetPlaceholder("person")).toBe("搜尋出發的人在哪，例如 台北車站");
+    expect(targetPlaceholder("source")).toBe("搜尋起點，例如 台北車站");
+    expect(targetPlaceholder("target")).toBe("搜尋終點，例如 台北車站");
+  });
+});
+
 describe("nextPointHint", () => {
   const empty = { hasDestination: false, hasSource: false, hasTarget: false, friendCount: 0 };
 
-  it("meeting mode adds a friend until there are 10", () => {
-    expect(nextPointHint("meeting", empty)).toBe("加入朋友");
-    expect(nextPointHint("meeting", { ...empty, friendCount: 9 })).toBe("加入朋友");
-    expect(nextPointHint("meeting", { ...empty, friendCount: 10 })).toBe("人數已滿（10 位）");
+  it("places a destination, or replaces the one already there", () => {
+    expect(nextPointHint("destination", empty)).toBe("放為目的地");
+    expect(nextPointHint("destination", { ...empty, hasDestination: true })).toBe("換成這個目的地");
   });
 
-  it("fixed mode places the destination first, then adds people until there are 10", () => {
-    expect(nextPointHint("fixed", empty)).toBe("放為目的地");
-    expect(nextPointHint("fixed", { ...empty, friendCount: 10 })).toBe("放為目的地");
-    expect(nextPointHint("fixed", { ...empty, hasDestination: true })).toBe("加入出發的人");
-    expect(nextPointHint("fixed", { ...empty, hasDestination: true, friendCount: 10 })).toBe("人數已滿（10 位）");
+  it("sets a start or replaces it", () => {
+    expect(nextPointHint("source", empty)).toBe("設為起點");
+    expect(nextPointHint("source", { ...empty, hasSource: true })).toBe("換成起點");
   });
 
-  it("route mode sets the start, then the end, then says a pick replaces the end", () => {
-    expect(nextPointHint("route", empty)).toBe("設為起點");
-    expect(nextPointHint("route", { ...empty, hasTarget: true })).toBe("設為起點");
-    expect(nextPointHint("route", { ...empty, hasSource: true })).toBe("設為終點");
-    expect(nextPointHint("route", { ...empty, hasSource: true, hasTarget: true })).toBe("換成終點");
+  it("sets an end or replaces it", () => {
+    expect(nextPointHint("target", empty)).toBe("設為終點");
+    expect(nextPointHint("target", { ...empty, hasTarget: true })).toBe("換成終點");
+  });
+
+  it("adds a friend until there are 10", () => {
+    expect(nextPointHint("friend", empty)).toBe("加入朋友");
+    expect(nextPointHint("friend", { ...empty, friendCount: 9 })).toBe("加入朋友");
+    expect(nextPointHint("friend", { ...empty, friendCount: 10 })).toBe("人數已滿（10 位）");
+  });
+
+  it("adds a person until there are 10", () => {
+    expect(nextPointHint("person", empty)).toBe("加入出發的人");
+    expect(nextPointHint("person", { ...empty, friendCount: 9 })).toBe("加入出發的人");
+    expect(nextPointHint("person", { ...empty, friendCount: 10 })).toBe("人數已滿（10 位）");
   });
 });
 
@@ -69,6 +141,47 @@ describe("enterAction", () => {
 
   it("searches when there is no query that produced the list", () => {
     expect(enterAction(true, "台北車站", null)).toBe("search");
+  });
+});
+
+describe("suggestionCenter", () => {
+  it("is Taiwan's centre when the map has no viewbox", () => {
+    expect(suggestionCenter(null)).toEqual([120.96, 23.7]);
+  });
+
+  it("is the midpoint of a viewbox", () => {
+    expect(suggestionCenter([120, 22, 122, 24])).toEqual([121, 23]);
+    expect(suggestionCenter([121.56, 25.03, 121.58, 25.05])).toEqual([121.57, 25.04]);
+  });
+});
+
+describe("suggestionSubtitle", () => {
+  it("joins the category and the district", () => {
+    expect(suggestionSubtitle({ category: "景點", district: "信義區", county: "臺北市" })).toBe("景點 · 信義區");
+  });
+
+  it("uses the county when there is no district", () => {
+    expect(suggestionSubtitle({ category: "咖啡店", district: null, county: "臺北市" })).toBe("咖啡店 · 臺北市");
+  });
+
+  it("leaves out a missing category or a missing place", () => {
+    expect(suggestionSubtitle({ category: "景點", district: null, county: null })).toBe("景點");
+    expect(suggestionSubtitle({ category: "", district: "信義區", county: "臺北市" })).toBe("信義區");
+    expect(suggestionSubtitle({ category: "", district: null, county: null })).toBe("");
+  });
+});
+
+describe("nextSuggestionIndex", () => {
+  it("starts at the first suggestion on ArrowDown and the last on ArrowUp", () => {
+    expect(nextSuggestionIndex(null, 3, "ArrowDown")).toBe(0);
+    expect(nextSuggestionIndex(null, 3, "ArrowUp")).toBe(2);
+  });
+
+  it("moves one step and wraps at both ends", () => {
+    expect(nextSuggestionIndex(0, 3, "ArrowDown")).toBe(1);
+    expect(nextSuggestionIndex(2, 3, "ArrowUp")).toBe(1);
+    expect(nextSuggestionIndex(2, 3, "ArrowDown")).toBe(0);
+    expect(nextSuggestionIndex(0, 3, "ArrowUp")).toBe(2);
   });
 });
 

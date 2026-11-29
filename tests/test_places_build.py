@@ -9,6 +9,7 @@ from app.places.build import (
     nearest_places,
     save_admin_areas,
     save_places,
+    suggest_places,
 )
 from pyproj import Geod
 from shapely.geometry import Point, box
@@ -290,3 +291,129 @@ def test_places_survive_a_save_and_load(tmp_path):
 
     assert [p["place_id"] for p in nearest_places(loaded, *ORIGIN)] == ["node/1", "node/2"]
     assert loaded.crs.to_epsg() == 4326
+
+
+SUGGEST_CENTER = (121.0, 25.0)
+
+
+def _suggestion_table(rows):
+    """rows: (name, category, lon, lat)."""
+    return gpd.GeoDataFrame(
+        {
+            "place_id": [f"node/{i}" for i in range(len(rows))],
+            "name": [r[0] for r in rows],
+            "category": [r[1] for r in rows],
+            "lon": [r[2] for r in rows],
+            "lat": [r[3] for r in rows],
+        },
+        geometry=[Point(r[2], r[3]) for r in rows],
+        crs="EPSG:4326",
+    )
+
+
+def _suggested_names(places, q, viewbox=None):
+    result = suggest_places(places, q, *SUGGEST_CENTER, viewbox=viewbox)
+    return [p["name"] for p in result]
+
+
+def test_empty_query_with_a_viewbox_returns_attractions_inside_it_nearest_first():
+    places = _suggestion_table(
+        [
+            ("近餐廳", "餐廳", 121.01, 25.0),
+            ("遠景點", "景點", 121.15, 25.0),
+            ("近景點", "景點", 121.05, 25.0),
+            ("框外景點", "景點", 121.50, 25.0),
+        ]
+    )
+
+    result = suggest_places(
+        places, "", *SUGGEST_CENTER, viewbox=(121.0, 24.9, 121.2, 25.1)
+    )
+
+    assert [p["name"] for p in result] == ["近景點", "遠景點"]
+    assert result[0]["category"] == "景點"
+    assert (result[0]["lng"], result[0]["lat"]) == pytest.approx((121.05, 25.0))
+
+
+def test_empty_query_falls_back_to_nearest_attractions_when_viewbox_is_empty():
+    places = _suggestion_table(
+        [
+            ("近餐廳", "餐廳", 121.01, 25.0),
+            ("遠景點", "景點", 121.20, 25.0),
+            ("近景點", "景點", 121.05, 25.0),
+        ]
+    )
+
+    assert _suggested_names(
+        places, "", viewbox=(122.0, 24.0, 122.2, 24.2)
+    ) == ["近景點", "遠景點"]
+
+
+def test_prefix_match_outranks_a_closer_substring_match():
+    places = _suggestion_table(
+        [
+            ("小星巴克", "餐廳", 121.01, 25.0),
+            ("星巴克信義", "餐廳", 121.08, 25.0),
+            ("其他", "景點", 121.001, 25.0),
+        ]
+    )
+
+    assert _suggested_names(places, "星巴克") == ["星巴克信義", "小星巴克"]
+
+
+def test_attraction_outranks_other_categories_at_the_same_prefix_state():
+    places = _suggestion_table(
+        [
+            ("星巴克", "餐廳", 121.01, 25.0),
+            ("星空", "景點", 121.08, 25.0),
+        ]
+    )
+
+    assert _suggested_names(places, "星") == ["星空", "星巴克"]
+
+
+def test_name_matching_is_case_insensitive():
+    places = _suggestion_table(
+        [
+            ("7-Eleven", "便利商店", 121.02, 25.0),
+            ("全家", "便利商店", 121.01, 25.0),
+        ]
+    )
+
+    result = suggest_places(places, "7-eleven", *SUGGEST_CENTER)
+
+    assert [p["name"] for p in result] == ["7-Eleven"]
+    assert result[0]["category"] == "便利商店"
+
+
+def test_query_whitespace_is_normalized():
+    places = _suggestion_table(
+        [
+            ("台北 101", "景點", 121.02, 25.0),
+            ("台北101", "景點", 121.01, 25.0),
+        ]
+    )
+
+    assert _suggested_names(places, "  台北   101\t") == ["台北 101"]
+
+
+def test_suggestions_stop_at_eight():
+    places = _suggestion_table(
+        [(f"景點{i}", "景點", 121.0 + 0.01 * i, 25.0) for i in range(10)]
+    )
+
+    assert _suggested_names(places, "") == [f"景點{i}" for i in range(8)]
+
+
+def test_the_same_place_mapped_twice_is_suggested_once():
+    # OSM often has a landmark as both a node and a building; same name within 200 m is one place.
+    places = _suggestion_table(
+        [
+            ("台北101", "景點", 121.0, 25.0),
+            ("台北101", "景點", 121.0005, 25.0),
+            ("台北101", "景點", 121.05, 25.0),
+            ("四四南村", "景點", 121.01, 25.0),
+        ]
+    )
+
+    assert _suggested_names(places, "") == ["台北101", "四四南村", "台北101"]

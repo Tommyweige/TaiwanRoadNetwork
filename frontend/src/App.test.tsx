@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { createPortal } from "react-dom";
 import type {
@@ -39,6 +39,7 @@ const fakeApi = vi.hoisted(() => ({
   playback: vi.fn(),
   graphStatus: vi.fn(),
   geocode: vi.fn(),
+  suggest: vi.fn(),
   snapCheck: vi.fn(),
 }));
 
@@ -263,6 +264,7 @@ describe("App", () => {
     fakeApi.playback.mockResolvedValue(playbackFor([]));
     fakeApi.graphStatus.mockResolvedValue(GRAPH);
     fakeApi.geocode.mockResolvedValue([]);
+    fakeApi.suggest.mockResolvedValue([]);
     fakeApi.snapCheck.mockImplementation((points: SnapCheckPoint[]) => Promise.resolve(okSnap(points)));
   });
 
@@ -572,5 +574,177 @@ describe("App", () => {
     render(<App />);
 
     expect(await screen.findByText("無法連線到後端，請確認後端已啟動")).toBeTruthy();
+  });
+
+  const places: Record<string, { name: string; address: string; lat: number; lng: number }> = {
+    台北車站: { name: "台北車站", address: "臺北市中正區", lat: 25.0478, lng: 121.517 },
+    台北101: { name: "台北101", address: "臺北市信義區", lat: 25.034, lng: 121.5645 },
+    高雄駁二: { name: "高雄駁二", address: "高雄市鹽埕區", lat: 22.6195, lng: 120.2816 },
+  };
+
+  async function searchPlace(user: UserEvent, query: string): Promise<void> {
+    const input = screen.getByRole("searchbox", { name: "搜尋地點或地址" });
+    await user.clear(input);
+    await user.type(input, query);
+    await user.click(screen.getByRole("button", { name: "搜尋" }));
+  }
+
+  it("shows 加為朋友 as text in meeting mode, with no switch button", () => {
+    render(<App />);
+
+    expect(screen.getByText("加為朋友")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /放到/ })).toBeNull();
+  });
+
+  it("offers 目的地 as the search target before a destination is set", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByRole("tab", { name: "到指定地點" }));
+
+    expect(screen.getByRole("button", { name: "放到：目的地（點一下切換）" })).toBeTruthy();
+    expect(screen.getByRole("searchbox", { name: "搜尋地點或地址" }).getAttribute("placeholder")).toContain(
+      "搜尋目的地",
+    );
+  });
+
+  it("adds a person without moving the destination, then moves the destination when that target is chosen", async () => {
+    fakeApi.geocode.mockImplementation((q: string) => {
+      const place = places[q];
+      return Promise.resolve(place ? [place] : []);
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByRole("tab", { name: "到指定地點" }));
+
+    await searchPlace(user, "台北車站");
+    expect(await screen.findByText("台北車站")).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: "名字" })).toBeNull();
+
+    expect(await screen.findByRole("button", { name: "放到：出發的人（點一下切換）" })).toBeTruthy();
+    await searchPlace(user, "台北101");
+    expect(await screen.findByRole("textbox", { name: "名字" })).toHaveProperty("value", "台北101");
+    expect(screen.getByText("台北車站")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "② 出發的人（1/10）" })).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "放到：出發的人（點一下切換）" }));
+    expect(screen.getByRole("button", { name: "放到：目的地（點一下切換）" })).toBeTruthy();
+    expect(screen.getByRole("searchbox", { name: "搜尋地點或地址" }).getAttribute("placeholder")).toContain(
+      "搜尋目的地",
+    );
+
+    await searchPlace(user, "高雄駁二");
+    expect(await screen.findByText("高雄駁二")).toBeTruthy();
+    expect(screen.queryByText("台北車站")).toBeNull();
+    expect(screen.getByRole("textbox", { name: "名字" })).toHaveProperty("value", "台北101");
+  });
+
+  it("replaces the route start when the start target is chosen", async () => {
+    fakeApi.geocode.mockImplementation((q: string) => {
+      const place = places[q];
+      return Promise.resolve(place ? [place] : []);
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByRole("tab", { name: "A→B 路線" }));
+
+    await searchPlace(user, "台北車站");
+    expect(await screen.findByText("起點：台北車站")).toBeTruthy();
+    await searchPlace(user, "台北101");
+    expect(await screen.findByText("終點：台北101")).toBeTruthy();
+
+    await user.click(await screen.findByRole("button", { name: "放到：終點（點一下切換）" }));
+    await searchPlace(user, "高雄駁二");
+    expect(await screen.findByText("起點：高雄駁二")).toBeTruthy();
+    expect(screen.getByText("終點：台北101")).toBeTruthy();
+  });
+
+  const nearby = [
+    { name: "台北101觀景台", category: "景點", lng: 121.5645, lat: 25.0336, county: "臺北市", district: "信義區" },
+    { name: "四四南村", category: "景點", lng: 121.5622, lat: 25.0322, county: "臺北市", district: "信義區" },
+  ];
+  const coffee = [
+    { name: "示範咖啡", category: "咖啡店", lng: 121.5638, lat: 25.0342, county: "臺北市", district: "信義區" },
+  ];
+
+  it("shows nearby attractions when the empty search box is focused", async () => {
+    fakeApi.suggest.mockResolvedValue(nearby);
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(screen.getByRole("searchbox", { name: "搜尋地點或地址" }));
+
+    expect(await screen.findByRole("listbox", { name: "地點建議" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: /台北101觀景台/ })).toBeTruthy();
+    expect(screen.getByRole("option", { name: /四四南村/ })).toBeTruthy();
+    expect(screen.getAllByText("景點 · 信義區")).toHaveLength(2);
+    await waitFor(() => expect(fakeApi.suggest).toHaveBeenCalledWith("", [120.96, 23.7], null));
+  });
+
+  it("shows suggestions for the text typed in the search box", async () => {
+    fakeApi.suggest.mockImplementation((q: string) => Promise.resolve(q === "咖啡" ? coffee : []));
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.type(screen.getByRole("searchbox", { name: "搜尋地點或地址" }), "咖啡");
+
+    expect(await screen.findByRole("listbox", { name: "地點建議" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: /示範咖啡/ })).toBeTruthy();
+    expect(screen.getByText("咖啡店 · 信義區")).toBeTruthy();
+    await waitFor(() => expect(fakeApi.suggest).toHaveBeenCalledWith("咖啡", [120.96, 23.7], null));
+  });
+
+  it("adds a friend when a suggestion is clicked in 找集合點", async () => {
+    fakeApi.suggest.mockResolvedValue(nearby);
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(screen.getByRole("searchbox", { name: "搜尋地點或地址" }));
+    await user.click(await screen.findByRole("option", { name: /台北101觀景台/ }));
+
+    expect(await screen.findByRole("textbox", { name: "朋友名字" })).toHaveProperty("value", "台北101觀景台");
+    expect(screen.queryByRole("listbox", { name: "地點建議" })).toBeNull();
+    expect(screen.getByRole("searchbox", { name: "搜尋地點或地址" })).toHaveProperty("value", "");
+  });
+
+  it("picks the first suggestion with ArrowDown and Enter", async () => {
+    fakeApi.suggest.mockResolvedValue(nearby);
+    fakeApi.geocode.mockClear();
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(screen.getByRole("searchbox", { name: "搜尋地點或地址" }));
+    await screen.findByRole("option", { name: /台北101觀景台/ });
+    await user.keyboard("{ArrowDown}{Enter}");
+
+    expect(await screen.findByRole("textbox", { name: "朋友名字" })).toHaveProperty("value", "台北101觀景台");
+    expect(fakeApi.geocode).not.toHaveBeenCalled();
+  });
+
+  it("runs a place search on Enter when no suggestion is highlighted", async () => {
+    fakeApi.suggest.mockResolvedValue(nearby);
+    fakeApi.geocode.mockClear();
+    const user = userEvent.setup();
+    render(<App />);
+
+    const input = screen.getByRole("searchbox", { name: "搜尋地點或地址" });
+    await user.type(input, "台北");
+    expect(await screen.findByRole("listbox", { name: "地點建議" })).toBeTruthy();
+    await user.keyboard("{Enter}");
+
+    await waitFor(() => expect(fakeApi.geocode).toHaveBeenCalledWith("台北", null));
+    expect(screen.queryByRole("textbox", { name: "朋友名字" })).toBeNull();
+    expect(screen.queryByRole("listbox", { name: "地點建議" })).toBeNull();
+  });
+
+  it("closes the suggestion list on Escape", async () => {
+    fakeApi.suggest.mockResolvedValue(nearby);
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(screen.getByRole("searchbox", { name: "搜尋地點或地址" }));
+    await screen.findByRole("listbox", { name: "地點建議" });
+    await user.keyboard("{Escape}");
+
+    expect(screen.queryByRole("listbox", { name: "地點建議" })).toBeNull();
   });
 });
