@@ -20,7 +20,7 @@ export const TAIWAN_ISLAND = {
   maxLat: Math.max(...lats),
 } as const;
 
-export const OFF_ISLAND_MESSAGE = "不在台灣本島，不能選，也不檢查";
+export const OFF_ISLAND_MESSAGE = "不在台灣本島";
 
 /** True when the point is on the Taiwan main-island side of the coastline. */
 export function onTaiwanIsland(lng: number, lat: number): boolean {
