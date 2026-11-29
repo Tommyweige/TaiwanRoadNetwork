@@ -1104,4 +1104,12 @@ def test_frontend_bundle_fixture_is_current(client):
     if os.environ.get("TRN_WRITE_FIXTURE"):
         FRONTEND_FIXTURE.parent.mkdir(exist_ok=True)
         FRONTEND_FIXTURE.write_text(json.dumps(fixture, ensure_ascii=False) + "\n")
-    assert json.loads(FRONTEND_FIXTURE.read_text()) == fixture
+    stored = json.loads(FRONTEND_FIXTURE.read_text())
+    # Distances in the JSON view can differ in the last bits between PROJ / GEOS builds;
+    # the bundles round them to millimetres.
+    for doc in (stored, fixture):
+        dists = [f.pop("settleDist") for f in doc["playback"]["friends"]]
+        doc["dists"] = dists
+    for a, b in zip(stored.pop("dists"), fixture.pop("dists"), strict=True):
+        assert a == pytest.approx(b, abs=1e-6)
+    assert stored == fixture
