@@ -2,7 +2,15 @@ import type { Objective, RouteOk } from "../types/api";
 import { fixedCheckPoints, meetingCheckPoints, routeCheckPoints, type Checks } from "./checks";
 import { isDestinationId, type Destination } from "./destination";
 import { addFriend, moveFriend, removeFriend, renameFriend, type Friend } from "./friends";
-import { EMPTY_ENDPOINTS, moveEndpoint, placeEndpoint, replaceTarget, swapEndpoints, type Endpoints } from "./route";
+import {
+  EMPTY_ENDPOINTS,
+  moveEndpoint,
+  placeEndpoint,
+  replaceTarget,
+  setEndpoint,
+  swapEndpoints,
+  type Endpoints,
+} from "./route";
 import { placeFriendName } from "./search";
 
 export type Mode = "meeting" | "route" | "fixed";
@@ -68,11 +76,11 @@ export type SessionAction<R> =
   | { type: "dismissUndo"; tab: "meeting" | "fixed" }
   | { type: "renameFriend"; tab: "meeting" | "fixed"; id: string; name: string }
   | { type: "setObjective"; objective: Objective; summary?: { total_distance_m: number; max_distance_m: number } }
-  | { type: "placeEndpoint"; lng: number; lat: number; name?: string; direct?: boolean }
+  | { type: "placeEndpoint"; lng: number; lat: number; name?: string; direct?: boolean; end?: "source" | "target" }
   | { type: "moveEndpoint"; id: string; lng: number; lat: number }
   | { type: "swapEndpoints" }
   | { type: "clearEndpoints" }
-  | { type: "fixedClick"; lng: number; lat: number; name?: string; direct?: boolean }
+  | { type: "fixedClick"; lng: number; lat: number; name?: string; direct?: boolean; as?: "destination" | "person" }
   | { type: "moveFixed"; id: string; lng: number; lat: number }
   | { type: "resetDestination" }
   | { type: "confirmPending" }
@@ -261,6 +269,15 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
         if (held) return held;
       }
       const endpoints = s.route.endpoints;
+      if (a.end === "source" || a.end === "target") {
+        return {
+          ...s,
+          route: editRoute(s.route, {
+            endpoints: setEndpoint(endpoints, a.end, a.lng, a.lat, a.name),
+            notice: null,
+          }),
+        };
+      }
       if (a.direct === true && endpoints.source !== null && endpoints.target !== null) {
         return {
           ...s,
@@ -295,7 +312,7 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
         const held = holdClick(s, "fixed", a.lng, a.lat);
         if (held) return held;
       }
-      if (s.fixed.destination === null) {
+      if (a.as === "destination" || (a.as === undefined && s.fixed.destination === null)) {
         const destination =
           a.name === undefined ? { lng: a.lng, lat: a.lat } : { lng: a.lng, lat: a.lat, name: a.name };
         return {

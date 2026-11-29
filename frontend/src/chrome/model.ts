@@ -4,7 +4,7 @@ import type { Destination } from "../components/destination";
 import type { Speed } from "../components/format";
 import type { Friend } from "../components/friends";
 import type { Endpoints } from "../components/route";
-import type { PointState } from "../components/search";
+import type { PointState, SearchTarget } from "../components/search";
 import type { Mode } from "../components/session";
 import type { SheetAction, SheetSize } from "../components/sheet";
 import type { MapRun } from "../map/MapView";
@@ -16,7 +16,7 @@ export interface ChromeModel {
   onMode: (mode: Mode) => void;
   graphText: string;
   searchNote: string | null;
-  onSearchPick: (lng: number, lat: number, name: string) => void;
+  onSearchPick: (lng: number, lat: number, name: string, target: SearchTarget) => void;
   getViewbox: () => ViewBox | null;
   points: PointState;
   stale: boolean;

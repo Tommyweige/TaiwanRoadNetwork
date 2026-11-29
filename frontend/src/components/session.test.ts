@@ -1356,3 +1356,93 @@ describe("runStarted", () => {
     expect(fixed.fixed.lastRemoved).toBeNull();
   });
 });
+
+describe("search target placement", () => {
+  it("fixedClick as destination replaces an existing destination", () => {
+    let s = sessionReducer(initialSession<Run>(), {
+      type: "fixedClick",
+      lng: 121.5,
+      lat: 25,
+      name: "台北101",
+    });
+    s = sessionReducer(s, { type: "fixedClick", lng: 121.6, lat: 25.1, name: "小明" });
+    const next = sessionReducer(s, {
+      type: "fixedClick",
+      lng: 121.7,
+      lat: 25.2,
+      name: "台北車站",
+      direct: true,
+      as: "destination",
+    });
+    expect(next.fixed.destination).toEqual({ lng: 121.7, lat: 25.2, name: "台北車站" });
+    expect(next.fixed.friends).toBe(s.fixed.friends);
+    expect(next.fixed.notice).toBeNull();
+    expect(next.meeting).toBe(s.meeting);
+    expect(next.route).toBe(s.route);
+  });
+
+  it("fixedClick as person adds a person when there is no destination", () => {
+    const next = sessionReducer(initialSession<Run>(), {
+      type: "fixedClick",
+      lng: 121.5,
+      lat: 25,
+      name: "小明",
+      direct: true,
+      as: "person",
+    });
+    expect(next.fixed.destination).toBeNull();
+    expect(next.fixed.friends).toHaveLength(1);
+    expect(next.fixed.friends[0]!.name).toBe("小明");
+    expect(next.fixed.notice).toBeNull();
+  });
+
+  it("fixedClick as person stops at 10 people", () => {
+    let s = initialSession<Run>();
+    for (let i = 0; i < 10; i++) {
+      s = sessionReducer(s, {
+        type: "fixedClick",
+        lng: 121 + i * 0.01,
+        lat: 25,
+        name: `人${i}`,
+        direct: true,
+        as: "person",
+      });
+    }
+    expect(s.fixed.destination).toBeNull();
+    expect(s.fixed.friends).toHaveLength(10);
+    const next = sessionReducer(s, {
+      type: "fixedClick",
+      lng: 130,
+      lat: 20,
+      name: "多的一位",
+      direct: true,
+      as: "person",
+    });
+    expect(next.fixed.notice).toBe("最多 10 位朋友");
+    expect(next.fixed.friends).toBe(s.fixed.friends);
+    expect(next.fixed.destination).toBeNull();
+    expect(next.meeting).toBe(s.meeting);
+    expect(next.route).toBe(s.route);
+  });
+
+  it("placeEndpoint with end source replaces the start when both ends exist", () => {
+    let s = initialSession<Run>();
+    s = sessionReducer(s, { type: "placeEndpoint", lng: 121, lat: 25, name: "台北車站" });
+    s = sessionReducer(s, { type: "placeEndpoint", lng: 122, lat: 26, name: "台北101" });
+    const next = sessionReducer(s, {
+      type: "placeEndpoint",
+      lng: 120.3,
+      lat: 22.6,
+      name: "高雄駁二",
+      direct: true,
+      end: "source",
+    });
+    expect(next.route.endpoints).toEqual({
+      source: { lng: 120.3, lat: 22.6, name: "高雄駁二" },
+      target: { lng: 122, lat: 26, name: "台北101" },
+    });
+    expect(next.route.notice).toBeNull();
+    expect(next.meeting).toBe(s.meeting);
+    expect(next.fixed).toBe(s.fixed);
+  });
+});

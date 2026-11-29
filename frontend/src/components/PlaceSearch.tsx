@@ -1,22 +1,27 @@
-import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { getApi } from "../api/client";
 import { ApiError, runErrorMessage } from "../api/errors";
 import type { GeocodeResult, ViewBox } from "../types/api";
 import {
+  defaultTarget,
   enterAction,
   MAX_QUERY_LENGTH,
   nextPointHint,
   normalizeQuery,
   resultLabel,
+  targetChoices,
+  targetLabel,
+  targetPlaceholder,
   type PointState,
   type SearchMode,
+  type SearchTarget,
 } from "./search";
 
 interface Props {
   mode: SearchMode;
   points: PointState;
-  /** Same effect as a map click at (lng, lat) in the current mode; `name` is the picked place's name. */
-  onPick: (lng: number, lat: number, name: string) => void;
+  /** Places (lng, lat) as `target`. `name` is the picked place's name. */
+  onPick: (lng: number, lat: number, name: string, target: SearchTarget) => void;
   /** Bounds of the visible map, read when a search runs. */
   getViewbox?: () => ViewBox | null;
 }
@@ -33,10 +38,20 @@ const IDLE: SearchState = { kind: "idle" };
 export default function PlaceSearch({ mode, points, onPick, getViewbox }: Props) {
   const [text, setText] = useState("");
   const [state, setState] = useState<SearchState>(IDLE);
+  /** User's choice when it differs from the mode default. Cleared after a pick and when the mode changes. */
+  const [override, setOverride] = useState<SearchTarget | null>(null);
   /** Bumped per search (and when the list is closed) so a late response is ignored. */
   const requestId = useRef(0);
   /** Normalized query that produced the current results, if a response has arrived. */
   const lastQuery = useRef<string | null>(null);
+
+  useEffect(() => {
+    setOverride(null);
+  }, [mode]);
+
+  const choices = targetChoices(mode);
+  const target = override ?? defaultTarget(mode, points);
+  const label = targetLabel(target);
 
   const close = () => {
     requestId.current++;
@@ -47,7 +62,13 @@ export default function PlaceSearch({ mode, points, onPick, getViewbox }: Props)
     close();
     setText("");
     lastQuery.current = null;
-    onPick(r.lng, r.lat, r.name);
+    setOverride(null);
+    onPick(r.lng, r.lat, r.name, target);
+  };
+
+  const switchTarget = () => {
+    const next = choices.find((choice) => choice !== target);
+    if (next) setOverride(next);
   };
 
   const onSubmit = async (e: FormEvent) => {
@@ -90,15 +111,22 @@ export default function PlaceSearch({ mode, points, onPick, getViewbox }: Props)
   };
 
   const loading = state.kind === "loading";
-  const hint = nextPointHint(mode, points);
+  const hint = nextPointHint(target, points);
 
   return (
     <div className="place-search" onKeyDown={onKeyDown}>
       <form role="search" className="search-row" onSubmit={onSubmit}>
+        {choices.length > 1 ? (
+          <button type="button" className="search-target" aria-label={`放到：${label}（點一下切換）`} onClick={switchTarget}>
+            {label}
+          </button>
+        ) : (
+          <span className="search-target">{label}</span>
+        )}
         <input
           type="search"
           aria-label="搜尋地點或地址"
-          placeholder="搜尋地點或地址，例如 台北車站"
+          placeholder={targetPlaceholder(target)}
           enterKeyHint="search"
           maxLength={MAX_QUERY_LENGTH}
           value={text}
