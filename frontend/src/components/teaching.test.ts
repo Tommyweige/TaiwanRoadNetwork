@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { activePseudocode, sameSearchNote } from "./teaching";
 
 const SAME =
-  "集合點要算出每位朋友到分析區域裡每個路口的道路距離，所以每人的已確定路口數一樣。A→B 路線到終點就停。";
+  "集合點要算出每位朋友到分析區域裡每個路口的道路距離，所以每人的已確定路口數一樣。";
 
 describe("activePseudocode", () => {
   it("marks the start line before playback begins", () => {
@@ -31,7 +31,6 @@ describe("sameSearchNote", () => {
     expect(sameSearchNote("meeting", [10, 11])).toBeNull();
     expect(sameSearchNote("meeting", [10])).toBeNull();
     expect(sameSearchNote("meeting", [])).toBeNull();
-    expect(sameSearchNote("route", [4, 4])).toBeNull();
     expect(sameSearchNote("fixed", [4, 4])).toBeNull();
   });
 });

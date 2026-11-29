@@ -1,7 +1,6 @@
 import type { SnapCheckPoint, SnapCheckResult } from "../types/api";
 import { DESTINATION_ID, type Destination } from "./destination";
 import type { Friend } from "./friends";
-import { SOURCE_ID, TARGET_ID, type Endpoints } from "./route";
 
 export const SEARCH_SNAP_MAX_M = 2000;
 
@@ -31,14 +30,6 @@ export function fixedCheckPoints(destination: Destination, friends: Friend[]): S
   const friendsPoints = meetingCheckPoints(friends);
   if (destination === null) return friendsPoints;
   return [{ id: DESTINATION_ID, lng: destination.lng, lat: destination.lat }, ...friendsPoints];
-}
-
-/** SOURCE_ID then TARGET_ID, only those that are set. */
-export function routeCheckPoints(e: Endpoints): SnapCheckPoint[] {
-  const points: SnapCheckPoint[] = [];
-  if (e.source !== null) points.push({ id: SOURCE_ID, lng: e.source.lng, lat: e.source.lat });
-  if (e.target !== null) points.push({ id: TARGET_ID, lng: e.target.lng, lat: e.target.lat });
-  return points;
 }
 
 /** Pair each sent point with its result by id. Results for unknown ids are ignored. */

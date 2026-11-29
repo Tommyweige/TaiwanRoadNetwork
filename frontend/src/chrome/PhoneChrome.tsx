@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
-import { ChevronDown, Flag, Route, Users } from "lucide-react";
+import { ChevronDown, Flag, Users } from "lucide-react";
 import { destinationName } from "../components/destination";
 import type { SheetAction, SheetSize } from "../components/sheet";
 import { resultSummary } from "./resultSummary";
@@ -12,7 +12,6 @@ const TAP_SLOP_PX = 6;
 
 const TABS: { value: ChromeModel["mode"]; label: string; Icon: typeof Users }[] = [
   { value: "meeting", label: "找集合點", Icon: Users },
-  { value: "route", label: "A→B 路線", Icon: Route },
   { value: "fixed", label: "到指定地點", Icon: Flag },
 ];
 
@@ -78,12 +77,11 @@ function ResultSummary({ model }: { model: ChromeModel }) {
   }, [runId]);
 
   if (!model.run || !model.shownResult) return null;
-  if (!model.finished || (model.isRoute && !model.routeResult)) return <ResultBlock model={model} />;
+  if (!model.finished) return <ResultBlock model={model} />;
 
   const parts = resultSummary({
-    kind: model.isRoute ? "route" : model.isFixed ? "fixed" : "meeting",
+    kind: model.isFixed ? "fixed" : "meeting",
     result: model.shownResult,
-    route: model.routeResult,
     destinationName: destinationName(model.destination),
   });
 
