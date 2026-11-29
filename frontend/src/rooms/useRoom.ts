@@ -11,7 +11,14 @@ import {
 } from "./roomLink";
 import { clearRoomTab, loadRoomTab, saveRoomTab, type RoomTabState } from "./roomSession";
 import { onTaiwanIsland } from "../map/island";
-import { ROOM_CODE_MESSAGE, ROOM_DISCONNECTED, ROOM_SERVER_DOWN, normalizeRoomCode, roomSocketUrl } from "./protocol";
+import {
+  ROOM_CODE_MESSAGE,
+  ROOM_DISCONNECTED,
+  ROOM_SERVER_DOWN,
+  normalizeRoomCode,
+  roomSocketUrl,
+  type RoomHello,
+} from "./protocol";
 
 export interface RoomPanelModel {
   code: string | null;

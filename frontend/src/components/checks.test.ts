@@ -214,14 +214,14 @@ describe("allPointsOffRoad", () => {
     expect(allPointsOffRoad(points, {})).toBe(false);
     expect(
       allPointsOffRoad(points, {
-        a: { lng: 1, lat: 2, result: { ok: false, snap_distance_m: 50, snapped_lng: null, snapped_lat: null, island: 1 } },
-        b: { lng: 3, lat: 4, result: { ok: false, snap_distance_m: 50, snapped_lng: null, snapped_lat: null, island: 1 } },
+        a: { lng: 1, lat: 2, result: snap("a", { ok: false, snap_distance_m: 50, snapped_lng: null, snapped_lat: null, island: 1 }) },
+        b: { lng: 3, lat: 4, result: snap("b", { ok: false, snap_distance_m: 50, snapped_lng: null, snapped_lat: null, island: 1 }) },
       }),
     ).toBe(true);
     expect(
       allPointsOffRoad(points, {
-        a: { lng: 1, lat: 2, result: { ok: true, snap_distance_m: 1, snapped_lng: 1, snapped_lat: 2, island: 1 } },
-        b: { lng: 3, lat: 4, result: { ok: false, snap_distance_m: 50, snapped_lng: null, snapped_lat: null, island: 1 } },
+        a: { lng: 1, lat: 2, result: snap("a", { ok: true, snap_distance_m: 1, snapped_lng: 1, snapped_lat: 2, island: 1 }) },
+        b: { lng: 3, lat: 4, result: snap("b", { ok: false, snap_distance_m: 50, snapped_lng: null, snapped_lat: null, island: 1 }) },
       }),
     ).toBe(false);
   });

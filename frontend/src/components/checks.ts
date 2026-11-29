@@ -138,7 +138,7 @@ export function searchPlacement(
 /** One sentence for next to the solve button, or null when nothing in `order` is warned. */
 export function warningSummary(
   warnings: Record<string, string>,
-  names: Record<string, string>,
+  _names: Record<string, string>,
   order: string[],
 ): string | null {
   const parts: string[] = [];
