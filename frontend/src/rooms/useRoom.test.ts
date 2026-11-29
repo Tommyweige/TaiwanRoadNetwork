@@ -4,6 +4,7 @@ import { renderHook, act } from "@testing-library/react";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { sessionReducer, initialSession } from "../components/session";
 import type { MapRun } from "../map/MapView";
+import { saveRoomTab } from "./roomSession";
 import { useRoom } from "./useRoom";
 
 class FakeSocket {
@@ -90,5 +91,19 @@ describe("useRoom", () => {
     expect(history.pushState).toHaveBeenCalledWith(null, "", "/r/1234");
     expect(state.room.code).toBe("1234");
     expect(state.room.selfId).toBe("f1");
+  });
+
+  it("rejoins with the saved password after refresh", async () => {
+    saveRoomTab({ code: "1234", password: "sekrit", name: "Tommy" });
+    let state = initialSession<MapRun>();
+    const dispatch = (action: Parameters<typeof sessionReducer<MapRun>>[1]) => {
+      state = sessionReducer(state, action);
+    };
+    renderHook(() => useRoom(dispatch, state.room.code, state.room.selfId, () => ({ lng: 121.5, lat: 25 }), "1234"));
+
+    await vi.waitFor(() => expect(FakeSocket.instances.length).toBe(1));
+    const socket = FakeSocket.instances[0]!;
+    await vi.waitFor(() => expect(socket.sent.length).toBeGreaterThan(0));
+    expect(JSON.parse(socket.sent[0]!)).toMatchObject({ op: "join", code: "1234", password: "sekrit", name: "Tommy" });
   });
 });

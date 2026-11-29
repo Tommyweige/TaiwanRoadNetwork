@@ -32,7 +32,7 @@ body,
 
 body {
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif;
-  font-size: 0.875rem;
+  font-size: 1rem;
   color: var(--text);
   background: #07090f;
 }
@@ -75,7 +75,7 @@ h2 {
   margin: 14px 0 6px;
 }
 h3 {
-  font-size: 0.875rem;
+  font-size: 1rem;
   margin: 12px 0 4px;
 }
 p {
@@ -87,11 +87,11 @@ p {
   color: var(--muted);
 }
 .small {
-  font-size: 0.875rem;
+  font-size: 1rem;
   margin-top: 16px;
 }
 .hint {
-  font-size: 0.875rem;
+  font-size: 1rem;
   color: var(--muted);
 }
 .warn {
@@ -105,7 +105,7 @@ p {
   padding: 6px 8px;
 }
 .note {
-  font-size: 0.875rem;
+  font-size: 1rem;
   color: var(--muted);
 }
 
@@ -129,7 +129,8 @@ input:focus-visible {
   box-shadow: 0 0 0 5px rgba(7, 9, 15, 0.9);
 }
 button:disabled {
-  opacity: 0.45;
+  opacity: 1;
+  color: rgba(255, 255, 255, 0.78);
   cursor: not-allowed;
   border-style: dashed;
   background: transparent;
@@ -326,7 +327,7 @@ input {
 
 .legend {
   margin: 12px 0 0;
-  font-size: 0.875rem;
+  font-size: 1rem;
   line-height: 1.4;
 }
 .legend figcaption {

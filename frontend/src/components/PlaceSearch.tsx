@@ -25,7 +25,7 @@ interface Props {
   mode: SearchMode;
   points: PointState;
   /** Places (lng, lat) as `target`. `name` is the picked place's name. */
-  onPick: (lng: number, lat: number, name: string, target: SearchTarget) => void;
+  onPick: (lng: number, lat: number, name: string, target: SearchTarget) => void | Promise<void>;
   /** True when every result of a search or typed suggestion is outside Taiwan island. */
   onOffIsland?: (refused: boolean) => void;
   /** Bounds of the visible map, read when a search runs. */
@@ -53,6 +53,8 @@ export default function PlaceSearch({ mode, points, onPick, onOffIsland, getView
   /** User's choice when it differs from the mode default. Cleared after a pick and when the mode changes. */
   const [override, setOverride] = useState<SearchTarget | null>(null);
   const [suggestions, setSuggestions] = useState<PlaceSuggestion[]>([]);
+  const [suggestBusy, setSuggestBusy] = useState(false);
+  const [placing, setPlacing] = useState(false);
   const [suggestOpen, setSuggestOpen] = useState(false);
   const [highlight, setHighlight] = useState<number | null>(null);
   /** Bumped per search (and when the list is closed) so a late response is ignored. */
@@ -100,15 +102,27 @@ export default function PlaceSearch({ mode, points, onPick, onOffIsland, getView
   };
 
   const pickPlace = (lng: number, lat: number, name: string) => {
-    close();
-    setText("");
-    lastQuery.current = null;
-    setOverride(null);
-    onPick(lng, lat, name, target);
+    void (async () => {
+      setPlacing(true);
+      cancelSuggest();
+      setState(IDLE);
+      try {
+        await onPick(lng, lat, name, target);
+        lastQuery.current = null;
+        setOverride(null);
+        setText("");
+        setSuggestions([]);
+        setSuggestOpen(false);
+        setHighlight(null);
+      } finally {
+        setPlacing(false);
+      }
+    })();
   };
 
   const fetchSuggestions = async (q: string, seq: number) => {
     const box = getViewbox?.() ?? null;
+    setSuggestBusy(true);
     try {
       const api = await getApi();
       const fetched = await api.suggest(q, suggestionCenter(box), box);
@@ -131,6 +145,8 @@ export default function PlaceSearch({ mode, points, onPick, onOffIsland, getView
       setSuggestions([]);
       setSuggestOpen(false);
       setHighlight(null);
+    } finally {
+      if (seq === suggestSeq.current) setSuggestBusy(false);
     }
   };
 
@@ -237,12 +253,13 @@ export default function PlaceSearch({ mode, points, onPick, onOffIsland, getView
     scheduleSuggest(value);
   };
 
-  const loading = state.kind === "loading";
+  const loading = state.kind === "loading" || placing;
+  const suggestLoading = suggestBusy && text.trim() !== "" && !placing;
   const hint = nextPointHint(target, points);
 
   return (
     <div className="place-search" onKeyDown={onKeyDown}>
-      <form role="search" className="search-row" onSubmit={onSubmit}>
+      <form role="search" className="search-row" onSubmit={onSubmit} aria-busy={loading || undefined}>
         {choices.length > 1 ? (
           <button type="button" className="search-target" aria-label={`放到：${label}（點一下切換）`} onClick={switchTarget}>
             {label}
@@ -260,14 +277,29 @@ export default function PlaceSearch({ mode, points, onPick, onOffIsland, getView
           enterKeyHint="search"
           maxLength={MAX_QUERY_LENGTH}
           value={text}
+          readOnly={placing}
+          aria-busy={placing || undefined}
           onChange={(e) => onText(e.target.value)}
           onFocus={onFocus}
           onBlur={onBlur}
         />
         <button type="submit" disabled={loading}>
-          {loading ? "搜尋中…" : "搜尋"}
+          {loading ? (
+            <>
+              <span className="search-spinner" aria-hidden />
+              搜尋中…
+            </>
+          ) : (
+            "搜尋"
+          )}
         </button>
       </form>
+      {suggestLoading && (
+        <p className="search-loading" role="status">
+          <span className="search-spinner" aria-hidden />
+          載入建議…
+        </p>
+      )}
       {showSuggest && (
         <ul id="place-suggestions" className="search-results" role="listbox" aria-label="地點建議">
           {suggestions.map((s, i) => {

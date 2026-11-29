@@ -3,10 +3,13 @@ import type { Speed } from "./format";
 import { SHOP_CATEGORIES, type ShopCategoryId } from "./shopCategories";
 import SpeedPicker from "./SpeedPicker";
 import type { SolvePhase } from "./solveProgress";
+import { ObjectiveModeHelp } from "./ObjectiveModeHelp";
+import { OBJECTIVE_LABEL, TWO_FRIEND_OBJECTIVE_NOTE, showObjectivePicker } from "./objective";
 
 interface Props {
   categories: readonly ShopCategoryId[];
   onToggleCategory: (id: ShopCategoryId) => void;
+  friendCount: number;
   objective: Objective;
   onObjective: (o: Objective) => void;
   speed: Speed;
@@ -24,11 +27,7 @@ interface Props {
   showCategoryPicker?: boolean;
 }
 
-/** Visible names for the two meeting goals. The values sent to the solver stay min_sum and minimax. */
-export const OBJECTIVE_LABEL: Record<Objective, string> = {
-  min_sum: "大家都近",
-  minimax: "沒人太遠",
-};
+export { OBJECTIVE_LABEL } from "./objective";
 
 const OBJECTIVES: { value: Objective; label: string }[] = [
   { value: "min_sum", label: OBJECTIVE_LABEL.min_sum },
@@ -65,23 +64,29 @@ export default function SolveControls(p: Props) {
       {p.showCategoryPicker !== false && (
         <>
           <ShopCategories categories={p.categories} onToggleCategory={p.onToggleCategory} />
-          {p.categories.length === 0 && <p className="hint">先選想去的種類</p>}
+          {p.categories.length === 0 && <p className="hint">選類別可以找附近的店</p>}
         </>
       )}
-      <div className="toggle" role="radiogroup" aria-label="集合點目標">
-        {OBJECTIVES.map((o) => (
-          <button
-            key={o.value}
-            type="button"
-            role="radio"
-            aria-checked={p.objective === o.value}
-            className={p.objective === o.value ? "on" : ""}
-            onClick={() => p.onObjective(o.value)}
-          >
-            {o.label}
-          </button>
-        ))}
-      </div>
+      {showObjectivePicker(p.friendCount) ? (
+        <div className="toggle objective-picker" role="radiogroup" aria-label="集合點目標">
+          {OBJECTIVES.map((o) => (
+            <div key={o.value} className="objective-option">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={p.objective === o.value}
+                className={p.objective === o.value ? "on" : ""}
+                onClick={() => p.onObjective(o.value)}
+              >
+                {o.label}
+              </button>
+              <ObjectiveModeHelp objective={o.value} />
+            </div>
+          ))}
+        </div>
+      ) : (
+        p.friendCount === 2 && <p className="hint">{TWO_FRIEND_OBJECTIVE_NOTE}</p>
+      )}
       <SpeedPicker speed={p.speed} onSpeed={p.onSpeed} />
       {p.waitMessage && (
         <div className="solve-wait" role="status">

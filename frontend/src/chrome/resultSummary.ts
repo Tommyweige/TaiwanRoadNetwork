@@ -1,4 +1,4 @@
-import { farthestFriend, rankFriends } from "../components/resultView";
+import { allDriveTimesSummary } from "../components/resultView";
 import { meetingTitle } from "../map/routeGeometry";
 import type { SolveOk } from "../types/api";
 
@@ -17,6 +17,5 @@ export function resultSummary(input: {
 }): ResultSummaryLine {
   if (!input.result) return { title: "結果", who: "", time: "" };
   const title = input.kind === "fixed" ? input.destinationName : meetingTitle(input.result);
-  const person = farthestFriend(input.result) ?? rankFriends(input.result)[0];
-  return { title, who: person?.name ?? "", time: person?.driveText ?? "" };
+  return { title, who: allDriveTimesSummary(input.result), time: "" };
 }

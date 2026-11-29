@@ -4,6 +4,7 @@ export { MSG_NO_ROOM };
 
 export const ROOM_PATH_INVALID = "這個房間連結不正確。";
 export const ROOM_LINK_HOME_LABEL = "回到首頁";
+export const ROOM_EXPIRED_HEADLINE = "這個房間已經關了，請朋友再傳一次連結";
 
 /** Code from `/r/<code>`, `invalid` when the path shape is wrong, or null when not a room URL. */
 export type RoomPathCode = string | "invalid" | null;
@@ -22,6 +23,11 @@ export function roomPathFor(code: string): string {
 
 export function roomShareUrl(origin: string, code: string): string {
   return `${origin}${roomPathFor(code)}`;
+}
+
+/** Clipboard text: full invite URL plus one short line in Chinese. */
+export function roomInviteCopyText(origin: string, code: string): string {
+  return `${roomShareUrl(origin, code)}\n一起在地圖上找碰面地點（房間 ${code}）`;
 }
 
 export function pushRoomPath(code: string): void {

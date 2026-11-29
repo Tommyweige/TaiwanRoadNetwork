@@ -68,7 +68,7 @@ describe("targetChoices", () => {
 
 describe("targetLabel", () => {
   it("names each target", () => {
-    expect(targetLabel("friend")).toBe("加為朋友");
+    expect(targetLabel("friend")).toBe("設定我在哪裡");
     expect(targetLabel("destination")).toBe("目的地");
     expect(targetLabel("person")).toBe("出發的人");
   });
@@ -91,8 +91,8 @@ describe("nextPointHint", () => {
   });
 
   it("adds a friend until there are 10", () => {
-    expect(nextPointHint("friend", empty)).toBe("加入朋友");
-    expect(nextPointHint("friend", { ...empty, friendCount: 9 })).toBe("加入朋友");
+    expect(nextPointHint("friend", empty)).toBe("設定我在哪裡");
+    expect(nextPointHint("friend", { ...empty, friendCount: 9 })).toBe("設定我在哪裡");
     expect(nextPointHint("friend", { ...empty, friendCount: 10 })).toBe("人數已滿（10 位）");
   });
 

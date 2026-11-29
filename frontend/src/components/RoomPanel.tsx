@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ChevronDown } from "lucide-react";
-import { ROOM_LINK_HOME_LABEL } from "../rooms/roomLink";
+import { ROOM_LINK_HOME_LABEL, roomInviteCopyText } from "../rooms/roomLink";
 import type { RoomPanelModel } from "../rooms/useRoom";
 
 /** Survives inspector remounts for this tab. Closed until someone opens it. */
@@ -34,6 +34,13 @@ export default function RoomPanel({ room }: { room: RoomPanelModel }) {
   const inRoom = room.selfId !== null && room.code !== null;
   const banner = room.linkError ?? (room.needsHomeLink ? room.error : null);
 
+  useEffect(() => {
+    if (room.openNonce > 0) {
+      setOpen(true);
+      writeOpen(true);
+    }
+  }, [room.openNonce]);
+
   function toggle() {
     setOpen((value) => {
       const next = !value;
@@ -65,6 +72,11 @@ export default function RoomPanel({ room }: { room: RoomPanelModel }) {
         </button>
       </h2>
       <div id="room-panel-body" className="room-panel__body" hidden={!open}>
+        {busy && (
+          <p className="room-connecting" role="status">
+            連線中…
+          </p>
+        )}
         {inRoom ? (
           <>
             <p className="hint">你只能移動自己的朋友。其他人的位置會即時更新。找集合點仍在這台電腦計算。</p>
@@ -72,7 +84,10 @@ export default function RoomPanel({ room }: { room: RoomPanelModel }) {
               <button
                 type="button"
                 onClick={() => {
-                  const url = room.shareUrl ?? room.code ?? "";
+                  const url =
+                    room.shareUrl && room.code
+                      ? roomInviteCopyText(window.location.origin, room.code)
+                      : room.shareUrl ?? room.code ?? "";
                   void room.onCopy(url).then((ok) => {
                     setCopied(ok);
                     setCopyFailed(!ok);
@@ -129,7 +144,7 @@ export default function RoomPanel({ room }: { room: RoomPanelModel }) {
             </div>
           </>
         )}
-        {banner && (
+        {banner && !room.roomExpired && (
           <p className="warn" role="alert">
             {banner}
             {room.needsHomeLink && (

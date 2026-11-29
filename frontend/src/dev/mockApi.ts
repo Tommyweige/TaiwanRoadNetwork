@@ -11,7 +11,7 @@
  *   (those inside the viewbox when any are there). A typed query matches the
  *   Traditional name, so simplified input hits the same places, ranked by prefix,
  *   then 景點, then distance, at most 8.
- * - snapCheck(): nearest grid node; farther than 2 km is off the network, within 300 m is ok.
+ * - snapCheck(): nearest grid node; farther than 2 km is off the network.
  * - metroRoutes(): one short 文湖線 segment in that line's published color (#b57a25), labelled 動物園.
  */
 import type { Api } from "../api/client";
@@ -481,7 +481,7 @@ async function snapCheck(points: SnapCheckPoint[]): Promise<SnapCheckResult[]> {
     }
     return {
       id: p.id,
-      ok: bestD <= 300,
+      ok: bestD <= 2000,
       snap_distance_m: Math.round(bestD * 10) / 10,
       snapped_lng: grid.lon[best]!,
       snapped_lat: grid.lat[best]!,

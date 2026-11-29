@@ -123,7 +123,7 @@ const ADDITIVE = {
 } as const;
 
 /** Dark translucent chip behind labels on the dark map. */
-const CHIP: [number, number, number, number] = [12, 14, 24, 215];
+const CHIP: [number, number, number, number] = [8, 10, 18, 235];
 
 export interface SceneInput {
   run: PreparedRun;

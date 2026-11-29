@@ -109,6 +109,36 @@ def test_join_unknown_or_malformed_code():
     assert guest.sent[-1]["message"] == MSG_NO_ROOM
 
 
+def test_join_without_coordinates_then_move_propagates():
+    hub = RoomHub()
+    host = FakeWS()
+    opened = _create(hub, host)
+    guest = FakeWS()
+    run(hub.handle(guest, {"op": "join", "code": opened["code"], "name": "小華", "password": ""}))
+    guest_id = guest.sent[-1]["self_id"]
+    assert guest.sent[-1]["friends"][1]["placed"] is False
+    run(hub.handle(guest, {"op": "move", "lng": 121.52, "lat": 25.04}))
+    by_id = {friend["id"]: friend for friend in host.sent[-1]["friends"]}
+    assert by_id[guest_id]["lng"] == 121.52
+    assert by_id[guest_id]["lat"] == 25.04
+    assert by_id[guest_id]["placed"] is True
+
+
+def test_join_with_coordinates_starts_placed():
+    hub = RoomHub()
+    opened = _create(hub, FakeWS())
+    guest = FakeWS()
+    run(
+        hub.handle(
+            guest,
+            {"op": "join", "code": opened["code"], "name": "小華", "password": "", "lng": 121.48, "lat": 25.01},
+        )
+    )
+    joined = guest.sent[-1]
+    assert joined["friends"][1]["placed"] is True
+    assert abs(joined["friends"][1]["lng"] - 121.48) < 0.02
+
+
 def test_a_connection_moves_only_its_own_pin():
     hub = RoomHub()
     host = FakeWS()
