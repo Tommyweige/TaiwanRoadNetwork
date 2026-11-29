@@ -419,6 +419,7 @@
 
 .chrome-capsule,
 .chrome-card,
+.chrome-tabbar,
 .chrome-tabs {
   font-size: 1.0625rem;
   line-height: 1.375rem;
@@ -473,9 +474,44 @@
   line-height: 1.375rem;
 }
 
-.chrome-capsule__layers {
+.chrome-more {
   position: relative;
   flex: 0 0 auto;
+  align-self: flex-start;
+}
+
+.chrome-more__button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: #f2f2f7;
+}
+
+.chrome-more__button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.chrome-more__button[aria-expanded="true"] {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+/* Opens under the … button, in that column, so it does not cover the search field. */
+.chrome-more__panel {
+  position: absolute;
+  z-index: 2;
+  top: calc(100% + 8px);
+  right: 0;
+}
+
+.chrome-more__panel[hidden] {
+  display: none;
 }
 
 .chrome-capsule .search-row input {
@@ -614,16 +650,56 @@
   min-height: 0;
 }
 
-.chrome-tabs {
+.chrome-tabbar {
   position: fixed;
   z-index: 26;
   left: 16px;
   right: 16px;
   bottom: calc(env(safe-area-inset-bottom, 0px) + 16px);
   display: flex;
+  align-items: center;
+  gap: 4px;
   min-height: 62px;
   padding: 4px;
   border-radius: 999px;
+}
+
+.chrome-tabs {
+  flex: 1 1 auto;
+  display: flex;
+  min-width: 0;
+  min-height: 44px;
+}
+
+.chrome-send {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: #0a84ff;
+  color: #fff;
+}
+
+.chrome-send:hover:not(:disabled) {
+  background: #409cff;
+}
+
+.chrome-send:disabled {
+  background: rgba(10, 132, 255, 0.28);
+  border-style: none;
+  color: rgba(255, 255, 255, 0.72);
+  opacity: 1;
+}
+
+.chrome-send svg {
+  transform: rotate(-45deg);
 }
 
 .chrome-tabs button {
@@ -662,6 +738,7 @@
 .chrome-capsule button,
 .chrome-capsule input,
 .chrome-tabs button,
+.chrome-send,
 .chrome-grabber {
   min-height: 44px;
 }

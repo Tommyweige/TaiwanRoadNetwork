@@ -4,7 +4,7 @@ import { IconLayer } from "@deck.gl/layers";
 import { Layers, Locate, Minus, Plus } from "lucide-react";
 import { maplibregl } from "./maplibreSetup";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from "react";
 import { createPortal } from "react-dom";
 import type { Player } from "../animation/player";
 import type { Friend } from "../components/friends";
@@ -103,6 +103,11 @@ interface Props {
    * Otherwise they sit inline in the map capsule.
    */
   layersHost?: HTMLElement | null;
+  /**
+   * When set, the whole control capsule renders into this element
+   * instead of sitting on the map. Phone uses this for the … menu.
+   */
+  controlsHost?: HTMLElement | null;
 }
 
 export interface CameraRequest {
@@ -315,6 +320,7 @@ export default function MapView({
   markerWarnings,
   lockedFriendIds,
   layersHost = null,
+  controlsHost = null,
   metroRoutes = [],
   onDrawingRoutes,
   searching = false,
@@ -365,6 +371,7 @@ export default function MapView({
   const [attribOpen, setAttribOpen] = useState(false);
   const [zoomStop, setZoomStop] = useState({ min: false, max: false });
   const attribBodyRef = useRef<HTMLDivElement>(null);
+  const attribNodeRef = useRef<HTMLElement | null>(null);
   const choiceRef = useRef(choice);
   choiceRef.current = choice;
   const metroRef = useRef(metroRoutes);
@@ -401,10 +408,15 @@ export default function MapView({
     // Text links only. The capsule's own button folds and opens them.
     map.addControl(new maplibregl.AttributionControl({ compact: false }));
     const attrib = map.getContainer().querySelector(".maplibregl-ctrl-attrib");
-    const attribToggle = attrib?.querySelector(".maplibregl-ctrl-attrib-button");
-    attribToggle?.setAttribute("hidden", "");
-    attribToggle?.setAttribute("aria-hidden", "true");
-    if (attrib && attribBodyRef.current) attribBodyRef.current.appendChild(attrib);
+    if (attrib instanceof HTMLElement) {
+      attribNodeRef.current = attrib;
+      const attribToggle = attrib.querySelector(".maplibregl-ctrl-attrib-button");
+      attribToggle?.setAttribute("hidden", "");
+      attribToggle?.setAttribute("aria-hidden", "true");
+      if (attribBodyRef.current && attrib.parentElement !== attribBodyRef.current) {
+        attribBodyRef.current.appendChild(attrib);
+      }
+    }
     const popup = new maplibregl.Popup({ closeButton: true, closeOnClick: false, offset: 12 });
     const pendingPopup = new maplibregl.Popup({ closeButton: true, closeOnClick: false, offset: 12 });
     pendingPopup.on("close", () => {
@@ -751,6 +763,13 @@ export default function MapView({
     drawRef.current?.();
   }, [labelResult]);
 
+  // The phone menu portals the capsule into another node, so park the attribution there again.
+  useLayoutEffect(() => {
+    const node = attribNodeRef.current;
+    const body = attribBodyRef.current;
+    if (node && body && node.parentElement !== body) body.appendChild(node);
+  });
+
   const layers = (
     <BaseLayerControl
       choice={choice}
@@ -768,15 +787,8 @@ export default function MapView({
     });
   };
 
-  return (
-    <div className="map-wrap">
-      <div ref={container} className="map" />
-      {!mapLoaded && (
-        <p className="map-loading" role="status">
-          地圖載入中…
-        </p>
-      )}
-      <div className="map-capsule">
+  const capsule = (
+    <div className={controlsHost ? "map-capsule map-capsule--menu" : "map-capsule"}>
         <button
           type="button"
           aria-label="放大"
@@ -812,6 +824,17 @@ export default function MapView({
           <div id="map-attribution" className="map-attrib__body" hidden={!attribOpen} ref={attribBodyRef} />
         </div>
       </div>
+  );
+
+  return (
+    <div className="map-wrap">
+      <div ref={container} className="map" />
+      {!mapLoaded && (
+        <p className="map-loading" role="status">
+          地圖載入中…
+        </p>
+      )}
+      {controlsHost ? createPortal(capsule, controlsHost) : capsule}
     </div>
   );
 }
