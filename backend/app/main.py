@@ -148,6 +148,7 @@ class Meeting(BaseModel):
     lat: float
     county: str | None
     district: str | None
+    road: str | None
 
 
 class FriendRoute(BaseModel):

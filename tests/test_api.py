@@ -9,7 +9,7 @@ import pytest
 from app.algorithms.dijkstra import Dijkstra
 from app.bundle import decode_bundle
 from app.graph.build import build_graph
-from app.graph.snap import snap_friends
+from app.graph.snap import road_name_at, snap_friends
 from app.graph.store import RoadGraph
 from app.main import app
 from app.optimization.meeting_point import TIE_NOTE, solve_meeting
@@ -194,13 +194,13 @@ def _expected_meeting(cache_dir, friends, objective="min_sum"):
     overlay = snap_friends(graph, region, [(f["friend_id"], f["lng"], f["lat"]) for f in friends])
     adjacency = overlay.apply(region.adjacency())
     sources = {f["friend_id"]: overlay.results[f["friend_id"]].node_id for f in friends}
-    return graph, solve_meeting(adjacency, sources, objective=objective, trace=False)
+    return graph, overlay, solve_meeting(adjacency, sources, objective=objective, trace=False)
 
 
 @pytest.mark.parametrize("objective", ["min_sum", "minimax"])
 def test_solve_three_friends(client, cache, objective):
     body = client.post("/api/meeting/solve", json=_request(THREE, objective)).json()
-    graph, expected = _expected_meeting(cache[0], THREE, objective)
+    graph, overlay, expected = _expected_meeting(cache[0], THREE, objective)
 
     assert body["status"] == "ok"
     assert body["objective"] == objective
@@ -208,6 +208,8 @@ def test_solve_three_friends(client, cache, objective):
     assert m["node_id"] == expected.meeting_node
     assert (m["lon"], m["lat"]) == pytest.approx(graph.node_lonlat(expected.meeting_node))
     assert (m["county"], m["district"]) == ("臺北市", "信義區")
+    assert m["road"] == road_name_at(graph, overlay, expected.meeting_node)
+    assert isinstance(m["road"], str) and m["road"]
     assert body["total_distance_m"] == pytest.approx(expected.total_distance_m)
     assert body["max_distance_m"] == pytest.approx(expected.max_distance_m)
     assert body["tie_note"] == TIE_NOTE

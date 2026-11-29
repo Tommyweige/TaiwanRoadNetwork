@@ -100,10 +100,8 @@ export function roadsOpacity(finished: boolean, reveal: number): number {
 /** Higher wins when labels overlap. */
 const MEETING_LABEL_PRIORITY = 2;
 const ROUTE_LABEL_PRIORITY = 1;
-const PLACE_LABEL_PRIORITY = 0;
 
 /** Label looks; labelPlacement estimates their screen boxes from the same numbers. */
-const PLACE_LABEL = { size: 11, padding: [3, 1] as [number, number], offsetY: -14, baseline: "center" as const };
 const ROUTE_LABEL = { size: 15, padding: [7, 4] as [number, number], offsetY: 20, baseline: "top" as const };
 const MEETING_LABEL = { size: 17, padding: [8, 4] as [number, number], offsetY: -24, baseline: "center" as const };
 
@@ -208,15 +206,9 @@ export function buildLayers({ run, result, stepOf, finished, reveal, endLabel, p
 
   const revealed = reveal >= 1;
   const pinTitle = endLabel ?? meetingTitle(result);
-  // Once the pin shows a place's name, that place's own small label would just repeat it.
-  const placeLabelHidden = revealed ? pinTitle : undefined;
-  const places = result.nearby_places.filter((d) => placeLabelOf(d) !== placeLabelHidden);
   const routes = revealed ? routeLabels(result, 1) : [];
-  const shown = project ? visibleLabels(project, result, pinTitle, revealed, routes, places) : undefined;
-  layers.push(
-    ...routeLayers(result, reveal),
-    ...placeLayers(result.nearby_places, shown ? places.filter((_, i) => shown.has(`place-${i}`)) : places),
-  );
+  const shown = project ? visibleLabels(project, result, pinTitle, revealed, routes) : undefined;
+  layers.push(...routeLayers(result, reveal), ...placeLayers(result.nearby_places));
   if (revealed) {
     layers.push(
       ...meetingPinLayers(result),
@@ -227,16 +219,13 @@ export function buildLayers({ run, result, stepOf, finished, reveal, endLabel, p
   return layers;
 }
 
-const placeLabelOf = (d: NearbyPlace) => d.name || d.category;
-
-/** Keys ("meeting", "route-<friendId>", "place-<index>") of the labels that fit without covering a higher-priority one. */
+/** Keys ("meeting", "route-<friendId>") of the labels that fit without covering a higher-priority one. */
 function visibleLabels(
   project: (p: LonLat) => [number, number],
   result: SolveOk,
   pinTitle: string,
   revealed: boolean,
   routes: RouteLabel[],
-  places: NearbyPlace[],
 ): Set<string> {
   const candidate = (key: string, priority: number, at: LonLat, spec: LabelSpec): LabelCandidate => ({
     key,
@@ -255,9 +244,6 @@ function visibleLabels(
       all.push(candidate(`route-${r.friendId}`, ROUTE_LABEL_PRIORITY, r.position, { text: r.text, ...ROUTE_LABEL }));
     }
   }
-  places.forEach((p, i) =>
-    all.push(candidate(`place-${i}`, PLACE_LABEL_PRIORITY, [p.lon, p.lat], { text: placeLabelOf(p), ...PLACE_LABEL })),
-  );
   return placeLabels(all);
 }
 
@@ -304,9 +290,10 @@ function routeLayers(result: SolveOk, reveal: number): Layer[] {
   ];
 }
 
-function placeLayers(places: NearbyPlace[], labelled: NearbyPlace[]): Layer[] {
+function placeLayers(places: NearbyPlace[]): Layer[] {
   return [
     // Id "places" and pickable: MapView's tooltip and popup depend on both.
+    // Shop names are not drawn; they stay behind 查看附近地點.
     new ScatterplotLayer<NearbyPlace>({
       id: "places",
       data: places,
@@ -321,20 +308,6 @@ function placeLayers(places: NearbyPlace[], labelled: NearbyPlace[]): Layer[] {
       pickable: true,
       autoHighlight: true,
       highlightColor: [255, 255, 255, 120],
-    }),
-    new TextLayer<NearbyPlace>({
-      id: "place-labels",
-      data: labelled,
-      getPosition: (d) => [d.lon, d.lat],
-      getText: placeLabelOf,
-      characterSet: "auto",
-      fontFamily: FONT,
-      getSize: PLACE_LABEL.size,
-      getPixelOffset: [0, PLACE_LABEL.offsetY],
-      getColor: [215, 222, 235, 255],
-      background: true,
-      getBackgroundColor: CHIP,
-      backgroundPadding: PLACE_LABEL.padding,
     }),
   ];
 }

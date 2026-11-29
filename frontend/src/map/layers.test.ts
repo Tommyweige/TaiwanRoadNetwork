@@ -91,13 +91,12 @@ describe("buildLayers order", () => {
     expect(layers(false, 0.5).map((l) => l.id)).toEqual(SEARCH);
   });
 
-  it("stacks route glows, cores, places, the meeting pin, then labels once fully revealed", () => {
+  it("stacks route glows, cores, place dots, the meeting pin, then labels once fully revealed", () => {
     expect(layers(true, 1).map((l) => l.id)).toEqual([
       ...SEARCH,
       "route-glow",
       "route-core",
       "places",
-      "place-labels",
       "meeting-glow",
       "meeting",
       "route-labels",
@@ -106,15 +105,14 @@ describe("buildLayers order", () => {
   });
 
   it("shows nothing at the meeting point and no route labels while still revealing", () => {
-    expect(layers(true, 0.5).map((l) => l.id)).toEqual([...SEARCH, "route-glow", "route-core", "places", "place-labels"]);
+    expect(layers(true, 0.5).map((l) => l.id)).toEqual([...SEARCH, "route-glow", "route-core", "places"]);
   });
 
-  it("does not repeat the meeting pin's place name as a small place label once revealed", () => {
-    const labelsOf = (all: Layers) =>
-      (all.find((l) => l.id === "place-labels")?.props.data as { name: string }[]).map((p) => p.name);
-    expect(labelsOf(layers(true, 0.5))).toEqual(["店"]);
-    expect(labelsOf(layers(true, 1))).toEqual([]);
-    expect(labelsOf(layers(true, 1, "終點"))).toEqual(["店"]);
+  it("does not draw nearby place names on the map", () => {
+    for (const reveal of [0, 0.5, 1]) {
+      expect(layers(true, reveal).some((l) => l.id === "place-labels")).toBe(false);
+    }
+    expect(layers(true, 1, "終點").some((l) => l.id === "place-labels")).toBe(false);
   });
 });
 
@@ -229,28 +227,14 @@ describe("buildLayers labels", () => {
     expect(mapData(all, "meeting-label", "getText")).toHaveLength(1);
   });
 
-  it("drops a place label that would sit under the meeting label", () => {
-    // Meeting at (1, 0) and the place at (1, 0.001) land 1px apart on screen.
-    const project = ([lon, lat]: [number, number]): [number, number] => [lon * 1000, -lat * 1000];
-    const all = buildLayers({ run, result, stepOf: () => 1, finished: true, reveal: 1, endLabel: "終點", project });
-    expect(mapData(all, "meeting-label", "getText")).toEqual(["終點"]);
-    expect(mapData(all, "place-labels", "getText")).toEqual([]);
-  });
-
-  it("keeps a place label far from every other label", () => {
-    const project = ([lon, lat]: [number, number]): [number, number] => [lon * 1e6, -lat * 1e6];
-    const all = buildLayers({ run, result, stepOf: () => 1, finished: true, reveal: 1, endLabel: "終點", project });
-    expect(mapData(all, "place-labels", "getText")).toEqual(["店"]);
-  });
-
-  it("prefers the meeting label over route labels, and route labels over place labels", () => {
+  it("prefers the meeting label over route labels", () => {
     // Meeting far away; both route labels stacked on one spot; the place hangs into the route label's chip.
     const project = ([lon, lat]: [number, number]): [number, number] =>
       lon === 1 && lat === 0 ? [1e6, 1e6] : lat === 0.001 ? [0, 30] : [0, 0];
     const all = buildLayers({ run, result, stepOf: () => 1, finished: true, reveal: 1, endLabel: "終點", project });
     expect(mapData(all, "meeting-label", "getText")).toEqual(["終點"]);
     expect(mapData(all, "route-labels", "getText")).toHaveLength(1);
-    expect(mapData(all, "place-labels", "getText")).toEqual([]);
+    expect(all.some((l) => l.id === "place-labels")).toBe(false);
 
     // Meeting chip (centred 24px above its pin) reaches down over the route labels' chips.
     const stacked = ([lon, lat]: [number, number]): [number, number] =>

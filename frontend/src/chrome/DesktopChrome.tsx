@@ -3,23 +3,54 @@ import { AlgoBlock, Footnote, ModeBody, ModeSegments, PlaybackBlock, ResultBlock
 import "./chrome.css";
 
 /** Desktop chrome: a floating toolbar for mode and search, and a right inspector for the rest. */
-export default function DesktopChrome({ model }: { model: ChromeModel }) {
+export default function DesktopChrome({
+  model,
+  open,
+  onToggle,
+}: {
+  model: ChromeModel;
+  open: boolean;
+  onToggle: () => void;
+}) {
   return (
     <>
-      <div className="chrome-toolbar chrome-glass chrome-glass--thin" role="toolbar" aria-label="工具列">
+      <div
+        className={
+          open
+            ? "chrome-toolbar chrome-glass chrome-glass--thin"
+            : "chrome-toolbar chrome-glass chrome-glass--thin is-panel-collapsed"
+        }
+        role="toolbar"
+        aria-label="工具列"
+      >
         <ModeSegments model={model} />
         <SearchBlock model={model} />
       </div>
-      <aside className="chrome-inspector chrome-glass chrome-glass--readable" aria-label="控制面板">
-        <div className="chrome-scroll">
-          <StaleBar model={model} />
-          <ResultBlock model={model} />
-          <ModeBody model={model} />
-          <PlaybackBlock model={model} />
-          <AlgoBlock model={model} />
-          <Footnote model={model} />
-        </div>
-      </aside>
+      {open ? (
+        <aside id="desktop-inspector" className="chrome-inspector chrome-glass chrome-glass--readable" aria-label="控制面板">
+          <button
+            type="button"
+            className="chrome-inspector__toggle"
+            aria-expanded={true}
+            aria-controls="desktop-inspector"
+            onClick={onToggle}
+          >
+            收合控制面板
+          </button>
+          <div className="chrome-scroll">
+            <StaleBar model={model} />
+            <ResultBlock model={model} />
+            <ModeBody model={model} />
+            <PlaybackBlock model={model} />
+            <AlgoBlock model={model} />
+            <Footnote model={model} />
+          </div>
+        </aside>
+      ) : (
+        <button type="button" className="chrome-panel-toggle chrome-glass chrome-glass--thin" aria-expanded={false} onClick={onToggle}>
+          展開控制面板
+        </button>
+      )}
     </>
   );
 }

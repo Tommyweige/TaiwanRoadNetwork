@@ -28,6 +28,8 @@ export interface MeetingPoint {
   lat: number;
   county: string | null;
   district: string | null;
+  /** Road at this 路口. Null when every incident edge is unnamed. */
+  road?: string | null;
 }
 
 export interface FriendResult {
