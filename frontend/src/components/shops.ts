@@ -1,0 +1,48 @@
+import type { FairShop, SolveOk } from "../types/api";
+import { formatKm, formatLocation } from "./format";
+import { googleMapsPlaceUrl } from "./nearbyPlaces";
+
+/** The shop to draw. An unknown id falls back to the fairest one. */
+export function selectedShop(shops: readonly FairShop[], placeId: string | null): FairShop | null {
+  if (shops.length === 0) return null;
+  return shops.find((shop) => shop.place_id === placeId) ?? shops[0] ?? null;
+}
+
+/**
+ * Point the meeting pin and each friend's route at one shop.
+ * Search stats (visited nodes, time) stay on the original friend rows.
+ */
+export function applySelectedShop(result: SolveOk, placeId: string | null): SolveOk {
+  const shops = result.shops ?? [];
+  const shop = selectedShop(shops, placeId);
+  if (shop === null) return result;
+  const legs = new Map(shop.friends.map((leg) => [leg.friend_id, leg]));
+  const first = shops[0];
+  return {
+    ...result,
+    meeting: {
+      ...result.meeting,
+      name: shop.name,
+      lon: shop.lon,
+      lat: shop.lat,
+      county: shop.county,
+      district: shop.district,
+      road: first !== undefined && shop.place_id === first.place_id ? result.meeting.road : null,
+    },
+    total_distance_m: shop.total_distance_m,
+    max_distance_m: shop.max_distance_m,
+    friends: result.friends.map((friend) => {
+      const leg = legs.get(friend.friend_id);
+      if (leg === undefined) return friend;
+      return { ...friend, name: leg.name, distance_m: leg.distance_m, path: leg.path };
+    }),
+  };
+}
+
+/** Text for a LINE group: shop, each friend's road distance, and a maps link. */
+export function shopShareText(shop: FairShop): string {
+  const where = formatLocation(shop.county, shop.district);
+  const kind = where === "無法判斷縣市" ? shop.category : `${shop.category}，${where}`;
+  const legs = shop.friends.map((leg) => `${leg.name} ${formatKm(leg.distance_m)}`).join("、");
+  return `${shop.name}（${kind}）\n${legs}\n${googleMapsPlaceUrl(shop)}`;
+}

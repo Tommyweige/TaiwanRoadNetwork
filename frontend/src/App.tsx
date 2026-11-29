@@ -19,14 +19,14 @@ import {
   fixedSummary,
   toFixedSolveRequest,
 } from "./components/destination";
-import NearbyPlacesHint from "./components/NearbyPlacesHint";
 import { DEFAULT_SPEED, formatKm, speedDurationMs, type Speed } from "./components/format";
-import { OBJECTIVE_LABEL } from "./components/SolveControls";
 import { toFriendInputs, withFriendNames } from "./components/friends";
 import { suggestionCenter, type SearchTarget } from "./components/search";
 import { useRoom } from "./rooms/useRoom";
 import { onTaiwanIsland } from "./map/island";
 import { initialSession, sessionReducer, type Mode } from "./components/session";
+import { OBJECTIVE_LABEL } from "./components/SolveControls";
+import { applySelectedShop } from "./components/shops";
 import DesktopChrome from "./chrome/DesktopChrome";
 import PhoneChrome from "./chrome/PhoneChrome";
 import { fitPadding } from "./chrome/fitPadding";
@@ -350,11 +350,16 @@ export default function App() {
 
   const onSolve = async (objectiveOverride?: Objective) => {
     const tab = "meeting" as const;
-    const { friends: inputs, objective: goal } = session.meeting;
+    const meeting = sessionRef.current.meeting;
+    if (meeting.categories.length === 0 || meeting.friends.length < 2) return;
     const token = beginRun(tab);
     try {
       const api = await getApi();
-      const res = await api.solve({ friends: toFriendInputs(inputs), objective: objectiveOverride ?? goal });
+      const res = await api.solve({
+        friends: toFriendInputs(meeting.friends),
+        objective: objectiveOverride ?? meeting.objective,
+        categories: meeting.categories,
+      });
       if (sessionRef.current[tab].token !== token) return;
       if (res.status !== "ok") {
         dispatch({ type: "runFailed", tab, token, error: solveFailureMessage(res) });
@@ -409,15 +414,16 @@ export default function App() {
   const tooFew = friends.length < 2;
   const isFixed = mode === "fixed";
 
-  /** The run's result as shown, with the friends' current names (renames keep the run). */
-  const shownResult = useMemo(
-    () => (run === null ? null : withFriendNames(run.result, friends)),
-    [run, friends],
-  );
+  const [shopPick, setShopPick] = useState<{ runId: string; placeId: string } | null>(null);
+  const selectedShopId = shopPick !== null && run !== null && shopPick.runId === run.result.run_id ? shopPick.placeId : null;
+
+  /** The run's result as shown, with the friends' current names and the chosen shop. */
+  const shownResult = useMemo(() => {
+    if (run === null) return null;
+    return applySelectedShop(withFriendNames(run.result, friends), selectedShopId);
+  }, [run, friends, selectedShopId]);
 
   const finished = run?.player.status === "finished";
-  const showPlacesHint =
-    mode === "meeting" && finished === true && shownResult !== null && !active.stale;
   const pointLabel = useMemo(
     () => (finished && shownResult ? selectedPointLabel(shownResult.meeting) : null),
     [finished, shownResult],
@@ -509,8 +515,14 @@ export default function App() {
     onResetDestination,
     speed,
     onSpeed,
-    canSolve: !tooFew,
+    canSolve: !tooFew && session.meeting.categories.length > 0,
     onSolve: () => void onSolve(),
+    categories: session.meeting.categories,
+    onToggleCategory: (id) => dispatch({ type: "toggleCategory", id }),
+    selectedShopId,
+    onSelectShop: (placeId) => {
+      if (run !== null) setShopPick({ runId: run.result.run_id, placeId });
+    },
     canFixed: toFixedSolveRequest(friends, destination) !== null,
     onFixedSolve: () => void onFixedSolve(),
     showOneMoreHint: mode === "meeting" && friends.length === 1,
@@ -552,9 +564,6 @@ export default function App() {
         <PhoneChrome model={model} onControlsHost={setControlsHost} />
       ) : (
         <DesktopChrome model={model} open={inspectorOpen} onToggle={() => setInspectorOpen((value) => !value)} />
-      )}
-      {showPlacesHint && shownResult && (
-        <NearbyPlacesHint key={shownResult.run_id} places={shownResult.nearby_places} />
       )}
     </div>
   );

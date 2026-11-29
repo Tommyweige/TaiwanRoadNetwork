@@ -1,4 +1,4 @@
-import type { SolveSnapFailed, SolveUnreachable } from "../types/api";
+import type { SolveNoShop, SolveSnapFailed, SolveUnreachable } from "../types/api";
 
 export const NETWORK_MESSAGE = "無法連線到後端，請確認後端已啟動";
 
@@ -21,6 +21,6 @@ export function httpErrorMessage(status: number, body: unknown): string {
   return `後端發生錯誤（HTTP ${status}）`;
 }
 
-export function solveFailureMessage(r: SolveSnapFailed | SolveUnreachable): string {
+export function solveFailureMessage(r: SolveSnapFailed | SolveUnreachable | SolveNoShop): string {
   return r.message;
 }

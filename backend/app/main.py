@@ -20,6 +20,7 @@ from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddle
 
 from app import coverage, metro
 from app.geocode import Geocoder, GeocodeUnavailable
+from app.places.categories import SHOP_CATEGORY_IDS, ordered_categories
 from app.service import (
     DATA_SOURCE,
     DESTINATION_ID,
@@ -83,6 +84,15 @@ class SolveRequest(BaseModel):
     friends: list[Friend] = Field(min_length=1, max_length=10)
     objective: Literal["min_sum", "minimax"] = "min_sum"
     destination: LatLng | None = None
+    categories: list[str] = Field(default_factory=list, max_length=8)
+
+    @field_validator("categories")
+    @classmethod
+    def known_categories(cls, values: list[str]) -> list[str]:
+        unknown = [value for value in values if value not in SHOP_CATEGORY_IDS]
+        if unknown:
+            raise ValueError("unknown category")
+        return ordered_categories(values)
 
     @field_validator("friends")
     @classmethod
@@ -156,6 +166,7 @@ class Meeting(BaseModel):
     county: str | None
     district: str | None
     road: str | None
+    name: str | None = None
 
 
 class FriendRoute(BaseModel):
@@ -181,6 +192,26 @@ class Place(BaseModel):
     distance_m: float
 
 
+class ShopLeg(BaseModel):
+    friend_id: str
+    name: str
+    distance_m: float
+    path: list[list[float]]
+
+
+class Shop(BaseModel):
+    place_id: str
+    name: str
+    category: str
+    lon: float
+    lat: float
+    county: str | None
+    district: str | None
+    total_distance_m: float
+    max_distance_m: float
+    friends: list[ShopLeg]
+
+
 class SolveOk(BaseModel):
     status: Literal["ok"]
     run_id: str
@@ -192,6 +223,7 @@ class SolveOk(BaseModel):
     tie_note: str
     friends: list[FriendRoute]
     nearby_places: list[Place]
+    shops: list[Shop] = Field(default_factory=list)
     notes: list[str]
 
 
@@ -214,7 +246,14 @@ class Unreachable(BaseModel):
     message: str
 
 
-SolveResponse = Annotated[SolveOk | SnapFailed | Unreachable, Field(discriminator="status")]
+class NoShop(BaseModel):
+    status: Literal["no_shop"]
+    message: str
+
+
+SolveResponse = Annotated[
+    SolveOk | SnapFailed | Unreachable | NoShop, Field(discriminator="status")
+]
 
 
 class RouteEnd(BaseModel):
@@ -414,7 +453,7 @@ def meeting_solve(body: SolveRequest, service: Service):
     friends = [f.model_dump() for f in body.friends]
     if body.destination is not None:
         return service.solve_fixed(friends, body.destination.model_dump())
-    return service.solve(friends, body.objective)
+    return service.solve(friends, body.objective, body.categories)
 
 
 @app.post("/api/algorithm/dijkstra", response_model=RouteResponse)

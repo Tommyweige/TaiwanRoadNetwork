@@ -13,7 +13,7 @@ from app.graph.snap import road_name_at, snap_friends
 from app.graph.store import RoadGraph
 from app.main import app
 from app.optimization.meeting_point import TIE_NOTE, solve_meeting
-from app.places.build import save_admin_areas, save_places
+from app.places.build import save_admin_areas, save_places, snap_places_to_nodes
 from app.service import PlaygroundService
 from fastapi.testclient import TestClient
 from shapely.geometry import LineString, Point, box
@@ -115,11 +115,15 @@ def _write_cache(path, extra_rows=()):
             "place_id": [p[0] for p in pts],
             "name": [p[1] for p in pts],
             "category": [p[2] for p in pts],
+            "category_ids": ["cafe", "convenience", "", "restaurant", "", ""],
             "lon": [p[3] for p in pts],
             "lat": [p[4] for p in pts],
         },
         geometry=[Point(p[3], p[4]) for p in pts],
         crs="EPSG:4326",
+    )
+    places = snap_places_to_nodes(
+        places, nodes["node_id"].to_numpy(), nodes["lon"].to_numpy(), nodes["lat"].to_numpy()
     )
     save_places(places, path / "places.parquet")
     meta = {
@@ -236,6 +240,61 @@ def test_solve_three_friends(client, cache, objective):
         assert f["execution_time_ms"] >= 0
 
     assert client.get(f"/api/runs/{body['run_id']}/result").json() == body
+
+
+@pytest.mark.parametrize("objective", ["min_sum", "minimax"])
+def test_solve_ranks_real_shops(client, objective):
+    req = _request(THREE, objective)
+    req["categories"] = ["restaurant", "cafe", "convenience"]
+    body = client.post("/api/meeting/solve", json=req).json()
+
+    assert body["status"] == "ok"
+    assert body["nearby_places"] == []
+    assert body["tie_note"] == "依規則選出的店，可能有其他同樣公平的店"
+    shops = body["shops"]
+    assert 1 <= len(shops) <= 10
+    assert {shop["name"] for shop in shops} <= {"咖啡甲", "便利乙", "遠方餐廳"}
+    assert "公園丙" not in {shop["name"] for shop in shops}
+    top = shops[0]
+    assert body["meeting"]["name"] == top["name"]
+    assert (body["meeting"]["lon"], body["meeting"]["lat"]) == (top["lon"], top["lat"])
+    assert top["county"] == "臺北市" and top["district"] == "信義區"
+    assert [leg["name"] for leg in top["friends"]] == ["A", "B", "C"]
+    assert top["total_distance_m"] == pytest.approx(sum(leg["distance_m"] for leg in top["friends"]))
+    assert top["max_distance_m"] == pytest.approx(max(leg["distance_m"] for leg in top["friends"]))
+    key = "total_distance_m" if objective == "min_sum" else "max_distance_m"
+    assert [shop[key] for shop in shops] == sorted(shop[key] for shop in shops)
+    for leg, friend in zip(top["friends"], body["friends"], strict=True):
+        assert friend["distance_m"] == pytest.approx(leg["distance_m"])
+        assert friend["path"][-1] == pytest.approx([top["lon"], top["lat"]])
+        assert friend["path"][0] == pytest.approx([friend["snapped_lon"], friend["snapped_lat"]], abs=1e-9)
+
+
+def test_solve_rejects_an_unknown_shop_category(client):
+    req = _request(THREE)
+    req["categories"] = ["hotpot", "mall"]
+    assert client.post("/api/meeting/solve", json=req).status_code == 422
+
+
+def test_solve_says_when_no_shop_matches(client):
+    req = _request(THREE)
+    req["categories"] = ["yakiniku"]
+    assert client.post("/api/meeting/solve", json=req).json() == {
+        "status": "no_shop",
+        "message": "這幾類沒有大家都開得到的店",
+    }
+
+
+def test_solve_asks_to_preprocess_when_shops_are_not_snapped(tmp_path, monkeypatch):
+    path = tmp_path / "cache"
+    _write_cache(path)
+    places = gpd.read_parquet(path / "places.parquet").drop(columns=["node_id"])
+    save_places(places, path / "places.parquet")
+    monkeypatch.setenv("TRN_CACHE_DIR", str(path))
+    req = _request(THREE)
+    req["categories"] = ["cafe"]
+    with TestClient(app) as c:
+        assert c.post("/api/meeting/solve", json=req).json()["message"] == "店家還沒對到道路，請重新執行預處理"
 
 
 def test_solve_rejects_bad_requests(client):

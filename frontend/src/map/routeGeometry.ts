@@ -76,8 +76,10 @@ export function routeLabels(result: SolveOk, reveal: number): RouteLabel[] {
   });
 }
 
-/** Meeting pin title: nearest place name, else county + district, else 集合點. */
+/** Meeting pin title: the chosen shop, else the nearest place name, else county + district, else 集合點. */
 export function meetingTitle(result: SolveOk): string {
+  const shop = result.meeting.name?.trim();
+  if (shop) return shop;
   const place = result.nearby_places[0];
   if (place?.name) return place.name;
   const location = `${result.meeting.county ?? ""}${result.meeting.district ?? ""}`;

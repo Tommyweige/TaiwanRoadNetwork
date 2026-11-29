@@ -170,6 +170,12 @@ describe("meetingTitle", () => {
     distance_m: 10,
   };
 
+  it("prefers the chosen shop name over a nearby place", () => {
+    const r = result({ nearby_places: [place] });
+    r.meeting = { ...r.meeting, name: "紅鍋" };
+    expect(meetingTitle(r)).toBe("紅鍋");
+  });
+
   it("prefers the first nearby place name", () => {
     expect(meetingTitle(result({ nearby_places: [place] }))).toBe("大安森林公園");
   });

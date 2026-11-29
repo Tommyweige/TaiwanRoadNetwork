@@ -63,6 +63,7 @@ from app.places.build import (
 from app.places.build import (
     suggest_places as rank_places,
 )
+from app.places.rank import rank_shops
 
 MAX_RUNS = 10
 MAX_SNAP_M = 300.0
@@ -72,6 +73,9 @@ RETRY_FACTOR = 4
 COORD_DECIMALS = 6
 DATA_SOURCE = "OpenStreetMap 台灣"
 NOTES = ["未考慮轉彎限制", "結果只限分析區域內"]
+NO_SHOP_MESSAGE = "這幾類沒有大家都開得到的店"
+SHOP_CACHE_MESSAGE = "店家還沒對到道路，請重新執行預處理"
+SHOP_TIE_NOTE = "依規則選出的店，可能有其他同樣公平的店"
 CACHE_FILES = ("nodes.parquet", "edges.parquet", "admin_areas.parquet", "places.parquet",
                "meta.json")
 ROUTE_COLOR = "#00E5FF"
@@ -135,11 +139,18 @@ class _Run:
             if colors != self.friend_colors:
                 self.friend_colors = colors
                 self._cache.pop("playback.bin", None)
-            self.result = {**self.result, "friends": [
+            friends_out = [
                 {**f, "name": by_id[f["friend_id"]]["name"],
                  "color": by_id[f["friend_id"]]["color"]}
                 for f in self.result["friends"]
-            ]}
+            ]
+            shops = [
+                {**shop, "friends": [
+                    {**leg, "name": by_id[leg["friend_id"]]["name"]} for leg in shop["friends"]
+                ]}
+                for shop in self.result.get("shops", [])
+            ]
+            self.result = {**self.result, "friends": friends_out, "shops": shops}
             return _copy_result(self.result)
 
 
@@ -149,6 +160,10 @@ def _copy_result(result: dict) -> dict:
     for k in ("friends", "nearby_places"):
         if k in out:
             out[k] = [dict(x) for x in out[k]]
+    if "shops" in out:
+        out["shops"] = [
+            {**shop, "friends": [dict(leg) for leg in shop["friends"]]} for shop in out["shops"]
+        ]
     return out
 
 
@@ -273,12 +288,24 @@ class PlaygroundService:
 
     # --- solve ------------------------------------------------------------------
 
-    def solve(self, friends: list[dict], objective: str = "min_sum") -> dict:
-        """Snap ``friends`` (friend_id, name, lat, lng, color) and pick one 集合點.
+    def solve(
+        self,
+        friends: list[dict],
+        objective: str = "min_sum",
+        categories: list[str] | None = None,
+    ) -> dict:
+        """Snap ``friends`` and either rank real shops or pick one intersection.
 
-        Returns a dict with ``status`` "ok", "snap_failed" or "unreachable".
+        ``categories`` (shop category ids) ranks drivable shops of those kinds.
+        Without them, the result is still the fairest intersection. Returns a dict
+        with ``status`` "ok", "snap_failed", "unreachable" or "no_shop".
         """
-        key = self._request_key(friends, objective)
+        categories = list(categories or [])
+        if categories:
+            missing = self._shop_cache_message()
+            if missing is not None:
+                return {"status": "no_shop", "message": missing}
+        key = self._request_key(friends, [objective, categories] if categories else objective)
         run = self._lookup(key)
         if run is not None:
             return run.rename(friends)
@@ -308,6 +335,11 @@ class PlaygroundService:
             except UnreachableFriendsError as exc:
                 unreachable = exc.friend_ids
                 continue
+            if categories:
+                shops = self._fair_shops(region, overlay, meeting, friends, categories, objective)
+                if not shops:
+                    return {"status": "no_shop", "message": NO_SHOP_MESSAGE}
+                return self._store_run(key, friends, region, overlay, meeting, shops=shops)
             return self._store_run(key, friends, region, overlay, meeting)
 
         return {
@@ -550,18 +582,93 @@ class PlaygroundService:
                 messages.append(f"{_quote_names([f['name']])}附近找不到可開車的道路，請把位置移近道路")
         return {"status": "snap_failed", "friends": out, "message": "；".join(messages)}
 
+    def _shop_cache_message(self) -> str | None:
+        columns = set(self.places.columns)
+        if "node_id" not in columns or "category_ids" not in columns:
+            return SHOP_CACHE_MESSAGE
+        return None
+
+    def _fair_shops(self, region, overlay, meeting: MeetingResult, friends: list[dict],
+                    categories: list[str], objective: str) -> list[dict]:
+        """Top shops inside this region, with a road path for every friend."""
+        places = self.places
+        lo_lon, lo_lat, hi_lon, hi_lat = (float(v) for v in region.bbox)
+        hits = places.sindex.query(shapely.box(lo_lon, lo_lat, hi_lon, hi_lat), predicate="intersects")
+        subset = places.iloc[hits] if len(hits) else places.iloc[0:0]
+        dists = {f["friend_id"]: meeting.results[f["friend_id"]].dist for f in friends}
+        ranked = rank_shops(subset, dists, categories, objective)
+        shops = []
+        for row in ranked:
+            where = locate(self.admin_areas, row["lon"], row["lat"])
+            shops.append({
+                "place_id": row["place_id"],
+                "name": row["name"],
+                "category": row["category"],
+                "lon": row["lon"],
+                "lat": row["lat"],
+                "county": where[0] if where else None,
+                "district": where[1] if where else None,
+                "total_distance_m": row["total_distance_m"],
+                "max_distance_m": row["max_distance_m"],
+                "friends": self._shop_legs(overlay, meeting, friends, row["node_id"],
+                                           (row["lon"], row["lat"])),
+                "node_id": row["node_id"],
+            })
+        return shops
+
+    def _shop_legs(self, overlay: SnapOverlay, meeting: MeetingResult, friends: list[dict],
+                   node_id: int, shop: tuple[float, float]) -> list[dict]:
+        """Road path to ``node_id``, with a last point on the shop itself."""
+        node_lon, node_lat = self.graph.node_lonlat(node_id)
+        legs = []
+        for friend in friends:
+            fid = friend["friend_id"]
+            _nodes, edge_ids, distance = meeting.results[fid].path(node_id)
+            coords = self._path_coords(overlay, edge_ids, (node_lon, node_lat))
+            end = [shop[0], shop[1]]
+            if not coords or coords[-1] != end:
+                coords = [*coords, end]
+            legs.append({
+                "friend_id": fid,
+                "name": friend["name"],
+                "distance_m": distance,
+                "path": coords,
+            })
+        return legs
+
     def _store_run(self, key, friends, region, overlay, meeting: MeetingResult,
-                   meeting_lonlat: tuple[float, float] | None = None) -> dict:
+                   meeting_lonlat: tuple[float, float] | None = None,
+                   shops: list[dict] | None = None) -> dict:
         """Store a solved run. ``meeting_lonlat`` overrides the meeting node's position
-        (a fixed destination may be a virtual snap node)."""
-        mlon, mlat = meeting_lonlat or self.graph.node_lonlat(meeting.meeting_node)
-        where = locate(self.admin_areas, mlon, mlat)
+        (a fixed destination may be a virtual snap node). ``shops`` makes the top shop
+        the result instead of the intersection."""
+        top = shops[0] if shops else None
+        if top is not None:
+            mlon, mlat = top["lon"], top["lat"]
+            meeting_node = int(top["node_id"])
+            where = (top["county"], top["district"])
+            total = top["total_distance_m"]
+            worst = top["max_distance_m"]
+            tie_note = SHOP_TIE_NOTE
+            nearby: list[dict] = []
+            legs = {leg["friend_id"]: leg for leg in top["friends"]}
+        else:
+            mlon, mlat = meeting_lonlat or self.graph.node_lonlat(meeting.meeting_node)
+            meeting_node = meeting.meeting_node
+            located = locate(self.admin_areas, mlon, mlat)
+            where = (located[0], located[1]) if located else (None, None)
+            total = meeting.total_distance_m
+            worst = meeting.max_distance_m
+            tie_note = meeting.tie_note
+            nearby = nearest_places(self.places, mlon, mlat)
+            legs = {}
         friend_out = []
         for f in friends:
             fid = f["friend_id"]
             snap = overlay.results[fid]
             route = meeting.per_friend[fid]
             res = meeting.results[fid]
+            leg = legs.get(fid)
             friend_out.append({
                 "friend_id": fid,
                 "name": f["name"],
@@ -569,30 +676,33 @@ class PlaygroundService:
                 "snapped_lon": snap.snapped_lon,
                 "snapped_lat": snap.snapped_lat,
                 "snap_distance_m": snap.snap_distance_m,
-                "distance_m": route.distance_m,
-                "path": self._path_coords(overlay, route.path_edge_ids, (mlon, mlat)),
+                "distance_m": leg["distance_m"] if leg else route.distance_m,
+                "path": leg["path"] if leg else self._path_coords(overlay, route.path_edge_ids, (mlon, mlat)),
                 "visited_nodes": res.visited_nodes,
                 "explored_edges": res.explored_edges,
                 "execution_time_ms": res.execution_time_ms,
             })
+        public_shops = [{k: v for k, v in shop.items() if k != "node_id"} for shop in (shops or [])]
         result = {
             "status": "ok",
             "run_id": key,
             "objective": meeting.objective,
             "region_bbox": [float(v) for v in region.bbox],
             "meeting": {
-                "node_id": meeting.meeting_node,
+                "node_id": meeting_node,
                 "lon": mlon,
                 "lat": mlat,
-                "county": where[0] if where else None,
-                "district": where[1] if where else None,
-                "road": road_name_at(self.graph, overlay, meeting.meeting_node),
+                "county": where[0],
+                "district": where[1],
+                "road": road_name_at(self.graph, overlay, meeting_node),
+                "name": top["name"] if top is not None else None,
             },
-            "total_distance_m": meeting.total_distance_m,
-            "max_distance_m": meeting.max_distance_m,
-            "tie_note": meeting.tie_note,
+            "total_distance_m": total,
+            "max_distance_m": worst,
+            "tie_note": tie_note,
             "friends": friend_out,
-            "nearby_places": nearest_places(self.places, mlon, mlat),
+            "nearby_places": nearby,
+            "shops": public_shops,
             "notes": list(NOTES),
         }
         return self._remember(_Run(key, result, region, overlay, meeting.traces,

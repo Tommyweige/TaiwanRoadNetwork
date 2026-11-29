@@ -67,14 +67,31 @@ export function toFriendInputs(friends: Friend[]): FriendInput[] {
 }
 
 /** `result` with each friend's name taken from `friends` (matched by friend_id); unmatched entries unchanged. Returns the same object when nothing changes. */
+function renameRows<T extends { friend_id: string; name: string }>(
+  rows: T[],
+  names: Map<string, string>,
+): { rows: T[]; changed: boolean } {
+  let changed = false;
+  const next = rows.map((row) => {
+    const name = names.get(row.friend_id);
+    if (name === undefined || name === row.name) return row;
+    changed = true;
+    return { ...row, name };
+  });
+  return { rows: next, changed };
+}
+
 export function withFriendNames(result: SolveOk, friends: Friend[]): SolveOk {
   const names = new Map(friends.map((f) => [f.id, f.name]));
-  let changed = false;
-  const renamed = result.friends.map((r) => {
-    const name = names.get(r.friend_id);
-    if (name === undefined || name === r.name) return r;
-    changed = true;
-    return { ...r, name };
+  const renamed = renameRows(result.friends, names);
+  const shops = result.shops ?? [];
+  let shopsChanged = false;
+  const nextShops = shops.map((shop) => {
+    const legs = renameRows(shop.friends, names);
+    if (!legs.changed) return shop;
+    shopsChanged = true;
+    return { ...shop, friends: legs.rows };
   });
-  return changed ? { ...result, friends: renamed } : result;
+  if (!renamed.changed && !shopsChanged) return result;
+  return { ...result, friends: renamed.rows, ...(shopsChanged ? { shops: nextShops } : {}) };
 }
