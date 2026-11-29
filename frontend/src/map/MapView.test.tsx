@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Friend } from "../components/friends";
 import type { MetroRoute } from "../types/api";
@@ -408,7 +408,7 @@ describe("map capsule", () => {
     expect(cameraCalls.zoomOut.map((call) => call.duration)).toEqual([500]);
   });
 
-  it("spreads a clear ring during search instead of a light that covers the map", () => {
+  it("spreads a clear ring during search instead of a light that covers the map", async () => {
     reducedMotion(true);
     const stops: { offset: number; color: string }[] = [];
     const proto = HTMLCanvasElement.prototype;
@@ -424,15 +424,19 @@ describe("map capsule", () => {
       fillStyle: "",
     })) as unknown as typeof proto.getContext;
     proto.toDataURL = () => "data:image/png;base64,AAAA";
+    const spreadLayer = () =>
+      overlayCalls.props.flatMap((props) => props.layers ?? []).find((layer) => layer.id === "search-spread");
     try {
       render(
         <MapView markers={[friendA]} run={null} searching onMapClick={() => {}} onMoveMarker={() => {}} />,
       );
+      // deck.gl is loaded with import() after the map is created.
+      await waitFor(() => expect(spreadLayer()).toBeDefined());
     } finally {
       proto.getContext = getContext;
       proto.toDataURL = toDataURL;
     }
-    const spread = overlayCalls.props.flatMap((props) => props.layers ?? []).find((layer) => layer.id === "search-spread");
+    const spread = spreadLayer();
     expect(spread?.props.parameters).toMatchObject({
       blendColorSrcFactor: "src-alpha",
       blendColorDstFactor: "one-minus-src-alpha",

@@ -1,0 +1,42 @@
+# TaiwanRoadNetwork on arm-a1 (/etc/caddy/Caddyfile). Kept here so changes go through review.
+# Real site: https://taiwannetworkroad.tommypan.com. ":80" also serves plain HTTP by IP.
+#
+# Deploy: back up the live file, `caddy validate --adapter caddyfile --config <file>`,
+# then `systemctl reload caddy` (not restart).
+(trn) {
+	# Access log, JSON, rotated by size and age.
+	log {
+		output file /var/log/caddy/trn-access.log {
+			roll_size 50MiB
+			roll_keep 10
+			roll_keep_for 720h
+		}
+		format json
+	}
+	encode zstd gzip
+	handle /api/* {
+		reverse_proxy 127.0.0.1:8000
+	}
+	handle /rooms/* {
+		reverse_proxy 127.0.0.1:8001
+	}
+	handle {
+		root * /srv/trn/www
+		# Hashed file names: cache for a year. index.html must be revalidated so a deploy shows up.
+		@assets path /assets/*
+		header @assets Cache-Control "public, max-age=31536000, immutable"
+		@html path / /index.html
+		header @html Cache-Control "no-cache"
+		try_files {path} /index.html
+		# The build writes .br and .gz next to each asset (frontend/scripts/precompress.mjs).
+		file_server {
+			precompressed br gzip
+		}
+	}
+}
+taiwannetworkroad.tommypan.com {
+	import trn
+}
+:80 {
+	import trn
+}

@@ -1,4 +1,4 @@
-import type { PreparedRun } from "./layers";
+import type { PreparedRun } from "./prepare";
 
 /**
  * Adds a view's backing buffer once. Typed arrays decoded from one bundle (and
