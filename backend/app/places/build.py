@@ -254,12 +254,7 @@ def suggest_places(
     dy = np.deg2rad(lat - center_lat)
     dist = dx * dx + dy * dy
 
-    on_island = (
-        (lon >= coverage.MIN_LNG)
-        & (lon <= coverage.MAX_LNG)
-        & (lat >= coverage.MIN_LAT)
-        & (lat <= coverage.MAX_LAT)
-    )
+    on_island = coverage.on_island(lon, lat)
     norm_q = _normalize_query(q)
     if norm_q == "":
         attraction = (places["category"].to_numpy() == "景點") & on_island

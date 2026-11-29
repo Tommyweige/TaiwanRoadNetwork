@@ -2,6 +2,7 @@
 
 import pytest
 import requests
+from app.coverage import bbox_string
 from app.geocode import NOMINATIM_URL, PHOTON_URL, Geocoder, GeocodeUnavailable
 from app.main import app, get_geocoder
 from fastapi.testclient import TestClient
@@ -155,7 +156,7 @@ def test_falls_back_to_photon_on_error_or_empty(nominatim_answer):
         },
     ]
     assert fetch.urls() == [NOMINATIM_URL, PHOTON_URL]
-    assert fetch.calls[1][1] == {"q": "逢甲夜市", "limit": 10, "bbox": "120.0,21.85,122.06,25.35"}
+    assert fetch.calls[1][1] == {"q": "逢甲夜市", "limit": 10, "bbox": bbox_string()}
 
 
 @pytest.mark.parametrize(
@@ -236,8 +237,8 @@ def test_throttle_spaces_nominatim_calls_one_second_apart():
 
 
 def test_duplicates_are_removed_and_results_capped_at_five():
-    items = [nominatim_item("同名", 25.00001, 121.00001), nominatim_item("同名", 25.00002, 121.0)]
-    items += [nominatim_item(f"地點{i}", 25.0 + i / 100, 121.0) for i in range(6)]
+    items = [nominatim_item("同名", 25.04001, 121.55), nominatim_item("同名", 25.04002, 121.55001)]
+    items += [nominatim_item(f"地點{i}", 25.05 + i / 100, 121.55) for i in range(6)]
     results = make(FakeFetch(nominatim={"q": items})).search("q")
     assert [r["name"] for r in results] == ["同名", "地點0", "地點1", "地點2", "地點3"]
 
@@ -301,7 +302,7 @@ def test_house_number_retry_keeps_the_same_viewbox():
 
 
 def test_upstreams_return_ten_and_the_response_keeps_five():
-    items = [nominatim_item(f"地點{i}", 25.0 + i, 121.0) for i in range(8)]
+    items = [nominatim_item(f"地點{i}", 25.04 + i * 0.01, 121.55) for i in range(8)]
     fetch = FakeFetch(nominatim={"q": items})
     results = make(fetch).search("q")
     assert fetch.calls[0][1]["limit"] == 10
@@ -397,7 +398,7 @@ def test_kind_is_taken_from_each_service_and_missing_means_none():
             nominatim={
                 "缺類型": [nominatim_item("某地", 25.1, 121.5, category="amenity")],
                 "無": [nominatim_item("某地", 25.2, 121.6)],
-                "只有類型": [nominatim_item("某地", 25.3, 121.7, type="station")],
+                "只有類型": [nominatim_item("某地", 25.05, 121.56, type="station")],
             }
         )
     )

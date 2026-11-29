@@ -107,8 +107,8 @@ def _write_cache(path, extra_rows=()):
         ("node/2", "便利乙", "便利商店", 121.0060, 25.0040),
         ("node/3", "公園丙", "公園", 121.0035, 25.0055),
         ("node/4", "遠方餐廳", "餐廳", 121.0150, 25.0150),
-        ("node/5", "象山", "景點", 121.005, 25.005),
-        ("node/6", "北海岸", "景點", 121.50, 25.30),
+        ("node/5", "象山", "景點", 121.018, 24.995),
+        ("node/6", "北海岸", "景點", 121.54, 25.28),
     ]
     places = gpd.GeoDataFrame(
         {
@@ -940,7 +940,7 @@ def test_place_suggestions_include_county_and_district(client):
     xiangshan, coast = body["suggestions"]
     assert set(xiangshan) == {"name", "category", "lng", "lat", "county", "district"}
     assert xiangshan["category"] == "景點"
-    assert (xiangshan["lng"], xiangshan["lat"]) == pytest.approx((121.005, 25.005))
+    assert (xiangshan["lng"], xiangshan["lat"]) == pytest.approx((121.018, 24.995))
     assert (xiangshan["county"], xiangshan["district"]) == ("臺北市", "信義區")
     assert coast["category"] == "景點"
     assert (coast["county"], coast["district"]) == (None, None)

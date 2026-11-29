@@ -209,6 +209,7 @@ class Geocoder:
 
         results = _rank(results)
         results = _dedupe(results)
+        results = [item for item in results if coverage.contains(item["lng"], item["lat"])]
         with self._cache_lock:
             self._cache[key] = results
             self._cache.move_to_end(key)
