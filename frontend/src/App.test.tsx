@@ -328,6 +328,30 @@ describe("App", () => {
     expect(heading.closest("section")?.textContent ?? "").toContain("開車時間以平均時速 40 公里粗估");
   });
 
+  it("names the meeting goals in plain language and still sends min_sum or minimax", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const sum = screen.getByRole("radio", { name: "大家加起來最近" });
+    const farthest = screen.getByRole("radio", { name: "不要有人特別遠" });
+    expect(sum.getAttribute("aria-checked")).toBe("true");
+    expect(farthest.getAttribute("aria-checked")).toBe("false");
+    expect(screen.queryByRole("radio", { name: "總距離最短" })).toBeNull();
+    expect(screen.queryByRole("radio", { name: "最遠那位最短" })).toBeNull();
+
+    await finishMeeting(user);
+    expect((fakeApi.solve.mock.calls[0]![0] as SolveRequest).objective).toBe("min_sum");
+
+    fakeApi.solve.mockClear();
+    await user.click(farthest);
+    await waitFor(() => expect(fakeApi.solve).toHaveBeenCalledTimes(1));
+    expect((fakeApi.solve.mock.calls[0]![0] as SolveRequest).objective).toBe("minimax");
+    expect(farthest.getAttribute("aria-checked")).toBe("true");
+
+    await user.click(await screen.findByRole("button", { name: "看結果" }));
+    expect(await screen.findByText("改用「大家加起來最近」時：總距離 1.00 公里，最遠那位 0.80 公里")).toBeTruthy();
+  });
+
   it("scrolls to the result every time 看結果 is pressed", async () => {
     const user = userEvent.setup();
     render(<App />);

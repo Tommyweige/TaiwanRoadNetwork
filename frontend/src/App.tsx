@@ -21,6 +21,7 @@ import {
 } from "./components/destination";
 import NearbyPlacesHint from "./components/NearbyPlacesHint";
 import { DEFAULT_SPEED, formatKm, speedDurationMs, type Speed } from "./components/format";
+import { OBJECTIVE_LABEL } from "./components/SolveControls";
 import { toFriendInputs, withFriendNames } from "./components/friends";
 import { suggestionCenter, type SearchTarget } from "./components/search";
 import { useRoom } from "./rooms/useRoom";
@@ -39,7 +40,7 @@ import type { GraphStatus, MetroRoute, Objective, SnapCheckResult, SolveOk, View
 import "./styles.css";
 
 function objectiveLabel(objective: Objective): string {
-  return objective === "min_sum" ? "總距離最短" : "最遠那位最短";
+  return OBJECTIVE_LABEL[objective];
 }
 
 const PHONE_QUERY = "(max-width: 767px)";
