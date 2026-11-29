@@ -1,0 +1,70 @@
+import type { RefObject } from "react";
+import { NETWORK_MESSAGE } from "../api/errors";
+import type { Destination } from "../components/destination";
+import type { Speed } from "../components/format";
+import type { Friend } from "../components/friends";
+import type { Endpoints } from "../components/route";
+import type { PointState } from "../components/search";
+import type { Mode } from "../components/session";
+import type { SheetAction, SheetSize } from "../components/sheet";
+import type { MapRun } from "../map/MapView";
+import type { GraphStatus, Objective, RouteOk, SolveOk, ViewBox } from "../types/api";
+
+/** State and actions the chrome renders. Behaviour stays in App. */
+export interface ChromeModel {
+  mode: Mode;
+  onMode: (mode: Mode) => void;
+  graphText: string;
+  searchNote: string | null;
+  onSearchPick: (lng: number, lat: number, name: string) => void;
+  getViewbox: () => ViewBox | null;
+  points: PointState;
+  stale: boolean;
+  solving: boolean;
+  canRecalculate: boolean;
+  onRecalculate: () => void;
+  run: MapRun | null;
+  shownResult: SolveOk | null;
+  routeResult: RouteOk | null;
+  finished: boolean;
+  isRoute: boolean;
+  isFixed: boolean;
+  objective: Objective;
+  onObjective: (objective: Objective) => void;
+  compareText: string | null;
+  resultRef: RefObject<HTMLDivElement>;
+  friends: Friend[];
+  onRename: (id: string, name: string) => void;
+  onRemove: (id: string) => void;
+  warnings: Record<string, string>;
+  notice: string | null;
+  undo: { name: string; onUndo: () => void } | null;
+  summaryLine: string | null;
+  error: string | null;
+  destination: Destination;
+  onResetDestination: () => void;
+  endpoints: Endpoints;
+  onClearEndpoints: () => void;
+  onSwap: () => void;
+  speed: Speed;
+  onSpeed: (speed: Speed) => void;
+  canSolve: boolean;
+  onSolve: () => void;
+  canFixed: boolean;
+  onFixedSolve: () => void;
+  canRoute: boolean;
+  onRoute: () => void;
+  showOneMoreHint: boolean;
+  onSkipToEnd: () => void;
+  summary: string;
+  sheetSize: SheetSize;
+  onSheet: (action: SheetAction) => void;
+}
+
+/** Footnote line for the backend and the loaded road network. Wording matches the current panel. */
+export function graphStatusText(graph: GraphStatus | "unreachable" | null): string {
+  if (graph === null) return "正在確認後端狀態…";
+  if (graph === "unreachable") return NETWORK_MESSAGE;
+  if (!graph.loaded) return "道路資料尚未載入";
+  return `道路資料：${graph.node_count.toLocaleString()} 個路口`;
+}

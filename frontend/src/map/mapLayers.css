@@ -11,40 +11,206 @@
   inset: 0;
 }
 
-/* 「地圖」 layer control. Desktop: top-left of the map, just right of the floating card
-   (12px + 360px + 12px). Below the card (z 10) and the bottom sheet (z 20),
-   above the map canvas and the deck.gl overlay (z 2). */
-.map-layers {
+/* Loading chip, centred near the top.
+   z-index 5: above the canvas, below the panel (z 10) and sheet (z 20). */
+.map-loading {
   position: absolute;
-  top: 12px;
-  left: 384px;
+  top: calc(env(safe-area-inset-top, 0px) + 12px);
+  left: 50%;
   z-index: 5;
-  font-size: 13px;
-  color: #e8eaf2;
-}
-.map-layers__button {
-  min-height: 44px;
+  transform: translateX(-50%);
+  margin: 0;
   padding: 6px 14px;
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 8px;
   background: rgba(12, 14, 24, 0.85);
   color: #e8eaf2;
   font-size: 13px;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+/* One glass capsule, top-right: zoom, layers, locate, attribution.
+   Below the card (z 10) and the bottom sheet (z 20), above the canvas. */
+.map-capsule {
+  --ctrl: 32px;
+  position: absolute;
+  z-index: 5;
+  top: calc(env(safe-area-inset-top, 0px) + 12px);
+  right: calc(env(safe-area-inset-right, 0px) + 12px);
+  display: flex;
+  flex-direction: column;
+  box-sizing: content-box;
+  width: var(--ctrl);
+  border-radius: calc(var(--ctrl) / 2);
+  color: #f2f2f7;
+  background: rgba(30, 30, 32, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  backdrop-filter: blur(20px) saturate(1.4);
+}
+.map-capsule > button,
+.map-capsule > .map-layers,
+.map-capsule > .map-attrib {
+  box-sizing: border-box;
+  width: 100%;
+  height: var(--ctrl);
+}
+.map-capsule button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  box-shadow: none;
+}
+.map-capsule > button {
+  height: var(--ctrl);
+  min-height: var(--ctrl);
+}
+.map-capsule > button:first-child {
+  border-top-left-radius: calc(var(--ctrl) / 2);
+  border-top-right-radius: calc(var(--ctrl) / 2);
+}
+.map-capsule .map-capsule__info {
+  border-bottom-left-radius: calc(var(--ctrl) / 2);
+  border-bottom-right-radius: calc(var(--ctrl) / 2);
+}
+.map-wrap .map-capsule > button + button,
+.map-wrap .map-capsule > .map-layers,
+.map-wrap .map-capsule > .map-attrib {
+  border-top: 1px solid rgba(255, 255, 255, 0.22);
+}
+.map-capsule button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+}
+.map-capsule button:disabled {
+  opacity: 0.45;
+  border-style: none;
+  background: transparent;
+}
+.map-capsule button:focus-visible,
+.map-layers--hosted .map-layers__button:focus-visible {
+  outline: 2px solid #0a84ff;
+  outline-offset: 2px;
+  box-shadow: none;
+}
+.map-capsule svg,
+.map-layers--hosted svg {
+  width: 18px;
+  height: 18px;
+}
+.map-capsule__info::before {
+  content: "i";
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  font: 700 12px/1 Georgia, "Times New Roman", serif;
+}
+
+.map-attrib {
+  position: relative;
+}
+.map-attrib__body {
+  position: absolute;
+  z-index: 6;
+  right: calc(100% + 8px);
+  bottom: 0;
+  width: max-content;
+  max-width: min(280px, 70vw);
+  padding: 8px 10px;
+  border-radius: 16px;
+  color: #f2f2f7;
+  background: rgba(28, 28, 30, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  -webkit-backdrop-filter: blur(30px) saturate(1.4);
+  backdrop-filter: blur(30px) saturate(1.4);
+}
+.map-attrib__body[hidden] {
+  display: none;
+}
+.map-attrib__body .maplibregl-ctrl-attrib {
+  margin: 0;
+  padding: 0;
+  min-height: 0;
+  background: transparent;
+  color: inherit;
+  border-radius: 0;
+  box-shadow: none;
+}
+.map-attrib__body .maplibregl-ctrl-attrib .maplibregl-ctrl-attrib-button {
+  display: none;
+}
+.map-attrib__body .maplibregl-ctrl-attrib .maplibregl-ctrl-attrib-inner {
+  display: block;
+}
+.map-attrib__body .maplibregl-ctrl-attrib a {
+  color: #d1d1d6;
+}
+
+.map-layers {
+  position: relative;
+  font-size: 13px;
+  color: #e8eaf2;
 }
 .map-layers__button[aria-expanded="true"] {
-  border-color: var(--accent, #00e5ff);
+  background: rgba(255, 255, 255, 0.16);
 }
 .map-layers__panel {
-  margin-top: 6px;
+  position: absolute;
+  z-index: 6;
+  top: 0;
+  right: calc(100% + 8px);
+  left: auto;
+  margin: 0;
   min-width: 140px;
   padding: 4px 0;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 8px;
-  background: rgba(12, 14, 24, 0.85);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 16px;
+  background: rgba(28, 28, 30, 0.86);
+  -webkit-backdrop-filter: blur(30px) saturate(1.4);
+  backdrop-filter: blur(30px) saturate(1.4);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+.map-layers--hosted .map-layers__button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  color: #f2f2f7;
+  background: rgba(30, 30, 32, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  backdrop-filter: blur(20px) saturate(1.4);
+}
+.map-layers--hosted .map-layers__button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+}
+.map-layers--hosted .map-layers__button[aria-expanded="true"] {
+  background: rgba(255, 255, 255, 0.22);
+}
+.map-layers--hosted .map-layers__panel {
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 40;
 }
 .map-layers__item {
   display: flex;
@@ -63,24 +229,49 @@
   margin: 0;
   width: 16px;
   height: 16px;
-  accent-color: var(--accent, #00e5ff);
+  accent-color: #0a84ff;
 }
 
-/* Phones: the card becomes a bottom sheet, the zoom buttons sit top-right and the
-   attribution is moved to the top-left, so the control goes top-left just under it
-   (room for two attribution lines). The fixed .map-wrap is its own stacking context, so
-   the control can't rise above the bottom sheet; the checklist goes two columns to stay
-   short and end above the sheet's peek height. */
+/* Desktop: sit just left of the inspector panel (12px gap + 340px panel + 12px gap). */
+@media (min-width: 768px) {
+  .map-capsule {
+    right: calc(env(safe-area-inset-right, 0px) + 364px);
+  }
+}
+
+/* Phones: 44px targets. The checklist stays two columns so it ends above the sheet. */
 @media (max-width: 767px) {
-  .map-layers {
-    top: calc(env(safe-area-inset-top, 0px) + 60px);
-    left: 10px;
+  .map-capsule {
+    --ctrl: 44px;
+  }
+  .map-capsule svg,
+  .map-layers--hosted svg {
+    width: 20px;
+    height: 20px;
+  }
+  .map-capsule__info::before {
+    width: 20px;
+    height: 20px;
+    font-size: 13px;
   }
   .map-layers__panel {
     display: grid;
     grid-template-columns: auto auto;
+    max-width: calc(100vw - 72px);
   }
   .map-layers__item {
     min-height: 40px;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .map-capsule,
+  .map-attrib__body,
+  .map-layers__panel,
+  .map-layers--hosted .map-layers__button {
+    background: #1c1c1e;
+    border-color: rgba(255, 255, 255, 0.72);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 }

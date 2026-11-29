@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
+import { createPortal } from "react-dom";
 import type {
   GraphStatus,
   RouteOk,
@@ -25,6 +26,9 @@ const mapState = vi.hoisted(() => ({
     pendingLabel?: string;
     onConfirmPending?: () => void;
     markerWarnings?: Record<string, string>;
+    camera?: { event: "search-pick" | "tab-switched"; seq: number } | null;
+    fitPadding?: { top: number; right: number; bottom: number; left: number };
+    layersHost?: HTMLElement | null;
   },
 }));
 
@@ -51,6 +55,9 @@ vi.mock("./map/MapView", () => ({
             {props.pendingLabel}
           </button>
         )}
+        {props.layersHost
+          ? createPortal(<button type="button" aria-label="地圖圖層">圖層</button>, props.layersHost)
+          : null}
       </div>
     );
   },
@@ -187,13 +194,21 @@ function okSnap(points: SnapCheckPoint[]): SnapCheckResult[] {
   }));
 }
 
+/** Phone layout when true. Read when matchMedia is called, so a test can set it before render. */
+let phone = false;
+
 function installDomStubs(): void {
   Element.prototype.scrollIntoView = vi.fn();
+  if (!HTMLElement.prototype.setPointerCapture) {
+    HTMLElement.prototype.setPointerCapture = () => {};
+    HTMLElement.prototype.releasePointerCapture = () => {};
+    HTMLElement.prototype.hasPointerCapture = () => false;
+  }
   Object.defineProperty(window, "matchMedia", {
     writable: true,
     configurable: true,
     value: (query: string) => ({
-      matches: false,
+      matches: phone && query === "(max-width: 767px)",
       media: query,
       onchange: null,
       addEventListener: vi.fn(),
@@ -229,6 +244,7 @@ async function finishMeeting(user: UserEvent): Promise<void> {
 
 describe("App", () => {
   beforeEach(() => {
+    phone = false;
     installDomStubs();
     mapState.lng = 121.5;
     mapState.lat = 25.03;
@@ -427,5 +443,134 @@ describe("App", () => {
     expect(row?.classList.contains("has-warning")).toBe(true);
     expect(row?.textContent ?? "").toContain(warning);
     expect(mapState.props?.markerWarnings?.[DESTINATION_ID]).toBe(warning);
+  });
+
+  it("does not show the page title or subtitle on desktop", () => {
+    render(<App />);
+
+    expect(screen.queryByRole("heading", { name: "台灣道路演算法遊樂場" })).toBeNull();
+    expect(screen.queryByText("找出大家最好會合的地方，或看兩點之間怎麼走。")).toBeNull();
+  });
+
+  it("puts the loaded road count in the inspector footnote", async () => {
+    render(<App />);
+
+    const note = await screen.findByText("道路資料：1 個路口");
+    expect(note.className).toBe("note");
+    expect(note.parentElement?.lastElementChild).toBe(note);
+    expect(screen.queryByRole("heading", { name: "台灣道路演算法遊樂場" })).toBeNull();
+    expect(screen.getAllByText("道路資料：1 個路口")).toHaveLength(1);
+    expect(screen.getByRole("complementary", { name: "控制面板" }).contains(note)).toBe(true);
+  });
+
+  it("sets the camera request to search-pick with a higher seq when a place is picked", async () => {
+    fakeApi.geocode.mockResolvedValue([
+      { name: "台北車站", address: "臺北市中正區", lat: 25.0478, lng: 121.517 },
+    ]);
+    const user = userEvent.setup();
+    render(<App />);
+    const before = mapState.props?.camera?.seq ?? 0;
+
+    await user.type(screen.getByRole("searchbox", { name: "搜尋地點或地址" }), "台北車站");
+    await user.click(screen.getByRole("button", { name: "搜尋" }));
+    await screen.findByRole("textbox", { name: "朋友名字" });
+
+    expect(mapState.props?.camera?.event).toBe("search-pick");
+    expect(mapState.props?.camera?.seq ?? 0).toBeGreaterThan(before);
+  });
+
+  it("leaves the camera request unchanged when the map is clicked", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    const before = mapState.props?.camera;
+
+    await clickMap(user, 121.52, 25.05);
+
+    expect(mapState.props?.camera).toBe(before);
+  });
+
+  it("sets the camera request to tab-switched when another tab is clicked, and not when that tab is clicked again", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    const before = mapState.props?.camera?.seq ?? 0;
+
+    await user.click(screen.getByRole("tab", { name: "A→B 路線" }));
+
+    expect(mapState.props?.camera?.event).toBe("tab-switched");
+    expect(mapState.props?.camera?.seq ?? 0).toBeGreaterThan(before);
+
+    const seq = mapState.props?.camera?.seq;
+    await user.click(screen.getByRole("tab", { name: "A→B 路線" }));
+    expect(mapState.props?.camera?.seq).toBe(seq);
+  });
+
+  it("puts modes and search in a toolbar and the rest in the inspector", async () => {
+    render(<App />);
+
+    const toolbar = screen.getByRole("toolbar", { name: "工具列" });
+    expect(toolbar.contains(screen.getByRole("tab", { name: "找集合點" }))).toBe(true);
+    expect(toolbar.contains(screen.getByRole("searchbox", { name: "搜尋地點或地址" }))).toBe(true);
+
+    const inspector = screen.getByRole("complementary", { name: "控制面板" });
+    expect(inspector.contains(screen.getByRole("heading", { name: /^朋友（/ }))).toBe(true);
+    expect(inspector.contains(await screen.findByText("道路資料：1 個路口"))).toBe(true);
+    expect(toolbar.contains(screen.getByRole("heading", { name: /^朋友（/ }))).toBe(false);
+    expect(screen.queryByRole("heading", { name: "台灣道路演算法遊樂場" })).toBeNull();
+  });
+
+  it("pads a fitted run clear of the toolbar and the inspector", () => {
+    render(<App />);
+    expect(mapState.props?.fitPadding).toEqual({ top: 96, bottom: 48, left: 48, right: 392 });
+  });
+
+  it("on a phone, puts search and layers in a capsule, modes in a tab bar, and a card that settles at half height", async () => {
+    phone = true;
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
+    const user = userEvent.setup();
+    render(<App />);
+
+    const capsule = screen.getByRole("group", { name: "搜尋" });
+    expect(capsule.contains(screen.getByRole("searchbox", { name: "搜尋地點或地址" }))).toBe(true);
+    expect(capsule.contains(await screen.findByRole("button", { name: "地圖圖層" }))).toBe(true);
+    expect(screen.queryByRole("toolbar", { name: "工具列" })).toBeNull();
+
+    const card = screen.getByRole("region", { name: "控制面板" });
+    const tabs = screen.getByRole("tablist", { name: "模式" });
+    expect(card.contains(tabs)).toBe(false);
+    expect(screen.getByRole("tab", { name: "找集合點" }).querySelector("svg")).toBeTruthy();
+
+    await user.click(screen.getByRole("tab", { name: "到指定地點" }));
+    expect(screen.getByRole("tab", { name: "到指定地點" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("heading", { name: "① 目的地" })).toBeTruthy();
+    await user.click(screen.getByRole("tab", { name: "找集合點" }));
+
+    await user.click(screen.getByRole("button", { name: "調整面板高度" }));
+    expect(card.getAttribute("data-size")).toBe("expanded");
+    expect(mapState.props?.fitPadding).toEqual({ top: 96, bottom: 720, left: 24, right: 72 });
+
+    await finishMeeting(user);
+    expect(card.getAttribute("data-size")).toBe("half");
+    expect(mapState.props?.fitPadding).toEqual({ top: 96, bottom: 440, left: 24, right: 72 });
+
+    const summary = screen.getByRole("button", { name: /台北101/ });
+    const distanceRows = () =>
+      screen.queryAllByRole("listitem").filter((item) => (item.textContent ?? "").includes("0.50 公里"));
+    expect(summary.getAttribute("aria-expanded")).toBe("false");
+    expect(distanceRows()).toEqual([]);
+
+    await user.click(summary);
+    expect(summary.getAttribute("aria-expanded")).toBe("true");
+    expect(distanceRows().map((row) => row.textContent ?? "")).toEqual([
+      expect.stringContaining("朋友A"),
+      expect.stringContaining("朋友B"),
+    ]);
+    expect(distanceRows().every((row) => (row.textContent ?? "").includes("約 1 分鐘"))).toBe(true);
+  });
+
+  it("shows the network message when the backend is unreachable", async () => {
+    fakeApi.graphStatus.mockRejectedValue(new Error("offline"));
+    render(<App />);
+
+    expect(await screen.findByText("無法連線到後端，請確認後端已啟動")).toBeTruthy();
   });
 });

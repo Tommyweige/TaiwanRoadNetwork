@@ -222,6 +222,57 @@ describe("buildLayers labels", () => {
   it("keeps nearby places pickable under the id the tooltip relies on", () => {
     expect(props(layers(true, 0.5), "places").pickable).toBe(true);
   });
+
+  it("shows every label when no projection is given", () => {
+    const all = layers(true, 1);
+    expect(mapData(all, "route-labels", "getText")).toHaveLength(2);
+    expect(mapData(all, "meeting-label", "getText")).toHaveLength(1);
+  });
+
+  it("drops a place label that would sit under the meeting label", () => {
+    // Meeting at (1, 0) and the place at (1, 0.001) land 1px apart on screen.
+    const project = ([lon, lat]: [number, number]): [number, number] => [lon * 1000, -lat * 1000];
+    const all = buildLayers({ run, result, stepOf: () => 1, finished: true, reveal: 1, endLabel: "終點", project });
+    expect(mapData(all, "meeting-label", "getText")).toEqual(["終點"]);
+    expect(mapData(all, "place-labels", "getText")).toEqual([]);
+  });
+
+  it("keeps a place label far from every other label", () => {
+    const project = ([lon, lat]: [number, number]): [number, number] => [lon * 1e6, -lat * 1e6];
+    const all = buildLayers({ run, result, stepOf: () => 1, finished: true, reveal: 1, endLabel: "終點", project });
+    expect(mapData(all, "place-labels", "getText")).toEqual(["店"]);
+  });
+
+  it("prefers the meeting label over route labels, and route labels over place labels", () => {
+    // Meeting far away; both route labels stacked on one spot; the place hangs into the route label's chip.
+    const project = ([lon, lat]: [number, number]): [number, number] =>
+      lon === 1 && lat === 0 ? [1e6, 1e6] : lat === 0.001 ? [0, 30] : [0, 0];
+    const all = buildLayers({ run, result, stepOf: () => 1, finished: true, reveal: 1, endLabel: "終點", project });
+    expect(mapData(all, "meeting-label", "getText")).toEqual(["終點"]);
+    expect(mapData(all, "route-labels", "getText")).toHaveLength(1);
+    expect(mapData(all, "place-labels", "getText")).toEqual([]);
+
+    // Meeting chip (centred 24px above its pin) reaches down over the route labels' chips.
+    const stacked = ([lon, lat]: [number, number]): [number, number] =>
+      lon === 1 && lat === 0 ? [0, 40] : lat === 0.001 ? [0, 30] : [0, 0];
+    const all2 = buildLayers({ run, result, stepOf: () => 1, finished: true, reveal: 1, endLabel: "終點", project: stacked });
+    expect(mapData(all2, "meeting-label", "getText")).toEqual(["終點"]);
+    expect(mapData(all2, "route-labels", "getText")).toEqual([]);
+  });
+
+  it("draws route labels at 15px and the meeting label at 17px", () => {
+    const all = layers(true, 1);
+    expect(props(all, "route-labels")).toMatchObject({ getSize: 15, backgroundPadding: [7, 4] });
+    expect(props(all, "meeting-label")).toMatchObject({ getSize: 17, backgroundPadding: [8, 4] });
+  });
+
+  it("hangs each route label below its midpoint, clear of the end markers", () => {
+    const p = props(layers(true, 1), "route-labels");
+    expect(p.getAlignmentBaseline).toBe("top");
+    const raw = p.getPixelOffset;
+    const offset = (typeof raw === "function" ? (raw as () => number[])() : raw) as number[];
+    expect(offset[1]).toBeGreaterThanOrEqual(20);
+  });
 });
 
 describe("additive blending", () => {

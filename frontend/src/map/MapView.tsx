@@ -1,14 +1,26 @@
 import { MapLibreOverlay } from "@deck.gl/maplibre";
 import type { PickingInfo } from "@deck.gl/core";
+import { Layers, Locate, Minus, Plus } from "lucide-react";
 import { maplibregl } from "./maplibreSetup";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import { createPortal } from "react-dom";
 import type { Player } from "../animation/player";
 import type { Friend } from "../components/friends";
 import { formatMeters } from "../components/format";
 import type { NearbyPlace, SolveOk, ViewBox } from "../types/api";
+import {
+  INITIAL_CAMERA_MEMORY,
+  boundsOf,
+  planCamera,
+  type CameraEvent,
+  type CameraMemory,
+  type CameraMove,
+  type LngLat,
+} from "./camera";
 import { FriendMarkers } from "./friendMarkers";
 import { buildLayers, type PreparedRun } from "./layers";
+import { motionDuration } from "./motion";
 import { routeBounds } from "./routeGeometry";
 import {
   BASE_GROUPS,
@@ -39,8 +51,8 @@ interface Props {
   fitPadding?: FitPadding;
   /** Result whose names label the routes (e.g. after a rename); defaults to run.result. */
   labelResult?: SolveOk;
-  /** The map flies here whenever `seq` changes (e.g. after a search pick). */
-  focus?: MapFocus | null;
+  /** Plans a camera move whenever `seq` changes. */
+  camera?: CameraRequest | null;
   /** A map click waiting for confirmation; shows a popup there. */
   pending?: { lng: number; lat: number } | null;
   /** Button text in that popup, e.g. 「在這裡加人」. */
@@ -51,11 +63,15 @@ interface Props {
   viewboxRef?: MutableRefObject<(() => ViewBox | null) | null>;
   /** Reasons a marker cannot be used, keyed by friend id. */
   markerWarnings?: Record<string, string>;
+  /**
+   * When set, the layers button and its menu render into this element.
+   * Otherwise they sit inline in the map capsule.
+   */
+  layersHost?: HTMLElement | null;
 }
 
-export interface MapFocus {
-  lng: number;
-  lat: number;
+export interface CameraRequest {
+  event: "search-pick" | "tab-switched";
   seq: number;
 }
 
@@ -66,10 +82,54 @@ export interface FitPadding {
   right: number;
 }
 
-const DEFAULT_FIT_PADDING = 40;
+const DEFAULT_FIT_PADDING: FitPadding = { top: 40, bottom: 40, left: 40, right: 40 };
+
+function markerPoints(markers: Friend[]): LngLat[] {
+  return markers.map((marker): LngLat => [marker.lng, marker.lat]);
+}
+
+/** Runs one camera move. A `none` move changes nothing. */
+function executeMove(map: maplibregl.Map, move: CameraMove, base: FitPadding): void {
+  if (move.kind === "none") return;
+  if (move.kind === "center") {
+    // Offset (not padding, which MapLibre keeps and adds to later fits) centres the point in the
+    // part of the map the panel or sheet does not cover.
+    const offset: [number, number] = [(base.left - base.right) / 2, (base.top - base.bottom) / 2];
+    map.easeTo({ center: move.center, zoom: move.zoom, duration: motionDuration(move.duration), offset });
+    return;
+  }
+  map.fitBounds(move.bounds, {
+    padding: { ...base, top: base.top + move.extraTop },
+    maxZoom: move.maxZoom,
+    duration: motionDuration(move.duration),
+  });
+}
+
+/** Plans `event`, stores the returned memory, then runs the move. */
+function planAndRun(
+  map: maplibregl.Map,
+  memoryRef: MutableRefObject<CameraMemory>,
+  event: CameraEvent,
+  markers: Friend[],
+  base: FitPadding,
+): void {
+  const planned = planCamera(memoryRef.current, event, { points: markerPoints(markers), zoom: map.getZoom() });
+  memoryRef.current = planned.memory;
+  executeMove(map, planned.move, base);
+}
+
+/** Value key for fit padding. App builds a new padding object on every render. */
+function paddingKey(padding: FitPadding | undefined): string {
+  if (!padding) return "";
+  return `${padding.top},${padding.bottom},${padding.left},${padding.right}`;
+}
 
 /** Duration of the route draw-on once the search finishes. */
 const REVEAL_MS = 1500;
+/** Zoom-button ease, matching MapLibre's default ease. */
+const ZOOM_MS = 500;
+/** Locate re-fit. Shorter than a search-pick frame. */
+const LOCATE_MS = 600;
 
 function easeOutCubic(t: number): number {
   return 1 - (1 - t) ** 3;
@@ -121,13 +181,14 @@ export default function MapView({
   onMoveMarker,
   fitPadding,
   labelResult,
-  focus,
+  camera,
   pending,
   pendingLabel,
   onConfirmPending,
   onCancelPending,
   viewboxRef,
   markerWarnings,
+  layersHost = null,
 }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -145,15 +206,28 @@ export default function MapView({
   cancelRef.current = onCancelPending;
   /** Set while a close is caused by confirm or by `pending` becoming null, so that close does not cancel. */
   const ignoreCloseRef = useRef(false);
-  // Read when a run is fitted; a layout change alone doesn't refit.
+  // Read when a move is fitted. Padding changes are compared by value below.
   const fitPaddingRef = useRef(fitPadding);
   fitPaddingRef.current = fitPadding;
+  const memoryRef = useRef<CameraMemory>(INITIAL_CAMERA_MEMORY);
+  const markersDataRef = useRef(markers);
+  markersDataRef.current = markers;
+  const runDataRef = useRef(run);
+  runDataRef.current = run;
+  const cameraRef = useRef(camera);
+  cameraRef.current = camera;
+  const paddingKeySeen = useRef<string | null>(null);
+  const paddingNow = paddingKey(fitPadding);
   // Read on every draw, so a rename relabels the routes without restarting the run.
   const labelResultRef = useRef(labelResult);
   labelResultRef.current = labelResult;
   /** Redraws the current run's frame; null when there is no run. */
   const drawRef = useRef<(() => void) | null>(null);
   const [choice, setChoice] = useState<BaseLayerChoice>(() => loadChoice());
+  const [mapLoaded, setMapLoaded] = useState(false);
+  const [attribOpen, setAttribOpen] = useState(false);
+  const [zoomStop, setZoomStop] = useState({ min: false, max: false });
+  const attribBodyRef = useRef<HTMLDivElement>(null);
   const choiceRef = useRef(choice);
   choiceRef.current = choice;
   /** Set once the style's layers exist. Not isStyleLoaded(): that stays false while tiles load, which would drop toggles. */
@@ -163,19 +237,34 @@ export default function MapView({
   useEffect(() => {
     if (!container.current) return;
     ignoreCloseRef.current = false;
+    let alive = true;
     const map = new maplibregl.Map({
       container: container.current,
       style: BASE_STYLE_URL,
       center: TAIWAN_CENTER,
       zoom: TAIWAN_ZOOM,
-      attributionControl: { compact: false },
+      attributionControl: false,
     });
     map.on("style.load", () => {
       styleReadyRef.current = true;
       applyLocalNames(map);
       applyChoice(map, choiceRef.current);
     });
-    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+    map.on("load", () => {
+      if (alive) setMapLoaded(true);
+    });
+    const syncZoom = () => {
+      setZoomStop({ min: map.getZoom() <= map.getMinZoom(), max: map.getZoom() >= map.getMaxZoom() });
+    };
+    map.on("zoom", syncZoom);
+    syncZoom();
+    // Text links only. The capsule's own button folds and opens them.
+    map.addControl(new maplibregl.AttributionControl({ compact: false }));
+    const attrib = map.getContainer().querySelector(".maplibregl-ctrl-attrib");
+    const attribToggle = attrib?.querySelector(".maplibregl-ctrl-attrib-button");
+    attribToggle?.setAttribute("hidden", "");
+    attribToggle?.setAttribute("aria-hidden", "true");
+    if (attrib && attribBodyRef.current) attribBodyRef.current.appendChild(attrib);
     const popup = new maplibregl.Popup({ closeButton: true, closeOnClick: false, offset: 12 });
     const pendingPopup = new maplibregl.Popup({ closeButton: true, closeOnClick: false, offset: 12 });
     pendingPopup.on("close", () => {
@@ -205,6 +294,17 @@ export default function MapView({
       if (picked?.layer?.id === "places") return;
       clickRef.current(e.lngLat.lng, e.lngLat.lat);
     });
+    // Programmatic moves have no originalEvent, so only a person's pan or zoom counts.
+    map.on("movestart", (event) => {
+      if (!event.originalEvent) return;
+      planAndRun(
+        map,
+        memoryRef,
+        { type: "user-moved-map" },
+        markersDataRef.current,
+        fitPaddingRef.current ?? DEFAULT_FIT_PADDING,
+      );
+    });
     mapRef.current = map;
     overlayRef.current = overlay;
     popupRef.current = popup;
@@ -212,6 +312,7 @@ export default function MapView({
     markersRef.current = new FriendMarkers(map, onMoveMarker);
     if (viewboxRef) viewboxRef.current = () => currentViewbox(mapRef.current);
     return () => {
+      alive = false;
       if (viewboxRef) viewboxRef.current = null;
       ignoreCloseRef.current = true;
       markersRef.current?.destroy();
@@ -220,6 +321,7 @@ export default function MapView({
       popupRef.current = null;
       pendingPopupRef.current = null;
       mapRef.current = null;
+      map.off("zoom", syncZoom);
       map.remove();
     };
     // Created once; onMoveMarker is kept current by the effect below.
@@ -263,15 +365,49 @@ export default function MapView({
     return () => window.removeEventListener("keydown", onKey);
   }, [pending]);
 
-  // Fly to a new focus point; keyed on seq only, so re-renders with the same focus don't move the map.
-  const focusRef = useRef(focus);
-  focusRef.current = focus;
+  // Plan when seq changes. Markers and the run are read from refs so only seq retriggers.
   useEffect(() => {
     const map = mapRef.current;
-    const f = focusRef.current;
-    if (!map || !f) return;
-    map.flyTo({ center: [f.lng, f.lat], zoom: Math.max(map.getZoom(), 14), duration: 800 });
-  }, [focus?.seq]);
+    const request = cameraRef.current;
+    if (!map || !request) return;
+    // A tab that already has a run is framed by the run effect.
+    if (request.event === "tab-switched" && runDataRef.current) return;
+    const event: CameraEvent =
+      request.event === "search-pick" ? { type: "point-added", source: "search" } : { type: "tab-switched" };
+    planAndRun(
+      map,
+      memoryRef,
+      event,
+      markersDataRef.current,
+      fitPaddingRef.current ?? DEFAULT_FIT_PADDING,
+    );
+  }, [camera?.seq]);
+
+  // Replay the last automatic move when the map resizes or the fit-padding numbers change.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    let timer = 0;
+    const schedule = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        planAndRun(
+          map,
+          memoryRef,
+          { type: "viewport-resized" },
+          markersDataRef.current,
+          fitPaddingRef.current ?? DEFAULT_FIT_PADDING,
+        );
+      }, 250);
+    };
+    map.on("resize", schedule);
+    if (paddingKeySeen.current !== null && paddingKeySeen.current !== paddingNow) schedule();
+    paddingKeySeen.current = paddingNow;
+    return () => {
+      window.clearTimeout(timer);
+      map.off("resize", schedule);
+    };
+  }, [paddingNow]);
 
   // Remember the base-layer choice and apply it (style.load applies it on first load).
   useEffect(() => {
@@ -298,6 +434,10 @@ export default function MapView({
       return;
     }
     const { player, prepared, result } = run;
+    const projectToScreen = (p: [number, number]): [number, number] => {
+      const q = mapRef.current?.project(p);
+      return q ? [q.x, q.y] : [0, 0];
+    };
     // Route draw-on progress: runs 0 -> 1 once the player finishes, back to 0 when it leaves finished.
     let reveal = 0;
     let revealStart: number | null = null;
@@ -311,8 +451,18 @@ export default function MapView({
           finished: player.status === "finished",
           reveal,
           endLabel: run.endLabel,
+          project: projectToScreen,
         }),
       });
+    // Label placement depends on the view, so re-place labels as the map moves (once per frame).
+    let moveFrame = 0;
+    const onMove = () => {
+      moveFrame ||= requestAnimationFrame(() => {
+        moveFrame = 0;
+        render();
+      });
+    };
+    mapRef.current?.on("move", onMove);
     const tick = (now: number) => {
       revealStart ??= now;
       reveal = easeOutCubic(Math.min(1, (now - revealStart) / REVEAL_MS));
@@ -331,14 +481,25 @@ export default function MapView({
           [minLon, minLat],
           [maxLon, maxLat],
         ],
-        { padding: fitPaddingRef.current ?? DEFAULT_FIT_PADDING, maxZoom: 16, duration },
+        { padding: fitPaddingRef.current ?? DEFAULT_FIT_PADDING, maxZoom: 16, duration: motionDuration(duration) },
       );
     const draw = () => {
       if (player.status !== "finished") cancelReveal();
       else if (reveal < 1 && !frame) {
         frame = requestAnimationFrame(tick);
         // The search covered the whole region; the result is the routes, so frame those as they draw on.
-        if (reveal === 0) fitTo(routeBounds(result), 1200);
+        if (reveal === 0) {
+          const map = mapRef.current;
+          if (map) {
+            planAndRun(
+              map,
+              memoryRef,
+              { type: "result-ready", bounds: routeBounds(result) },
+              markersDataRef.current,
+              fitPaddingRef.current ?? DEFAULT_FIT_PADDING,
+            );
+          }
+        }
       }
       render();
     };
@@ -351,6 +512,8 @@ export default function MapView({
       drawRef.current = null;
       unsubscribe();
       cancelReveal();
+      mapRef.current?.off("move", onMove);
+      if (moveFrame) cancelAnimationFrame(moveFrame);
     };
   }, [run]);
 
@@ -359,20 +522,79 @@ export default function MapView({
     drawRef.current?.();
   }, [labelResult]);
 
+  const layers = (
+    <BaseLayerControl
+      choice={choice}
+      hosted={layersHost != null}
+      onToggle={(key, on) => setChoice((c) => ({ ...c, [key]: on }))}
+    />
+  );
+  const locate = () => {
+    const map = mapRef.current;
+    if (!map || markers.length === 0) return;
+    map.fitBounds(boundsOf(markerPoints(markers)), {
+      padding: fitPaddingRef.current ?? DEFAULT_FIT_PADDING,
+      maxZoom: 15,
+      duration: motionDuration(LOCATE_MS),
+    });
+  };
+
   return (
     <div className="map-wrap">
       <div ref={container} className="map" />
-      <BaseLayerControl choice={choice} onToggle={(key, on) => setChoice((c) => ({ ...c, [key]: on }))} />
+      {!mapLoaded && (
+        <p className="map-loading" role="status">
+          地圖載入中…
+        </p>
+      )}
+      <div className="map-capsule">
+        <button
+          type="button"
+          aria-label="放大"
+          title="放大"
+          disabled={zoomStop.max}
+          onClick={() => mapRef.current?.zoomIn({ duration: motionDuration(ZOOM_MS) })}
+        >
+          <Plus aria-hidden />
+        </button>
+        <button
+          type="button"
+          aria-label="縮小"
+          title="縮小"
+          disabled={zoomStop.min}
+          onClick={() => mapRef.current?.zoomOut({ duration: motionDuration(ZOOM_MS) })}
+        >
+          <Minus aria-hidden />
+        </button>
+        {layersHost ? createPortal(layers, layersHost) : layers}
+        <button type="button" aria-label="對準標記" title="對準標記" disabled={markers.length === 0} onClick={locate}>
+          <Locate aria-hidden />
+        </button>
+        <div className="map-attrib">
+          <button
+            type="button"
+            className="map-capsule__info"
+            aria-label="地圖出處"
+            title="地圖出處"
+            aria-expanded={attribOpen}
+            aria-controls="map-attribution"
+            onClick={() => setAttribOpen((open) => !open)}
+          />
+          <div id="map-attribution" className="map-attrib__body" hidden={!attribOpen} ref={attribBodyRef} />
+        </div>
+      </div>
     </div>
   );
 }
 
-/** 「地圖」 button with a checklist of base-map layer groups. */
+/** Layers button with a checklist of base-map layer groups. */
 function BaseLayerControl({
   choice,
+  hosted,
   onToggle,
 }: {
   choice: BaseLayerChoice;
+  hosted: boolean;
   onToggle: (key: BaseGroup, on: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -389,15 +611,17 @@ function BaseLayerControl({
   }, [open]);
 
   return (
-    <div ref={root} className="map-layers">
+    <div ref={root} className={hosted ? "map-layers map-layers--hosted" : "map-layers"}>
       <button
         type="button"
         className="map-layers__button"
         aria-expanded={open}
         aria-controls="map-layers-panel"
+        aria-label="地圖圖層"
+        title="地圖圖層"
         onClick={() => setOpen((o) => !o)}
       >
-        地圖
+        <Layers aria-hidden />
       </button>
       {open && (
         <div id="map-layers-panel" className="map-layers__panel" role="group" aria-label="底圖圖層">

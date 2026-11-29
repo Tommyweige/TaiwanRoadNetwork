@@ -12,6 +12,7 @@ import {
   frontierFilterRange,
   treeFilterRange,
 } from "./binary";
+import { labelBox, placeLabels, type LabelCandidate, type LabelSpec } from "./labelPlacement";
 import { meetingTitle, routeLabels, trimPath, type LonLat, type RouteLabel } from "./routeGeometry";
 
 type RGB = [number, number, number];
@@ -78,6 +79,15 @@ export function prepareRun(roads: Roads, playback: FriendPlayback[]): PreparedRu
 // Shared extension instances so layers are not re-initialised every frame.
 const filter1 = new DataFilterExtension({ filterSize: 1 });
 const filter2 = new DataFilterExtension({ filterSize: 2 });
+/** Higher wins when labels overlap. */
+const MEETING_LABEL_PRIORITY = 2;
+const ROUTE_LABEL_PRIORITY = 1;
+const PLACE_LABEL_PRIORITY = 0;
+
+/** Label looks; labelPlacement estimates their screen boxes from the same numbers. */
+const PLACE_LABEL = { size: 11, padding: [3, 1] as [number, number], offsetY: -14, baseline: "center" as const };
+const ROUTE_LABEL = { size: 15, padding: [7, 4] as [number, number], offsetY: 20, baseline: "top" as const };
+const MEETING_LABEL = { size: 17, padding: [8, 4] as [number, number], offsetY: -24, baseline: "center" as const };
 
 const FONT = '"Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif';
 
@@ -108,6 +118,8 @@ export interface SceneInput {
   reveal: number;
   /** Title on the meeting pin; defaults to meetingTitle(result). */
   endLabel?: string;
+  /** Lon/lat to screen px. When given, labels that would cover a higher-priority label are left out. */
+  project?: (p: LonLat) => [number, number];
 }
 
 /** Settled-tree opacity while the search plays. */
@@ -123,7 +135,7 @@ export function treeOpacity(finished: boolean, reveal: number): number {
 }
 
 /** Called every frame while playing or revealing; pure. */
-export function buildLayers({ run, result, stepOf, finished, reveal, endLabel }: SceneInput): Layer[] {
+export function buildLayers({ run, result, stepOf, finished, reveal, endLabel, project }: SceneInput): Layer[] {
   const layers: Layer[] = [
     new PathLayer({
       id: "roads",
@@ -177,11 +189,55 @@ export function buildLayers({ run, result, stepOf, finished, reveal, endLabel }:
   const pinTitle = endLabel ?? meetingTitle(result);
   // Once the pin shows a place's name, that place's own small label would just repeat it.
   const placeLabelHidden = revealed ? pinTitle : undefined;
-  layers.push(...routeLayers(result, reveal), ...placeLayers(result.nearby_places, placeLabelHidden));
+  const places = result.nearby_places.filter((d) => placeLabelOf(d) !== placeLabelHidden);
+  const routes = revealed ? routeLabels(result, 1) : [];
+  const shown = project ? visibleLabels(project, result, pinTitle, revealed, routes, places) : undefined;
+  layers.push(
+    ...routeLayers(result, reveal),
+    ...placeLayers(result.nearby_places, shown ? places.filter((_, i) => shown.has(`place-${i}`)) : places),
+  );
   if (revealed) {
-    layers.push(...meetingPinLayers(result), routeLabelLayer(result), meetingLabelLayer(result, pinTitle));
+    layers.push(
+      ...meetingPinLayers(result),
+      routeLabelLayer(shown ? routes.filter((d) => shown.has(`route-${d.friendId}`)) : routes),
+      meetingLabelLayer(result, shown && !shown.has("meeting") ? "" : pinTitle),
+    );
   }
   return layers;
+}
+
+const placeLabelOf = (d: NearbyPlace) => d.name || d.category;
+
+/** Keys ("meeting", "route-<friendId>", "place-<index>") of the labels that fit without covering a higher-priority one. */
+function visibleLabels(
+  project: (p: LonLat) => [number, number],
+  result: SolveOk,
+  pinTitle: string,
+  revealed: boolean,
+  routes: RouteLabel[],
+  places: NearbyPlace[],
+): Set<string> {
+  const candidate = (key: string, priority: number, at: LonLat, spec: LabelSpec): LabelCandidate => ({
+    key,
+    priority,
+    ...labelBox(project(at), spec),
+  });
+  const all: LabelCandidate[] = [];
+  if (revealed) {
+    all.push(
+      candidate("meeting", MEETING_LABEL_PRIORITY, [result.meeting.lon, result.meeting.lat], {
+        text: pinTitle,
+        ...MEETING_LABEL,
+      }),
+    );
+    for (const r of routes) {
+      all.push(candidate(`route-${r.friendId}`, ROUTE_LABEL_PRIORITY, r.position, { text: r.text, ...ROUTE_LABEL }));
+    }
+  }
+  places.forEach((p, i) =>
+    all.push(candidate(`place-${i}`, PLACE_LABEL_PRIORITY, [p.lon, p.lat], { text: placeLabelOf(p), ...PLACE_LABEL })),
+  );
+  return placeLabels(all);
 }
 
 interface DrawnRoute {
@@ -221,8 +277,7 @@ function routeLayers(result: SolveOk, reveal: number): Layer[] {
   ];
 }
 
-function placeLayers(places: NearbyPlace[], hiddenLabel?: string): Layer[] {
-  const labelOf = (d: NearbyPlace) => d.name || d.category;
+function placeLayers(places: NearbyPlace[], labelled: NearbyPlace[]): Layer[] {
   return [
     // Id "places" and pickable: MapView's tooltip and popup depend on both.
     new ScatterplotLayer<NearbyPlace>({
@@ -242,17 +297,17 @@ function placeLayers(places: NearbyPlace[], hiddenLabel?: string): Layer[] {
     }),
     new TextLayer<NearbyPlace>({
       id: "place-labels",
-      data: hiddenLabel === undefined ? places : places.filter((d) => labelOf(d) !== hiddenLabel),
+      data: labelled,
       getPosition: (d) => [d.lon, d.lat],
-      getText: labelOf,
+      getText: placeLabelOf,
       characterSet: "auto",
       fontFamily: FONT,
-      getSize: 11,
-      getPixelOffset: [0, -14],
+      getSize: PLACE_LABEL.size,
+      getPixelOffset: [0, PLACE_LABEL.offsetY],
       getColor: [215, 222, 235, 255],
       background: true,
       getBackgroundColor: CHIP,
-      backgroundPadding: [3, 1],
+      backgroundPadding: PLACE_LABEL.padding,
     }),
   ];
 }
@@ -285,38 +340,41 @@ function meetingPinLayers(result: SolveOk): Layer[] {
   ];
 }
 
-function routeLabelLayer(result: SolveOk): Layer {
+function routeLabelLayer(labels: RouteLabel[]): Layer {
   return new TextLayer<RouteLabel>({
     id: "route-labels",
-    data: routeLabels(result, 1),
+    data: labels,
     getPosition: (d) => d.position,
     getText: (d) => d.text,
     getColor: (d) => [...lighten(d.color, 0), 255],
     characterSet: "auto",
     fontFamily: FONT,
     fontWeight: "bold",
-    getSize: 13,
+    getSize: ROUTE_LABEL.size,
+    getAlignmentBaseline: ROUTE_LABEL.baseline,
+    getPixelOffset: [0, ROUTE_LABEL.offsetY],
     background: true,
     getBackgroundColor: CHIP,
-    backgroundPadding: [6, 3],
+    backgroundPadding: ROUTE_LABEL.padding,
   });
 }
 
+/** An empty title draws no label (the layer id stays, so layer order is stable). */
 function meetingLabelLayer(result: SolveOk, title: string): Layer {
   const m = result.meeting;
-  return new TextLayer({
+  return new TextLayer<typeof m>({
     id: "meeting-label",
-    data: [m],
+    data: title === "" ? [] : [m],
     getPosition: (d: typeof m) => [d.lon, d.lat],
     getText: () => title,
     characterSet: "auto",
     fontFamily: FONT,
     fontWeight: "bold",
-    getSize: 15,
-    getPixelOffset: [0, -24],
+    getSize: MEETING_LABEL.size,
+    getPixelOffset: [0, MEETING_LABEL.offsetY],
     getColor: [255, 255, 255, 255],
     background: true,
     getBackgroundColor: CHIP,
-    backgroundPadding: [7, 3],
+    backgroundPadding: MEETING_LABEL.padding,
   });
 }
