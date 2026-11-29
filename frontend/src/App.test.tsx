@@ -270,6 +270,7 @@ async function finishMeeting(user: UserEvent): Promise<void> {
 describe("App", () => {
   beforeEach(() => {
     phone = false;
+    sessionStorage.clear();
     installDomStubs();
     mapState.lng = 121.5;
     mapState.lat = 25.03;
@@ -458,8 +459,10 @@ describe("App", () => {
     render(<App />);
 
     const note = await screen.findByText("道路資料：1 個路口");
+    const room = screen.getByRole("region", { name: "房間" });
     expect(note.className).toBe("note");
-    expect(note.parentElement?.lastElementChild).toBe(note);
+    expect(note.nextElementSibling).toBe(room);
+    expect(note.parentElement?.lastElementChild).toBe(room);
     expect(screen.queryByRole("heading", { name: "台灣道路演算法遊樂場" })).toBeNull();
     expect(screen.getAllByText("道路資料：1 個路口")).toHaveLength(1);
     expect(screen.getByRole("complementary", { name: "控制面板" }).contains(note)).toBe(true);
@@ -552,6 +555,53 @@ describe("App", () => {
       true,
     );
     expect(mapState.props?.fitPadding).toEqual({ top: 96, bottom: 48, left: 48, right: 392 });
+  });
+
+  it("puts the shared-map room at the bottom of the inspector and keeps it collapsed until opened", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const inspector = screen.getByRole("complementary", { name: "控制面板" });
+    const room = within(inspector).getByRole("button", { name: "一起看地圖" });
+    const friends = within(inspector).getByRole("heading", { name: /^朋友（/ });
+    const note = await within(inspector).findByText("道路資料：1 個路口");
+    expect(room.getAttribute("aria-expanded")).toBe("false");
+    expect(within(inspector).queryByRole("button", { name: "開房間" })).toBeNull();
+    expect(friends.compareDocumentPosition(room) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect(note.compareDocumentPosition(room) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+
+    await user.click(room);
+    expect(room.getAttribute("aria-expanded")).toBe("true");
+    expect(within(inspector).getByRole("button", { name: "開房間" })).toBeTruthy();
+    expect(within(inspector).getByLabelText("房間代碼")).toBeTruthy();
+
+    await user.click(screen.getByRole("tab", { name: "到指定地點" }));
+    expect(screen.queryByRole("button", { name: "一起看地圖" })).toBeNull();
+    await user.click(screen.getByRole("tab", { name: "找集合點" }));
+    expect(screen.getByRole("button", { name: "一起看地圖" }).getAttribute("aria-expanded")).toBe("true");
+
+    await user.click(screen.getByRole("button", { name: "收合控制面板" }));
+    await user.click(screen.getByRole("button", { name: "展開控制面板" }));
+    expect(screen.getByRole("button", { name: "一起看地圖" }).getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("puts the shared-map room at the bottom of the phone card", async () => {
+    phone = true;
+    const user = userEvent.setup();
+    render(<App />);
+
+    const card = screen.getByRole("region", { name: "控制面板" });
+    const room = within(card).getByRole("button", { name: "一起看地圖" });
+    const friends = within(card).getByRole("heading", { name: /^朋友（/ });
+    const note = await within(card).findByText("道路資料：1 個路口");
+    expect(room.getAttribute("aria-expanded")).toBe("false");
+    expect(friends.compareDocumentPosition(room) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect(note.compareDocumentPosition(room) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+
+    await user.click(room);
+    expect(within(card).getByRole("button", { name: "加入房間" })).toBeTruthy();
+    await user.click(room);
+    expect(within(card).queryByRole("button", { name: "加入房間" })).toBeNull();
   });
 
   it("on a phone, puts search and layers in a capsule, modes in a tab bar, and a card that settles at half height", async () => {

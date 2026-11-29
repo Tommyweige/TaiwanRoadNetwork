@@ -590,12 +590,49 @@ input {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin-bottom: 12px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--line);
+  margin-top: 16px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
 }
-.room-panel h2 {
+.room-panel h2,
+.chrome-inspector .room-panel h2,
+.chrome-card .room-panel h2 {
   margin: 0;
+}
+.room-panel__toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  margin: 0;
+  padding: 4px 2px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-align: start;
+}
+.room-panel__chevron {
+  flex: none;
+  transition: transform 200ms ease;
+}
+.room-panel__toggle[aria-expanded="true"] .room-panel__chevron {
+  transform: rotate(180deg);
+}
+.room-panel__body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.room-panel [hidden] {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .room-panel__chevron {
+    transition: none;
+  }
 }
 .room-panel label {
   display: flex;

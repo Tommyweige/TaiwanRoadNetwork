@@ -4,7 +4,7 @@ import { destinationName } from "../components/destination";
 import type { SheetAction, SheetSize } from "../components/sheet";
 import { resultSummary } from "./resultSummary";
 import type { ChromeModel } from "./model";
-import { AlgoBlock, Footnote, ModeBody, PlaybackBlock, ResultBlock, SearchBlock, StaleBar } from "./sections";
+import { AlgoBlock, Footnote, ModeBody, PlaybackBlock, ResultBlock, RoomBlock, SearchBlock, StaleBar } from "./sections";
 import "./chrome.css";
 
 /** Releases that moved less than this many px count as a tap. */
@@ -162,6 +162,7 @@ export default function PhoneChrome({
           <ModeBody model={model} />
           <PlaybackBlock model={model} />
           <Footnote model={model} />
+          <RoomBlock model={model} />
         </div>
       </section>
       <TabBar model={model} />
