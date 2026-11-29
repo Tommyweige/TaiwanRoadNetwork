@@ -2,10 +2,9 @@ import type { FriendPlayback } from "../types/playback";
 import type { Roads } from "../types/roads";
 import { prepareRun, type PreparedRun } from "./layers";
 import type { BBox } from "./searchStyle";
-import {
-  transferablesForPlayback,
-  transferablesForRoads,
-} from "./runTransfer";
+
+/** Logged (with the cause) whenever the worker path fails and the main thread takes over. */
+export const WORKER_FALLBACK_WARNING = "prepareRun worker failed; preparing on the main thread";
 
 let worker: Worker | null = null;
 let nextId = 1;
@@ -15,55 +14,95 @@ let nextId = 1;
 function getWorker(): Worker | null {
   if (typeof Worker === "undefined") return null;
   if (worker === null) {
-    worker = new Worker(new URL("./prepareRun.worker.ts", import.meta.url), { type: "module" });
+    try {
+      worker = new Worker(new URL("./prepareRun.worker.ts", import.meta.url), { type: "module" });
+    } catch (e) {
+      console.warn(WORKER_FALLBACK_WARNING, e);
+      return null;
+    }
   }
   return worker;
 }
 
+/** Drops a worker that failed so the next run starts a fresh one. */
+function discardWorker(job: Worker): void {
+  if (worker === job) worker = null;
+  job.terminate();
+}
+
+type WorkerReply =
+  | { id: number; type: "progress"; pct: number }
+  | { id: number; type: "done"; prepared: PreparedRun }
+  | { id: number; type: "error"; message: string };
+
+function prepareInWorker(
+  job: Worker,
+  roads: Roads,
+  playback: FriendPlayback[],
+  bbox: BBox | undefined,
+  onProgress?: (pct: number) => void,
+): Promise<PreparedRun> {
+  const id = nextId++;
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      job.removeEventListener("message", onMessage);
+      job.removeEventListener("messageerror", onMessageError);
+      job.removeEventListener("error", onError);
+    };
+    const fail = (error: unknown) => {
+      cleanup();
+      reject(error);
+    };
+    const onMessage = (event: MessageEvent<WorkerReply>) => {
+      const data = event.data;
+      if (data.id !== id) return;
+      if (data.type === "progress") {
+        onProgress?.(data.pct);
+      } else if (data.type === "done") {
+        cleanup();
+        resolve(data.prepared);
+      } else if (data.type === "error") {
+        fail(new Error(data.message));
+      }
+    };
+    const onMessageError = () => fail(new Error("worker reply could not be deserialized"));
+    // Across threads `event.error` is usually null; the message carries the text.
+    const onError = (event: ErrorEvent) => fail(event.error ?? new Error(event.message || "worker error"));
+    job.addEventListener("message", onMessage);
+    job.addEventListener("messageerror", onMessageError);
+    job.addEventListener("error", onError);
+    try {
+      // Cloned, not transferred: the caller keeps using `playback` (Player), and a
+      // main-thread fallback needs both inputs intact if the worker fails later.
+      job.postMessage({ id, roads, playback, bbox });
+    } catch (e) {
+      fail(e);
+    }
+  });
+}
+
 /**
  * Build deck binary layers off the main thread when workers are available.
- * Falls back to the main thread in Node tests.
+ * Runs on the main thread in Node tests, and whenever the worker path fails.
  */
-export function prepareRunAsync(
+export async function prepareRunAsync(
   roads: Roads,
   playback: FriendPlayback[],
   bbox?: BBox,
   onProgress?: (pct: number) => void,
 ): Promise<PreparedRun> {
-  const job = getWorker();
   onProgress?.(0);
-  if (job === null) {
-    const prepared = prepareRun(roads, playback, bbox, onProgress);
-    return Promise.resolve(prepared);
-  }
-  const id = nextId++;
-  return new Promise((resolve, reject) => {
-    const onMessage = (
-      event: MessageEvent<
-        | { id: number; type: "progress"; pct: number }
-        | { id: number; type: "done"; prepared: PreparedRun }
-        | { id: number; prepared: PreparedRun }
-      >,
-    ) => {
-      if (event.data.id !== id) return;
-      if ("type" in event.data && event.data.type === "progress") {
-        onProgress?.(event.data.pct);
-        return;
-      }
-      if (!("type" in event.data) || event.data.type !== "done") return;
-      job.removeEventListener("message", onMessage);
-      job.removeEventListener("error", onError);
+  const job = getWorker();
+  if (job !== null) {
+    try {
+      const prepared = await prepareInWorker(job, roads, playback, bbox, onProgress);
       onProgress?.(100);
-      resolve(event.data.prepared);
-    };
-    const onError = (event: ErrorEvent) => {
-      job.removeEventListener("message", onMessage);
-      job.removeEventListener("error", onError);
-      reject(event.error ?? new Error(event.message));
-    };
-    job.addEventListener("message", onMessage);
-    job.addEventListener("error", onError);
-    const transfer = [...transferablesForRoads(roads), ...transferablesForPlayback(playback)];
-    job.postMessage({ id, roads, playback, bbox }, transfer);
-  });
+      return prepared;
+    } catch (e) {
+      console.warn(WORKER_FALLBACK_WARNING, e);
+      discardWorker(job);
+      onProgress?.(0);
+    }
+  }
+  return prepareRun(roads, playback, bbox, onProgress);
 }
