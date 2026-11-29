@@ -5,6 +5,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Friend } from "../components/friends";
 import type { MetroRoute } from "../types/api";
+import { TAIWAN_ISLAND, viewportWithinIsland } from "./island";
 import MapView from "./MapView";
 
 const cameraCalls = vi.hoisted(() => ({
@@ -20,6 +21,8 @@ const mapCalls = vi.hoisted(() => ({
   added: [] as { id: string; beforeId?: string; layout?: { visibility?: string }; paint?: { "line-color"?: unknown } }[],
   sources: {} as Record<string, { type: string; data: unknown }>,
   layout: [] as { id: string; name: string; value: unknown }[],
+  options: null as null | { maxBounds?: [[number, number], [number, number]] },
+  minZoom: 0,
 }));
 
 vi.mock("@deck.gl/maplibre", () => ({
@@ -38,8 +41,11 @@ vi.mock("@deck.gl/maplibre", () => ({
 vi.mock("./maplibreSetup", () => {
   class Map {
     container: HTMLElement;
-    constructor(options: { container: HTMLElement }) {
+    zoom = 7;
+    minZoom = 0;
+    constructor(options: { container: HTMLElement; maxBounds?: [[number, number], [number, number]] }) {
       this.container = options.container;
+      mapCalls.options = options;
     }
     on(event: string, cb: () => void) {
       (mapCalls.handlers[event] ??= []).push(cb);
@@ -58,13 +64,20 @@ vi.mock("./maplibreSetup", () => {
       return this.container;
     }
     getZoom() {
-      return 7;
+      return this.zoom;
+    }
+    setZoom(zoom: number) {
+      this.zoom = zoom;
     }
     getMaxZoom() {
       return 22;
     }
     getMinZoom() {
-      return 0;
+      return this.minZoom;
+    }
+    setMinZoom(zoom: number) {
+      this.minZoom = zoom;
+      mapCalls.minZoom = zoom;
     }
     getBounds() {
       return {
@@ -249,6 +262,8 @@ describe("map capsule", () => {
   beforeEach(() => {
     localStorage.clear();
     mapCalls.handlers = {};
+    mapCalls.options = null;
+    mapCalls.minZoom = 0;
     mapCalls.added.length = 0;
     mapCalls.layout.length = 0;
     for (const key of Object.keys(mapCalls.sources)) delete mapCalls.sources[key];
@@ -366,6 +381,25 @@ describe("map capsule", () => {
     expect(cameraCalls.zoomIn.map((call) => call.duration)).toEqual([500]);
     expect(cameraCalls.zoomOut.map((call) => call.duration)).toEqual([500]);
   });
+
+  it("stops zooming out once Taiwan island fills the map", () => {
+    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1024);
+    const height = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(768);
+    try {
+      renderMap();
+      expect(mapCalls.options?.maxBounds).toEqual([
+        [TAIWAN_ISLAND.minLng, TAIWAN_ISLAND.minLat],
+        [TAIWAN_ISLAND.maxLng, TAIWAN_ISLAND.maxLat],
+      ]);
+      expect(mapCalls.minZoom).toBeGreaterThan(7);
+      expect(viewportWithinIsland(mapCalls.minZoom, 1024, 768)).toBe(true);
+      expect(viewportWithinIsland(mapCalls.minZoom - 0.05, 1024, 768)).toBe(false);
+      expect((screen.getByRole("button", { name: "縮小" }) as HTMLButtonElement).disabled).toBe(true);
+    } finally {
+      width.mockRestore();
+      height.mockRestore();
+    }
+  });
 });
 
 const wenhu: MetroRoute = {
@@ -391,6 +425,8 @@ describe("捷運 layer", () => {
   beforeEach(() => {
     localStorage.clear();
     mapCalls.handlers = {};
+    mapCalls.options = null;
+    mapCalls.minZoom = 0;
     mapCalls.added.length = 0;
     mapCalls.layout.length = 0;
     for (const key of Object.keys(mapCalls.sources)) delete mapCalls.sources[key];

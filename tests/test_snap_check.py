@@ -211,7 +211,6 @@ def test_graph_not_loaded_is_503(tmp_path, monkeypatch):
         assert "python -u scripts/preprocess_osm.py" in response.json()["detail"]
 
 
-def test_kinmen_longitude_is_accepted(client):
-    # Kinmen sits around 118.3°E; it must reach the check (and get a far / island answer), not a 422.
+def test_kinmen_is_outside_taiwan_island_and_refused(client):
     r = _check(client, [_point("kinmen", 118.32, 24.44)])
-    assert r.status_code == 200
+    assert r.status_code == 422

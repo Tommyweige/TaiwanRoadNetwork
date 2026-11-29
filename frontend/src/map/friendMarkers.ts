@@ -1,5 +1,6 @@
 import { maplibregl } from "./maplibreSetup";
 import type { Friend } from "../components/friends";
+import { onTaiwanIsland } from "./island";
 
 type MoveHandler = (id: string, lng: number, lat: number) => void;
 
@@ -63,16 +64,23 @@ function markerElement(): HTMLDivElement {
 export class FriendMarkers {
   private readonly markers = new Map<string, maplibregl.Marker>();
   private onMove: MoveHandler;
+  private onRefuse: () => void;
 
   constructor(
     private readonly map: maplibregl.Map,
     onMove: MoveHandler,
+    onRefuse: () => void = () => {},
   ) {
     this.onMove = onMove;
+    this.onRefuse = onRefuse;
   }
 
   setMoveHandler(onMove: MoveHandler): void {
     this.onMove = onMove;
+  }
+
+  setRefuseHandler(onRefuse: () => void): void {
+    this.onRefuse = onRefuse;
   }
 
   sync(friends: Friend[], warnings: Record<string, string> = {}): void {
@@ -85,10 +93,20 @@ export class FriendMarkers {
           .setLngLat([f.lng, f.lat])
           .addTo(this.map);
         const m = marker;
-        m.on("dragstart", () => m.getElement().classList.add("friend-marker--dragging"));
+        let home: [number, number] = [f.lng, f.lat];
+        m.on("dragstart", () => {
+          const cur = m.getLngLat();
+          home = [cur.lng, cur.lat];
+          m.getElement().classList.add("friend-marker--dragging");
+        });
         m.on("dragend", () => {
           m.getElement().classList.remove("friend-marker--dragging");
           const p = m.getLngLat();
+          if (!onTaiwanIsland(p.lng, p.lat)) {
+            m.setLngLat(home);
+            this.onRefuse();
+            return;
+          }
           this.onMove(f.id, p.lng, p.lat);
         });
         this.markers.set(f.id, marker);

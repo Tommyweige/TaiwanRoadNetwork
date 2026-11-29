@@ -35,6 +35,7 @@ import {
 } from "./baseLayers";
 import { metroBeforeId, metroGeoJSON, metroLayerSpec, METRO_SOURCE_ID } from "./metro";
 import "./mapLayers.css";
+import { TAIWAN_ISLAND, islandMinZoom } from "./island";
 import { BASE_STYLE_URL, TAIWAN_CENTER, TAIWAN_ZOOM } from "./style";
 
 export interface MapRun {
@@ -51,6 +52,8 @@ interface Props {
   run: MapRun | null;
   onMapClick: (lng: number, lat: number) => void;
   onMoveMarker: (id: string, lng: number, lat: number) => void;
+  /** A drag ended outside Taiwan island and was put back. */
+  onOffIsland?: () => void;
   /** Padding for fitting a run's region, so overlapping UI (sheet, card) doesn't hide it. */
   fitPadding?: FitPadding;
   /** Result whose names label the routes (e.g. after a rename); defaults to run.result. */
@@ -185,10 +188,10 @@ function clamp(n: number, min: number, max: number): number {
 function currentViewbox(map: maplibregl.Map | null): ViewBox | null {
   if (!map) return null;
   const bounds = map.getBounds();
-  const west = clamp(bounds.getWest(), 100, 140);
-  const south = clamp(bounds.getSouth(), 10, 35);
-  const east = clamp(bounds.getEast(), 100, 140);
-  const north = clamp(bounds.getNorth(), 10, 35);
+  const west = clamp(bounds.getWest(), TAIWAN_ISLAND.minLng, TAIWAN_ISLAND.maxLng);
+  const south = clamp(bounds.getSouth(), TAIWAN_ISLAND.minLat, TAIWAN_ISLAND.maxLat);
+  const east = clamp(bounds.getEast(), TAIWAN_ISLAND.minLng, TAIWAN_ISLAND.maxLng);
+  const north = clamp(bounds.getNorth(), TAIWAN_ISLAND.minLat, TAIWAN_ISLAND.maxLat);
   if (west >= east || south >= north) return null;
   return [west, south, east, north];
 }
@@ -234,6 +237,7 @@ export default function MapView({
   run,
   onMapClick,
   onMoveMarker,
+  onOffIsland,
   fitPadding,
   labelResult,
   camera,
@@ -257,6 +261,8 @@ export default function MapView({
   const pendingPopupRef = useRef<maplibregl.Popup | null>(null);
   const clickRef = useRef(onMapClick);
   clickRef.current = onMapClick;
+  const refuseRef = useRef(onOffIsland);
+  refuseRef.current = onOffIsland;
   const pendingRef = useRef(pending);
   pendingRef.current = pending;
   const confirmRef = useRef(onConfirmPending);
@@ -309,6 +315,10 @@ export default function MapView({
       style: BASE_STYLE_URL,
       center: TAIWAN_CENTER,
       zoom: TAIWAN_ZOOM,
+      maxBounds: [
+        [TAIWAN_ISLAND.minLng, TAIWAN_ISLAND.minLat],
+        [TAIWAN_ISLAND.maxLng, TAIWAN_ISLAND.maxLat],
+      ],
       attributionControl: false,
     });
     map.on("style.load", () => {
@@ -323,8 +333,18 @@ export default function MapView({
     const syncZoom = () => {
       setZoomStop({ min: map.getZoom() <= map.getMinZoom(), max: map.getZoom() >= map.getMaxZoom() });
     };
+    const applyIslandZoom = () => {
+      const box = map.getContainer();
+      const zoom = islandMinZoom(box.clientWidth, box.clientHeight);
+      if (zoom !== null) {
+        map.setMinZoom(zoom);
+        if (map.getZoom() < zoom) map.setZoom(zoom);
+      }
+      syncZoom();
+    };
     map.on("zoom", syncZoom);
-    syncZoom();
+    map.on("resize", applyIslandZoom);
+    applyIslandZoom();
     // Text links only. The capsule's own button folds and opens them.
     map.addControl(new maplibregl.AttributionControl({ compact: false }));
     const attrib = map.getContainer().querySelector(".maplibregl-ctrl-attrib");
@@ -376,7 +396,7 @@ export default function MapView({
     overlayRef.current = overlay;
     popupRef.current = popup;
     pendingPopupRef.current = pendingPopup;
-    markersRef.current = new FriendMarkers(map, onMoveMarker);
+    markersRef.current = new FriendMarkers(map, onMoveMarker, () => refuseRef.current?.());
     if (viewboxRef) viewboxRef.current = () => currentViewbox(mapRef.current);
     return () => {
       alive = false;
@@ -389,6 +409,7 @@ export default function MapView({
       pendingPopupRef.current = null;
       mapRef.current = null;
       map.off("zoom", syncZoom);
+      map.off("resize", applyIslandZoom);
       map.remove();
     };
     // Created once; onMoveMarker is kept current by the effect below.
@@ -521,7 +542,8 @@ export default function MapView({
 
   useEffect(() => {
     markersRef.current?.setMoveHandler(onMoveMarker);
-  }, [onMoveMarker]);
+    markersRef.current?.setRefuseHandler(() => onOffIsland?.());
+  }, [onMoveMarker, onOffIsland]);
 
   useEffect(() => {
     markersRef.current?.sync(markers, markerWarnings ?? {});
