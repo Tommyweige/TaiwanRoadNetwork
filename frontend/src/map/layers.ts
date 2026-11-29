@@ -14,7 +14,7 @@ import {
 } from "./binary";
 import { labelBox, placeLabels, type LabelCandidate, type LabelSpec } from "./labelPlacement";
 import { meetingTitle, routeLabels, trimPath, type LonLat, type RouteLabel } from "./routeGeometry";
-import { featherPoints, featherSegments, friendOffsets, type BBox } from "./searchStyle";
+import { featherPoints, featherVertexColors, friendOffsets, type BBox } from "./searchStyle";
 
 type RGB = [number, number, number];
 
@@ -44,14 +44,14 @@ export interface PreparedRun {
 
 export function prepareRun(roads: Roads, playback: FriendPlayback[], bbox?: BBox): PreparedRun {
   const r = buildRoadPaths(roads);
-  const roadsFaded = featherSegments(r.positions, r.startIndices, bbox, [90, 110, 140], 40);
+  const roadColors = featherVertexColors(r.positions, r.startIndices, bbox, [90, 110, 140], 40);
   return {
     roads: {
-      length: roadsFaded.length,
-      startIndices: roadsFaded.startIndices,
+      length: r.length,
+      startIndices: r.startIndices,
       attributes: {
-        getPath: { value: roadsFaded.positions, size: 2 },
-        getColor: { value: roadsFaded.colors, size: 4 },
+        getPath: { value: r.positions, size: 2 },
+        getColor: { value: roadColors, size: 4 },
       },
     },
     friends: playback.map((f) => {
@@ -59,19 +59,19 @@ export function prepareRun(roads: Roads, playback: FriendPlayback[], bbox?: BBox
       const light = lighten(f.color, 0.45);
       const tree = buildTreePaths(roads, f);
       const frontier = buildFrontierPoints(roads, f);
-      const treeFaded = featherSegments(tree.positions, tree.startIndices, bbox, color, 255, tree.filterValues);
+      const treeColors = featherVertexColors(tree.positions, tree.startIndices, bbox, color, 255);
       const frontierColors = featherPoints(frontier.positions, light, 220, bbox);
       return {
         friendId: f.friendId,
         color,
         light,
         tree: {
-          length: treeFaded.length,
-          startIndices: treeFaded.startIndices,
+          length: tree.length,
+          startIndices: tree.startIndices,
           attributes: {
-            getPath: { value: treeFaded.positions, size: 2 },
-            getFilterValue: { value: treeFaded.filterValues ?? tree.filterValues, size: 1 },
-            getColor: { value: treeFaded.colors, size: 4 },
+            getPath: { value: tree.positions, size: 2 },
+            getFilterValue: { value: tree.filterValues, size: 1 },
+            getColor: { value: treeColors, size: 4 },
           },
         },
         frontier: {

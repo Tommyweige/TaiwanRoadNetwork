@@ -309,6 +309,10 @@ describe("overlapping searches", () => {
       coords: Float64Array.from([0, 5, 0.4, 5, 5, 5, 5.1, 5]),
     };
     const prepared = prepareRun(wide, [], [0, 0, 10, 10]);
+    expect(prepared.roads.length).toBe(2);
+    expect(Array.from(prepared.roads.attributes.getPath?.value as Float64Array)).toEqual([
+      0, 5, 0.4, 5, 5, 5, 5.1, 5,
+    ]);
     const colors = prepared.roads.attributes.getColor?.value as Uint8Array;
     expect(colors[3]).toBeLessThan(8);
     expect(colors[11]).toBe(40);
@@ -343,6 +347,27 @@ describe("overlapping searches", () => {
     const tree = prepared.friends[0]?.tree.attributes.getColor?.value as Uint8Array;
     expect(tree[3]).toBeLessThan(40);
     expect(tree[11]).toBe(255);
+    expect(prepared.friends[0]?.tree.length).toBe(2);
+    expect(Array.from(prepared.friends[0]?.tree.attributes.getPath?.value as Float64Array)).toEqual([
+      0, 5, 0.4, 5, 5, 5, 5.1, 5,
+    ]);
+  });
+
+  it("keeps a bent road as one path instead of a stack of separate pieces", () => {
+    const bent: Roads = {
+      nodeLon: Float64Array.from([0, 1, 2]),
+      nodeLat: Float64Array.from([0, 0.4, 0]),
+      edgeFrom: Int32Array.from([0]),
+      edgeTo: Int32Array.from([2]),
+      coordOffsets: Uint32Array.from([0, 3]),
+      coords: Float64Array.from([121.56, 25.03, 121.565, 25.034, 121.57, 25.033]),
+    };
+    const prepared = prepareRun(bent, [], [121.5, 25.0, 121.6, 25.1]);
+    expect(prepared.roads.length).toBe(1);
+    expect(Array.from(prepared.roads.startIndices)).toEqual([0]);
+    expect(Array.from(prepared.roads.attributes.getPath?.value as Float64Array)).toEqual([
+      121.56, 25.03, 121.565, 25.034, 121.57, 25.033,
+    ]);
   });
 });
 

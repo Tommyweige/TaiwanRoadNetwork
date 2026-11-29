@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { featherSegments, friendOffsets, regionEdgeFade } from "./searchStyle";
+import { featherVertexColors, friendOffsets, regionEdgeFade } from "./searchStyle";
 
 const BOX = [0, 0, 10, 10] as const;
 
@@ -18,14 +18,15 @@ describe("regionEdgeFade", () => {
   });
 });
 
-describe("featherSegments", () => {
-  it("fades the piece that meets the clip and keeps the interior piece solid", () => {
-    // One road from the middle of the box down to the south edge.
-    const positions = Float64Array.from([5, 5, 5, 2.2, 5, 0]);
-    const faded = featherSegments(positions, Uint32Array.from([0]), BOX, [90, 110, 140], 40);
-    expect(faded.length).toBe(2);
-    expect(Array.from(faded.colors.subarray(0, 4))).toEqual([90, 110, 140, 40]);
-    expect(Array.from(faded.colors.subarray(12, 16))).toEqual([90, 110, 140, 20]);
+describe("featherVertexColors", () => {
+  it("keeps a bent road as one path and fades only the vertices that meet the clip", () => {
+    // A road that is not axis-aligned: the geometry must stay these three points.
+    const positions = Float64Array.from([5, 5, 5, 2.2, 6, 0]);
+    const colors = featherVertexColors(positions, Uint32Array.from([0]), BOX, [90, 110, 140], 40);
+    expect(colors.length).toBe(positions.length * 2);
+    expect(Array.from(colors.subarray(0, 4))).toEqual([90, 110, 140, 40]);
+    expect(colors[7]).toBe(20);
+    expect(colors[11]).toBe(0);
   });
 });
 

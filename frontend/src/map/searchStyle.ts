@@ -25,88 +25,46 @@ export function regionEdgeFade(lon: number, lat: number, bbox: BBox, margin = RE
   return smoothstep(edge / margin);
 }
 
-export interface FeatheredPaths {
-  length: number;
-  startIndices: Uint32Array;
-  positions: Float64Array;
-  /** One value per vertex, or null when the source had no filter. */
-  filterValues: Float32Array | null;
-  /** RGBA per vertex. Both ends of a short piece share the fade at its midpoint. */
-  colors: Uint8Array;
-}
-
 /**
- * Breaks each road into consecutive vertex pairs and paints each pair by how close
- * its midpoint is to the analysis rectangle. A road that runs into the clip then
- * fades along its length instead of ending in one solid colour.
- * Without a usable box, the original paths are kept and painted solid.
+ * One RGBA per vertex of the original roads. The path geometry is not rebuilt:
+ * PathLayer draws each segment from a vertex to the next vertex in the same path,
+ * so splitting a road into separate two-point paths makes it stroke the gap between
+ * those paths instead of the road.
+ * A segment uses its starting vertex's colour, so that vertex takes the more transparent
+ * end of the segment and a road fades as it runs into the rectangle.
  */
-export function featherSegments(
+export function featherVertexColors(
   positions: Float64Array,
   startIndices: Uint32Array,
   bbox: BBox | undefined,
   rgb: readonly [number, number, number],
   baseAlpha: number,
-  filterValues?: Float32Array,
-): FeatheredPaths {
+): Uint8Array {
   const vertices = positions.length / 2;
+  const colors = new Uint8Array(vertices * 4);
   const paths = startIndices.length;
   const [minLon, minLat, maxLon, maxLat] = bbox ?? [0, 0, 0, 0];
   const fade = bbox !== undefined && maxLon > minLon && maxLat > minLat;
-  if (!fade) {
-    const colors = new Uint8Array(vertices * 4);
-    for (let i = 0; i < vertices; i++) {
-      const index = i * 4;
+  for (let path = 0; path < paths; path++) {
+    const from = startIndices[path] as number;
+    const to = path + 1 < paths ? (startIndices[path + 1] as number) : vertices;
+    for (let vertex = from; vertex < to; vertex++) {
+      const lon = positions[vertex * 2] as number;
+      const lat = positions[vertex * 2 + 1] as number;
+      let amount = fade ? regionEdgeFade(lon, lat, bbox) : 1;
+      if (fade && vertex + 1 < to) {
+        const midLon = (lon + (positions[(vertex + 1) * 2] as number)) / 2;
+        const midLat = (lat + (positions[(vertex + 1) * 2 + 1] as number)) / 2;
+        amount = Math.min(amount, regionEdgeFade(midLon, midLat, bbox));
+      }
+      const index = vertex * 4;
       colors[index] = rgb[0];
       colors[index + 1] = rgb[1];
       colors[index + 2] = rgb[2];
-      colors[index + 3] = baseAlpha;
-    }
-    return { length: paths, startIndices, positions, filterValues: filterValues ?? null, colors };
-  }
-
-  let segments = 0;
-  for (let path = 0; path < paths; path++) {
-    const from = startIndices[path] as number;
-    const to = path + 1 < paths ? (startIndices[path + 1] as number) : vertices;
-    if (to - from >= 2) segments += to - from - 1;
-  }
-  const startOut = new Uint32Array(segments);
-  const posOut = new Float64Array(segments * 4);
-  const filtOut = filterValues ? new Float32Array(segments * 2) : null;
-  const colors = new Uint8Array(segments * 8);
-  let piece = 0;
-  for (let path = 0; path < paths; path++) {
-    const from = startIndices[path] as number;
-    const to = path + 1 < paths ? (startIndices[path + 1] as number) : vertices;
-    for (let vertex = from; vertex < to - 1; vertex++) {
-      const lon0 = positions[vertex * 2] as number;
-      const lat0 = positions[vertex * 2 + 1] as number;
-      const lon1 = positions[(vertex + 1) * 2] as number;
-      const lat1 = positions[(vertex + 1) * 2 + 1] as number;
-      const alpha = Math.round(baseAlpha * regionEdgeFade((lon0 + lon1) / 2, (lat0 + lat1) / 2, bbox));
-      startOut[piece] = piece * 2;
-      const at = piece * 4;
-      posOut[at] = lon0;
-      posOut[at + 1] = lat0;
-      posOut[at + 2] = lon1;
-      posOut[at + 3] = lat1;
-      const colorAt = piece * 8;
-      for (const off of [0, 4]) {
-        colors[colorAt + off] = rgb[0];
-        colors[colorAt + off + 1] = rgb[1];
-        colors[colorAt + off + 2] = rgb[2];
-        colors[colorAt + off + 3] = alpha;
-      }
-      if (filtOut && filterValues) {
-        const value = filterValues[vertex] as number;
-        filtOut[piece * 2] = value;
-        filtOut[piece * 2 + 1] = value;
-      }
-      piece++;
+      colors[index + 3] = Math.round(baseAlpha * amount);
     }
   }
-  return { length: segments, startIndices: startOut, positions: posOut, filterValues: filtOut, colors };
+  return colors;
 }
 
 /** RGBA per point, faded by the same rectangle. Solid when there is no box. */
