@@ -1,0 +1,41 @@
+import { MSG_NO_ROOM, normalizeRoomCode } from "./protocol";
+
+export { MSG_NO_ROOM };
+
+export const ROOM_PATH_INVALID = "這個房間連結不正確。";
+export const ROOM_LINK_HOME_LABEL = "回到首頁";
+
+/** Code from `/r/<code>`, `invalid` when the path shape is wrong, or null when not a room URL. */
+export type RoomPathCode = string | "invalid" | null;
+
+export function roomCodeFromPath(pathname: string): RoomPathCode {
+  const match = /^\/r\/([^/]+)\/?$/.exec(pathname);
+  if (match === null) return null;
+  return normalizeRoomCode(match[1]) ?? "invalid";
+}
+
+export function roomPathFor(code: string): string {
+  return `/r/${code}`;
+}
+
+export function roomShareUrl(origin: string, code: string): string {
+  return `${origin}${roomPathFor(code)}`;
+}
+
+export function pushRoomPath(code: string): void {
+  const path = roomPathFor(code);
+  if (typeof window !== "undefined" && window.location.pathname !== path) {
+    window.history.pushState(null, "", path);
+  }
+}
+
+export function pushHomePath(): void {
+  if (typeof window !== "undefined" && window.location.pathname !== "/") {
+    window.history.pushState(null, "", "/");
+  }
+}
+
+/** True when the server says the room is gone (expired or never existed). */
+export function isMissingRoomError(message: string): boolean {
+  return message === MSG_NO_ROOM;
+}

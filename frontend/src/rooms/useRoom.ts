@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SessionAction } from "../components/session";
 import { RoomConnection } from "./connection";
+import {
+  isMissingRoomError,
+  pushHomePath,
+  pushRoomPath,
+  ROOM_PATH_INVALID,
+  roomShareUrl,
+  type RoomPathCode,
+} from "./roomLink";
 import { ROOM_CODE_MESSAGE, ROOM_DISCONNECTED, ROOM_SERVER_DOWN, normalizeRoomCode, roomSocketUrl } from "./protocol";
 
 export interface RoomPanelModel {
@@ -8,10 +16,17 @@ export interface RoomPanelModel {
   selfId: string | null;
   phase: "idle" | "connecting" | "in";
   error: string | null;
+  /** Invalid `/r/...` URL shape before any socket attempt. */
+  linkError: string | null;
+  pathCode: string | null;
+  shareUrl: string | null;
+  preferOpen: boolean;
+  needsHomeLink: boolean;
   onCreate: (name: string, password: string) => void;
   onJoin: (code: string, password: string, name: string) => void;
   onLeave: () => void;
-  onCopy: (code: string) => Promise<boolean>;
+  onCopy: (url: string) => Promise<boolean>;
+  onGoHome: () => void;
 }
 
 export interface RoomApi {
@@ -29,7 +44,10 @@ export function useRoom<R>(
   code: string | null,
   selfId: string | null,
   center: () => { lng: number; lat: number },
+  pathFromUrl: RoomPathCode,
 ): RoomApi {
+  const pathCode = pathFromUrl === "invalid" || pathFromUrl === null ? null : pathFromUrl;
+  const [linkError, setLinkError] = useState<string | null>(pathFromUrl === "invalid" ? ROOM_PATH_INVALID : null);
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const dispatchRef = useRef(dispatch);
@@ -40,6 +58,7 @@ export function useRoom<R>(
   centerRef.current = center;
   const connRef = useRef<RoomConnection | null>(null);
   const generation = useRef(0);
+  const autoJoinDone = useRef(false);
 
   useEffect(() => {
     return () => {
@@ -47,6 +66,12 @@ export function useRoom<R>(
       connRef.current?.close();
       connRef.current = null;
     };
+  }, []);
+
+  const onGoHome = useCallback(() => {
+    setLinkError(null);
+    setError(null);
+    pushHomePath();
   }, []);
 
   const begin = useCallback((hello: (conn: RoomConnection) => void) => {
@@ -70,6 +95,8 @@ export function useRoom<R>(
         selfIdRef.current = message.selfId;
         setConnecting(false);
         setError(null);
+        setLinkError(null);
+        pushRoomPath(message.code);
         dispatchRef.current({
           type: "roomEntered",
           code: message.code,
@@ -96,6 +123,7 @@ export function useRoom<R>(
         selfIdRef.current = null;
         dispatchRef.current({ type: "roomLeft" });
         setConnecting(false);
+        pushHomePath();
         conn.close();
       },
       onClose: () => {
@@ -109,6 +137,7 @@ export function useRoom<R>(
           selfIdRef.current = null;
           dispatchRef.current({ type: "roomLeft" });
           setError(ROOM_DISCONNECTED);
+          pushHomePath();
         } else {
           setError(ROOM_SERVER_DOWN);
         }
@@ -135,6 +164,7 @@ export function useRoom<R>(
         return;
       }
       const point = centerRef.current();
+      pushRoomPath(normalized);
       begin((conn) => conn.join({ code: normalized, name, password, lng: point.lng, lat: point.lat }));
     },
     [begin],
@@ -142,6 +172,7 @@ export function useRoom<R>(
 
   const onLeave = useCallback(() => {
     const conn = connRef.current;
+    pushHomePath();
     if (conn === null) {
       selfIdRef.current = null;
       dispatchRef.current({ type: "roomLeft" });
@@ -151,9 +182,9 @@ export function useRoom<R>(
     conn.leave();
   }, []);
 
-  const onCopy = useCallback(async (roomCode: string) => {
+  const onCopy = useCallback(async (url: string) => {
     try {
-      await navigator.clipboard.writeText(roomCode);
+      await navigator.clipboard.writeText(url);
       return true;
     } catch {
       return false;
@@ -170,10 +201,35 @@ export function useRoom<R>(
     connRef.current?.rename(name);
   }, []);
 
+  useEffect(() => {
+    if (pathCode === null || autoJoinDone.current || selfId !== null || connecting) return;
+    autoJoinDone.current = true;
+    onJoin(pathCode, "", "");
+  }, [pathCode, selfId, connecting, onJoin]);
+
   const phase = selfId !== null ? "in" : connecting ? "connecting" : "idle";
+  const shareUrl = code !== null ? roomShareUrl(window.location.origin, code) : null;
+  const preferOpen = linkError !== null || pathCode !== null;
+  const needsHomeLink =
+    linkError !== null || (error !== null && (isMissingRoomError(error) || error === ROOM_PATH_INVALID));
 
   return {
-    panel: { code, selfId, phase, error, onCreate, onJoin, onLeave, onCopy },
+    panel: {
+      code,
+      selfId,
+      phase,
+      error,
+      linkError,
+      pathCode,
+      shareUrl,
+      preferOpen,
+      needsHomeLink,
+      onCreate,
+      onJoin,
+      onLeave,
+      onCopy,
+      onGoHome,
+    },
     moveIfSelf,
     renameIfSelf,
   };

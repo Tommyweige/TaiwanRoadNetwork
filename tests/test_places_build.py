@@ -115,6 +115,20 @@ def _categories(places):
     return dict(zip(places["place_id"], places["category"]))
 
 
+def test_bubble_tea_chains_are_not_coffee_shops():
+    pois = _pois(
+        [
+            {"id": 10, "name": "清心福全", "amenity": "cafe"},
+            {"id": 11, "name": "50嵐", "shop": "coffee"},
+            {"id": 12, "name": "精品咖啡", "amenity": "cafe", "cuisine": "bubble_tea"},
+            {"id": 13, "name": "星巴克", "amenity": "cafe"},
+        ]
+    )
+    places = build_places(pois)
+    assert list(places["place_id"]) == ["node/13"]
+    assert _categories(places) == {"node/13": "咖啡廳"}
+
+
 def test_place_categories_use_traditional_chinese_labels():
     pois = _pois(
         [

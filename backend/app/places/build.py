@@ -105,10 +105,11 @@ def _shop_columns(pois: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
     amenity = _column(pois, "amenity")
     shop = _column(pois, "shop")
     cuisine = _column(pois, "cuisine")
+    names = _column(pois, "name")
     ids: list[str] = []
     labels: list[object] = []
-    for a, s, c in zip(amenity.tolist(), shop.tolist(), cuisine.tolist(), strict=True):
-        matched = matching_shop_ids(a, s, c)
+    for a, s, c, n in zip(amenity.tolist(), shop.tolist(), cuisine.tolist(), names.tolist(), strict=True):
+        matched = matching_shop_ids(a, s, c, n)
         ids.append(",".join(matched))
         labels.append(shop_label(matched) or pd.NA)
     return (

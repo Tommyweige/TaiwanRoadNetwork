@@ -22,6 +22,7 @@ import {
 import { DEFAULT_SPEED, formatKm, speedDurationMs, type Speed } from "./components/format";
 import { toFriendInputs, withFriendNames } from "./components/friends";
 import { suggestionCenter, type SearchTarget } from "./components/search";
+import { roomCodeFromPath } from "./rooms/roomLink";
 import { useRoom } from "./rooms/useRoom";
 import { onTaiwanIsland } from "./map/island";
 import { initialSession, sessionReducer, type Mode } from "./components/session";
@@ -89,10 +90,17 @@ export default function App() {
   /** Desktop right card. Collapsed, it is not on the map. */
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const viewboxRef = useRef<(() => ViewBox | null) | null>(null);
-  const roomApi = useRoom(dispatch, session.room.code, session.room.selfId, () => {
-    const [lng, lat] = suggestionCenter(viewboxRef.current?.() ?? null);
-    return { lng, lat };
-  });
+  const roomPath = useMemo(() => roomCodeFromPath(window.location.pathname), []);
+  const roomApi = useRoom(
+    dispatch,
+    session.room.code,
+    session.room.selfId,
+    () => {
+      const [lng, lat] = suggestionCenter(viewboxRef.current?.() ?? null);
+      return { lng, lat };
+    },
+    roomPath,
+  );
 
   const mode = session.mode;
   /** Mirrors mode so a search pick can tell, after its check, that the user has left that tab. */
