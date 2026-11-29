@@ -2,6 +2,8 @@
 
 import itertools
 import json
+import os
+from pathlib import Path
 
 import geopandas as gpd
 import numpy as np
@@ -14,6 +16,7 @@ from app.graph.store import RoadGraph
 from app.main import app
 from app.optimization.meeting_point import TIE_NOTE, solve_meeting
 from app.places.build import save_admin_areas, save_places, snap_places_to_nodes
+from app.runcodec import decode_playback, decode_roads
 from app.service import PlaygroundService
 from fastapi.testclient import TestClient
 from shapely.geometry import LineString, Point, box
@@ -427,12 +430,26 @@ def test_large_responses_are_gzipped(client):
     assert r.headers["content-encoding"] == "gzip"
 
 
-def _get_bin(client, url):
+def _get_raw(client, url):
     r = client.get(url, headers={"Accept-Encoding": "gzip"})
     assert r.status_code == 200
     assert r.headers["content-type"] == "application/octet-stream"
     assert r.headers["content-encoding"] == "gzip"
-    return decode_bundle(r.content)
+    return r.content
+
+
+def _get_bin(client, url):
+    """A v2 bundle decoded into the v1 arrays (playback also reads the run's roads)."""
+    data = _get_raw(client, url)
+    _, meta = decode_bundle(data)
+    if meta["kind"] == "roads":
+        return decode_roads(data), meta
+    roads = decode_roads(_get_raw(client, url.replace("playback.bin", "roads.bin")))
+    friends, meta = decode_playback(data, roads["edgeFrom"], roads["edgeTo"],
+                                    len(roads["nodeLon"]))
+    arrays = {f"{i}.{k}": v for i, f in enumerate(friends) for k, v in f.items()
+              if isinstance(v, np.ndarray)}
+    return arrays, meta
 
 
 def test_bundles_without_gzip_support_are_identity(client):
@@ -449,11 +466,9 @@ def test_roads_bin_matches_roads_json_and_is_gzipped(client):
     roads = client.get(f"/api/runs/{run}/roads").json()
     arrays, meta = _get_bin(client, f"/api/runs/{run}/roads.bin")
 
-    assert meta == {"kind": "roads"}
-    assert list(arrays) == ["nodeLon", "nodeLat", "edgeFrom", "edgeTo", "coordOffsets", "coords"]
-    dtypes = ["<f4", "<f4", "<i4", "<i4", "<u4", "<f4"]
-    assert [a.dtype.str for a in arrays.values()] == dtypes
-    close = {"rtol": 0, "atol": 1e-5}
+    assert meta["kind"] == "roads" and meta["unit"] == 1e-6
+    assert (meta["nodes"], meta["edges"]) == (len(roads["nodes"]["lon"]), len(roads["edges"]["from_index"]))
+    close = {"rtol": 0, "atol": 1e-9}  # both on the 1e-6 degree grid
     assert np.allclose(arrays["nodeLon"], roads["nodes"]["lon"], **close)
     assert np.allclose(arrays["nodeLat"], roads["nodes"]["lat"], **close)
     assert np.allclose(arrays["coords"], roads["edges"]["coords"], **close)
@@ -470,24 +485,24 @@ def test_playback_bin_matches_playback_json_and_is_gzipped(client):
 
     assert meta == {
         "kind": "playback",
+        "distScale": 1000.0,
         "friends": [
             {"friendId": p["friendId"], "color": p["color"], "stepCount": p["stepCount"]}
             for p in playback["friends"]
         ],
     }
-    fields = [("settleNode", "<i4"), ("settleStep", "<i4"), ("settleDist", "<f4"),
-              ("settlePredEdge", "<i4"), ("discoverNode", "<i4"), ("discoverStep", "<i4")]
-    assert list(arrays) == [
-        f"{i}.{name}" for i in range(len(playback["friends"])) for name, _ in fields
-    ]
+    fields = ["settleNode", "settleStep", "settleDist", "settlePredEdge", "discoverNode",
+              "discoverStep"]
+    assert sorted(arrays) == sorted(
+        f"{i}.{name}" for i in range(len(playback["friends"])) for name in fields
+    )
     for i, p in enumerate(playback["friends"]):
-        for name, dtype in fields:
+        for name in fields:
             arr = arrays[f"{i}.{name}"]
-            assert arr.dtype.str == dtype
             if name == "settleDist":
-                assert np.allclose(arr, p[name], rtol=1e-6, atol=0)
+                assert np.allclose(arr, p[name], rtol=0, atol=0.0005)  # millimetres
             else:
-                assert arr.tolist() == p[name]
+                assert arr.tolist() == p[name], name
 
 
 def test_json_stays_gzipped_and_bin_endpoints_404_for_unknown_run(client):
@@ -627,7 +642,7 @@ def test_route_run_serves_result_roads_playback_and_events(client):
     roads = client.get(f"/api/runs/{run}/roads").json()
     assert len(roads["nodes"]["lon"]) > 0
     arrays, meta = _get_bin(client, f"/api/runs/{run}/roads.bin")
-    assert meta == {"kind": "roads"} and len(arrays["nodeLon"]) == len(roads["nodes"]["lon"])
+    assert meta["kind"] == "roads" and len(arrays["nodeLon"]) == len(roads["nodes"]["lon"])
 
     playback = client.get(f"/api/runs/{run}/playback").json()
     assert [p["friendId"] for p in playback["friends"]] == ["source"]
@@ -636,6 +651,7 @@ def test_route_run_serves_result_roads_playback_and_events(client):
     arrays, meta = _get_bin(client, f"/api/runs/{run}/playback.bin")
     assert meta == {
         "kind": "playback",
+        "distScale": 1000.0,
         "friends": [{"friendId": "source", "color": "#00E5FF", "stepCount": p["stepCount"]}],
     }
     assert arrays["0.settleNode"].tolist() == p["settleNode"]
@@ -884,6 +900,11 @@ def test_concurrent_solves_and_bundles_never_500(client):
             assert r.json()["detail"].startswith("找不到 ")
     solves = [r.json() for r, (kind, _) in zip(responses, jobs, strict=True) if kind == "solve"]
     assert all(b["status"] == "ok" for b in solves)
+    # Bundle requests above may have just touched an early run (LRU), so evict for sure.
+    from app.service import MAX_RUNS
+
+    for i in range(18, 18 + MAX_RUNS):
+        assert client.post("/api/meeting/solve", json=_request(_shifted(i))).status_code == 200
     for run in early:
         assert client.get(f"/api/runs/{run}/roads.bin").status_code == 404, "evicted"
 
@@ -1061,3 +1082,39 @@ def test_fixed_destination_run_serves_roads_and_playback_bins(client):
     assert [f["friendId"] for f in meta["friends"]] == ["f_1", "f_2", "f_3"]
     for i, f in enumerate(body["friends"]):
         assert len(arrays[f"{i}.settleNode"]) == f["visited_nodes"]
+
+
+FRONTEND_FIXTURE = Path(__file__).resolve().parents[1] / "frontend/src/api/fixtures/run_v2.json"
+
+
+def _frontend_fixture(client) -> dict:
+    """Bytes the backend serves and the JSON debug views of the same run (the decoder's
+    expected output); the frontend's bundle tests read this file."""
+    import base64
+
+    run = client.post("/api/meeting/solve", json=_request(THREE)).json()["run_id"]
+    raw = {name: _get_raw(client, f"/api/runs/{run}/{name}")
+           for name in ("roads.bin", "playback.bin")}
+    return {
+        "roadsBin": base64.b64encode(raw["roads.bin"]).decode(),
+        "playbackBin": base64.b64encode(raw["playback.bin"]).decode(),
+        "roads": client.get(f"/api/runs/{run}/roads").json(),
+        "playback": client.get(f"/api/runs/{run}/playback").json(),
+    }
+
+
+def test_frontend_bundle_fixture_is_current(client):
+    """Regenerate with: TRN_WRITE_FIXTURE=1 pytest tests/test_api.py -k frontend_bundle"""
+    fixture = _frontend_fixture(client)
+    if os.environ.get("TRN_WRITE_FIXTURE"):
+        FRONTEND_FIXTURE.parent.mkdir(exist_ok=True)
+        FRONTEND_FIXTURE.write_text(json.dumps(fixture, ensure_ascii=False) + "\n")
+    stored = json.loads(FRONTEND_FIXTURE.read_text())
+    # Distances in the JSON view can differ in the last bits between PROJ / GEOS builds;
+    # the bundles round them to millimetres.
+    for doc in (stored, fixture):
+        dists = [f.pop("settleDist") for f in doc["playback"]["friends"]]
+        doc["dists"] = dists
+    for a, b in zip(stored.pop("dists"), fixture.pop("dists"), strict=True):
+        assert a == pytest.approx(b, abs=1e-6)
+    assert stored == fixture

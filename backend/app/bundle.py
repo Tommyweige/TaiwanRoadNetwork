@@ -3,13 +3,13 @@
 Layout (all integers little-endian):
 
 - bytes 0-3: ASCII ``TRNB``
-- byte 4: uint8 version (1); bytes 5-7: zero
+- byte 4: uint8 version (2: adds ``u8``); bytes 5-7: zero
 - bytes 8-11: uint32 header length H
 - bytes 12..12+H: UTF-8 JSON header, compact, not ASCII-escaped::
 
       {"meta": {...}, "arrays": [{"name", "dtype", "length", "offset"}, ...]}
 
-  ``dtype`` is ``f32``, ``i32`` or ``u32``; ``length`` counts elements;
+  ``dtype`` is ``f32``, ``i32``, ``u32`` or ``u8``; ``length`` counts elements;
   ``offset`` is the absolute byte position in the file, a multiple of 8.
 - zero padding to a multiple of 8, then each array's raw bytes in header order,
   each starting on an 8-byte boundary (zero padding between arrays).
@@ -25,12 +25,13 @@ from collections.abc import Mapping
 import numpy as np
 
 MAGIC = b"TRNB"
-VERSION = 1
+VERSION = 2
 PREFIX_SIZE = 12
 ALIGN = 8
 
-_CODES = {"f32": np.dtype("<f4"), "i32": np.dtype("<i4"), "u32": np.dtype("<u4")}
-_KIND_TO_CODE = {("f", 4): "f32", ("i", 4): "i32", ("u", 4): "u32"}
+_CODES = {"f32": np.dtype("<f4"), "i32": np.dtype("<i4"), "u32": np.dtype("<u4"),
+          "u8": np.dtype("u1")}
+_KIND_TO_CODE = {("f", 4): "f32", ("i", 4): "i32", ("u", 4): "u32", ("u", 1): "u8"}
 
 
 class BundleError(ValueError):
@@ -45,7 +46,7 @@ def _code_for(name: str, arr: np.ndarray) -> str:
     code = _KIND_TO_CODE.get((arr.dtype.kind, arr.dtype.itemsize))
     if code is None:
         raise BundleError(
-            f"array {name!r} has unsupported dtype {arr.dtype}; use float32, int32 or uint32"
+            f"array {name!r} has unsupported dtype {arr.dtype}; use float32, int32, uint32 or uint8"
         )
     if arr.ndim != 1:
         raise BundleError(f"array {name!r} must be 1-D, got shape {arr.shape}")
@@ -58,7 +59,7 @@ def _header_bytes(meta: Mapping, entries: list[dict]) -> bytes:
 
 
 def encode_bundle(arrays: Mapping[str, np.ndarray], meta: Mapping) -> bytes:
-    """Pack 1-D float32/int32/uint32 arrays (in mapping order) and a JSON meta object."""
+    """Pack 1-D float32/int32/uint32/uint8 arrays (in mapping order) and a JSON meta object."""
     items = []
     for name, arr in arrays.items():
         arr = np.asarray(arr)
@@ -100,7 +101,7 @@ def encode_bundle(arrays: Mapping[str, np.ndarray], meta: Mapping) -> bytes:
 
 
 def decode_bundle(data: bytes | memoryview) -> tuple[dict[str, np.ndarray], dict]:
-    """Unpack a bundle into ``({name: array}, meta)``; arrays are <f4, <i4 or <u4."""
+    """Unpack a bundle into ``({name: array}, meta)``; arrays are <f4, <i4, <u4 or u1."""
     buf = memoryview(data).cast("B")
     size = len(buf)
     if size < PREFIX_SIZE:
@@ -137,7 +138,7 @@ def decode_bundle(data: bytes | memoryview) -> tuple[dict[str, np.ndarray], dict
         if name in arrays:
             raise BundleError(f"duplicate array name {name!r}")
         if code not in _CODES:
-            raise BundleError(f"array {name!r} has unknown dtype {code!r}; expected f32, i32 or u32")
+            raise BundleError(f"array {name!r} has unknown dtype {code!r}; expected f32, i32, u32 or u8")
         if not all(isinstance(v, int) and not isinstance(v, bool) for v in (length, offset)):
             raise BundleError(f"array {name!r} length and offset must be integers")
         if length < 0 or offset < 0:
