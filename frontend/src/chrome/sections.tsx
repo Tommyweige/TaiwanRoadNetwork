@@ -186,8 +186,8 @@ function MeetingBody({ model }: { model: ChromeModel }) {
         solvePhase={model.solvePhase}
         prepareProgress={model.prepareProgress}
         waitMessage={model.waitMessage}
-        onCancelSolve={model.onCancelSolve}
-        onRetrySolve={model.onRetrySolve}
+        onCancelSolve={model.onCancelSolve ?? undefined}
+        onRetrySolve={model.onRetrySolve ?? undefined}
         showRetry={model.showSolveRetry}
         showCategoryPicker={model.shopCategoriesInPanel}
       />
