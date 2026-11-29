@@ -822,6 +822,18 @@ def test_rename_and_recolour_reuse_the_run_without_resolving(counting_service):
     assert svc.playback(first["run_id"])["friends"][0]["color"] == "#123456"
 
 
+def test_recolour_refreshes_the_prebuilt_gzipped_playback(cache):
+    import gzip
+
+    svc = PlaygroundService(cache[0])
+    first = svc.solve(THREE)
+    _, meta = decode_bundle(gzip.decompress(svc.gzipped_bundle(first["run_id"], "playback.bin")))
+    assert meta["friends"][0]["color"] == "#4285F4"
+    svc.solve([dict(THREE[0], color="#123456"), *THREE[1:]])
+    _, meta = decode_bundle(gzip.decompress(svc.gzipped_bundle(first["run_id"], "playback.bin")))
+    assert meta["friends"][0]["color"] == "#123456"
+
+
 def test_rename_over_http_keeps_run_id_and_moving_a_friend_does_not(client):
     first = client.post("/api/meeting/solve", json=_request(THREE)).json()
     renamed = [dict(THREE[0], name="阿明"), *THREE[1:]]

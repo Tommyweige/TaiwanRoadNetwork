@@ -90,10 +90,10 @@ def road_name_at(graph: RoadGraph, overlay: SnapOverlay, node_id: int) -> str | 
     """
     names: list[str] = []
     if node_id >= 0:
-        edges = graph.edges
-        mask = (edges["from_node"].to_numpy() == node_id) | (edges["to_node"].to_numpy() == node_id)
+        # Edge ids are positions in ``graph.edges``; only the incident rows are read.
+        ids = np.flatnonzero((graph.edge_from == node_id) | (graph.edge_to == node_id))
         removed = overlay.removed_edge_ids
-        for eid, name in zip(edges["edge_id"].to_numpy()[mask], edges["name"].to_numpy()[mask], strict=True):
+        for eid, name in zip(ids.tolist(), graph.edges["name"].iloc[ids].tolist(), strict=True):
             if int(eid) in removed:
                 continue
             text = _attr(name)
@@ -164,10 +164,12 @@ def _geodesic(lon1, lat1, lon2, lat2) -> float:
 
 
 def _nearest_edge(graph, region, lines, lon, lat, max_snap_m):
-    """(edge_id, distance_m, along_tm_m) of the nearest region edge, or None.
+    """(edge_id, distance_m, along_tm_m, (lon, lat)) of the nearest region edge, or None.
 
     Queries a box that is at least ``radius`` metres from the point on every side; the
-    best candidate is exact once its distance is within ``radius``.
+    best candidate is exact once its distance is within ``radius``. All candidates are
+    measured at once (``_measure``); ties keep the smallest edge id. ``lines`` is unused
+    here and kept for callers that share one cache.
     """
     px, py = _TO_TM2.transform(lon, lat)
     pt = Point(px, py)
@@ -177,15 +179,9 @@ def _nearest_edge(graph, region, lines, lon, lat, max_snap_m):
         _, dlat = buffer_degrees(radius, 0.0)
         dlon, _ = buffer_degrees(radius, min(abs(lat) + dlat, 89.0))
         box = (lon - dlon, lat - dlat, lon + dlon, lat + dlat)
-        idx = graph.tree.query(shapely.box(*box))
-        best = None
-        for eid in sorted(int(i) for i in idx if region.edge_mask[i]):
-            line = lines[eid]
-            along = float(line.tm.project(pt))
-            qlon, qlat = line.lonlat_at(along)
-            d = _geodesic(lon, lat, qlon, qlat)
-            if best is None or d < best[1]:
-                best = (eid, d, along, (qlon, qlat))
+        idx = np.asarray(graph.tree.query(shapely.box(*box)), dtype=np.int64)
+        eids = np.sort(idx[region.edge_mask[idx]])
+        best = _measure(graph, eids, pt, lon, lat) if len(eids) else None
         if best is not None and best[1] <= radius:
             return best
         if best is not None:
@@ -194,6 +190,25 @@ def _nearest_edge(graph, region, lines, lon, lat, max_snap_m):
         if box[0] <= rb[0] and box[1] <= rb[1] and box[2] >= rb[2] and box[3] >= rb[3]:
             return None
         radius *= 4.0
+
+
+def _measure(graph, eids: np.ndarray, pt: Point, lon: float, lat: float):
+    """The nearest of ``eids`` (ascending) to the point: project in TM2, measure geodesic.
+
+    Vectorised form of ``_Line.tm.project`` / ``_Line.lonlat_at`` / ``_geodesic`` per edge,
+    with the same operations, so the numbers are the same; ``argmin`` keeps the first
+    (smallest edge id) of equal distances.
+    """
+    ll, part = shapely.get_coordinates(graph.edge_geoms[eids], return_index=True)
+    x, y = _TO_TM2.transform(ll[:, 0], ll[:, 1])
+    tm = shapely.linestrings(np.column_stack([x, y]), indices=part)
+    along = shapely.line_locate_point(tm, pt)
+    qx, qy = shapely.get_coordinates(shapely.line_interpolate_point(tm, along)).T
+    qlon, qlat = _TO_LONLAT.transform(qx, qy)
+    n = len(eids)
+    d = _GEOD.inv(np.full(n, lon), np.full(n, lat), qlon, qlat)[2]
+    k = int(np.argmin(d))
+    return int(eids[k]), float(d[k]), float(along[k]), (float(qlon[k]), float(qlat[k]))
 
 
 def _same_ways(a, b) -> bool:

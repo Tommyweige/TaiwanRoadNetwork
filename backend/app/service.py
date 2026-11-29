@@ -32,6 +32,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+import logging
 import os
 import threading
 from collections import OrderedDict
@@ -108,6 +109,10 @@ _PLAYBACK_ARRAYS = {
     "discoverStep": np.int32,
 }
 
+# Bundles are built in the background right after a run is stored.
+_BUNDLE_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="bundle")
+_log = logging.getLogger(__name__)
+
 # The compiled search releases the GIL, so friends' searches run side by side.
 _SEARCH_POOL = ThreadPoolExecutor(max_workers=min(10, os.cpu_count() or 1),
                                   thread_name_prefix="search")
@@ -162,6 +167,7 @@ class _Run:
             if colors != self.friend_colors:
                 self.friend_colors = colors
                 self._cache.pop("playback.bin", None)
+                self._cache.pop("playback.bin.gz", None)
             friends_out = [
                 {**f, "name": by_id[f["friend_id"]]["name"],
                  "color": by_id[f["friend_id"]]["color"]}
@@ -638,6 +644,7 @@ class PlaygroundService:
                 self._runs[run.run_id] = run
                 while len(self._runs) > MAX_RUNS:
                     self._runs.popitem(last=False)
+                _BUNDLE_POOL.submit(self._prebuild, run)
                 return _copy_result(run.result)
             self._runs.move_to_end(run.run_id)
         if run.result.get("kind") == "route":
@@ -845,26 +852,41 @@ class PlaygroundService:
     def roads_bundle(self, run_id: str) -> bytes:
         """``roads`` as an array bundle; coordinates are float32 of the unrounded values."""
         run = self._run(run_id)
+        return run.bundle("roads.bin", lambda: self._build_roads_bundle(run))
 
-        def build() -> bytes:
-            a = self._roads_arrays(run)
-            arrays = {
-                "nodeLon": a["lon"].astype(np.float32),
-                "nodeLat": a["lat"].astype(np.float32),
-                "edgeFrom": a["from_index"].astype(np.int32),
-                "edgeTo": a["to_index"].astype(np.int32),
-                "coordOffsets": a["coord_offsets"].astype(np.uint32),
-                "coords": a["coords"].astype(np.float32),
-            }
-            return encode_bundle(arrays, {"kind": "roads"})
-
-        return run.bundle("roads.bin", build)
+    def _build_roads_bundle(self, run: _Run) -> bytes:
+        a = self._roads_arrays(run)
+        arrays = {
+            "nodeLon": a["lon"].astype(np.float32),
+            "nodeLat": a["lat"].astype(np.float32),
+            "edgeFrom": a["from_index"].astype(np.int32),
+            "edgeTo": a["to_index"].astype(np.int32),
+            "coordOffsets": a["coord_offsets"].astype(np.uint32),
+            "coords": a["coords"].astype(np.float32),
+        }
+        return encode_bundle(arrays, {"kind": "roads"})
 
     def gzipped_bundle(self, run_id: str, name: str) -> bytes:
         """``roads.bin`` or ``playback.bin`` gzipped once and cached with the run."""
-        run = self._run(run_id)
-        raw = self.roads_bundle if name == "roads.bin" else self.playback_bundle
-        return run.bundle(f"{name}.gz", lambda: gzip.compress(raw(run_id), compresslevel=3, mtime=0))
+        return self._gzipped(self._run(run_id), name)
+
+    def _gzipped(self, run: _Run, name: str) -> bytes:
+        # The raw bundle is only kept when a client asked for it uncompressed.
+        build = self._build_roads_bundle if name == "roads.bin" else self._build_playback_bundle
+
+        def compress() -> bytes:
+            raw = run._cache.get(name) or build(run)
+            return gzip.compress(raw, compresslevel=3, mtime=0)
+
+        return run.bundle(f"{name}.gz", compress)
+
+    def _prebuild(self, run: _Run) -> None:
+        """Build both gzipped bundles now: the client asks for them right after solving."""
+        for name in ("roads.bin", "playback.bin"):
+            try:
+                self._gzipped(run, name)
+            except Exception:  # noqa: BLE001 - the request path builds (and reports) again
+                _log.exception("prebuilding %s for run %s failed", name, run.run_id)
 
     def _roads_arrays(self, run: _Run) -> dict[str, np.ndarray]:
         g = self.graph
@@ -909,19 +931,18 @@ class PlaygroundService:
     def playback_bundle(self, run_id: str) -> bytes:
         """``playback`` as an array bundle; friend ``i``'s arrays are named ``"{i}.<field>"``."""
         run = self._run(run_id)
+        return run.bundle("playback.bin", lambda: self._build_playback_bundle(run))
 
-        def build() -> bytes:
-            friends = self._playback_arrays(run)
-            arrays = {
-                f"{i}.{k}": f[k].astype(dtype)
-                for i, f in enumerate(friends)
-                for k, dtype in _PLAYBACK_ARRAYS.items()
-            }
-            meta = {"kind": "playback",
-                    "friends": [{k: f[k] for k in _PLAYBACK_META} for f in friends]}
-            return encode_bundle(arrays, meta)
-
-        return run.bundle("playback.bin", build)
+    def _build_playback_bundle(self, run: _Run) -> bytes:
+        friends = self._playback_arrays(run)
+        arrays = {
+            f"{i}.{k}": f[k].astype(dtype)
+            for i, f in enumerate(friends)
+            for k, dtype in _PLAYBACK_ARRAYS.items()
+        }
+        meta = {"kind": "playback",
+                "friends": [{k: f[k] for k in _PLAYBACK_META} for f in friends]}
+        return encode_bundle(arrays, meta)
 
     def _playback_arrays(self, run: _Run) -> list[dict]:
         # Under the run lock: colours change on rename, and traces are shared state.
