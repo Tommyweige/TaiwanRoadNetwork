@@ -615,7 +615,7 @@ describe("App", () => {
     expect(within(card).queryByRole("button", { name: "加入房間" })).toBeNull();
   });
 
-  it("on a phone, puts search and a more menu in the capsule, modes in a tab bar, and a card that settles at half height", async () => {
+  it("on a phone, starts as a short strip under the search, opens map controls from the more menu, and settles at half height", async () => {
     phone = true;
     Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
     const user = userEvent.setup();
@@ -638,6 +638,14 @@ describe("App", () => {
     await user.click(more);
 
     const card = screen.getByRole("region", { name: "控制面板" });
+    expect(card.getAttribute("data-size")).toBe("collapsed");
+    expect(within(card).getByRole("heading", { name: /^朋友（/ })).toBeTruthy();
+    expect(within(card).getByRole("radiogroup", { name: "集合點目標" })).toBeTruthy();
+    expect(within(card).getByRole("radiogroup", { name: "動畫速度" })).toBeTruthy();
+    expect(within(card).getByRole("button", { name: "找集合點" })).toBeTruthy();
+    expect(within(card).getByRole("button", { name: "一起看地圖" })).toBeTruthy();
+    expect(card.contains(screen.getByRole("searchbox", { name: "搜尋地點或地址" }))).toBe(false);
+
     const tabs = screen.getByRole("tablist", { name: "模式" });
     expect(card.contains(tabs)).toBe(false);
     expect(screen.getByRole("tab", { name: "找集合點" }).querySelector("svg")).toBeTruthy();
@@ -653,7 +661,7 @@ describe("App", () => {
     await user.click(handle);
     expect(card.getAttribute("data-size")).toBe("expanded");
     expect(handle.getAttribute("aria-expanded")).toBe("true");
-    expect(mapState.props?.fitPadding).toEqual({ top: 96, bottom: 720, left: 24, right: 24 });
+    expect(mapState.props?.fitPadding).toEqual({ top: 96, bottom: 504, left: 24, right: 24 });
 
     await user.click(handle);
     expect(card.getAttribute("data-size")).toBe("collapsed");
