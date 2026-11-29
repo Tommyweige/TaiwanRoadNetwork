@@ -4,7 +4,8 @@
  * It does not shrink back into a small disk.
  */
 
-import type { Bounds, LngLat } from "./camera";
+type LngLat = readonly [number, number];
+type Bounds = readonly [number, number, number, number];
 
 /** How long the glow takes to reach the far edge of the view. */
 export const SPREAD_MS = 2200;
@@ -18,7 +19,7 @@ export function searchCoverage(elapsedMs: number): number {
   return 1 - (1 - t) ** 2;
 }
 
-function metersBetween(a: LngLat, b: LngLat): number {
+function metersBetween(a: readonly [number, number], b: readonly [number, number]): number {
   const lat = (((a[1] + b[1]) / 2) * Math.PI) / 180;
   const dx = (b[0] - a[0]) * M_PER_DEG_LON_EQUATOR * Math.cos(lat);
   const dy = (b[1] - a[1]) * M_PER_DEG_LAT;
