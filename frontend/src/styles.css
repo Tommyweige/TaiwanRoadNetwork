@@ -385,9 +385,10 @@ input {
   margin-top: 14px;
 }
 /* One row down to 375px wide: icon buttons stay narrow, text buttons share the rest. */
-.playback .buttons {
+.playback .buttons,
+.playback .playback__primary {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: 6px;
 }
 .playback .buttons button {
@@ -457,19 +458,41 @@ input {
 
 /* Shop kinds, then the ranked list. Shops are not drawn on the map. */
 .solve-wait progress {
+  display: block;
   width: 100%;
-  height: 6px;
-  margin: 6px 0;
+  height: 4px;
+  margin: 8px 0;
+  accent-color: var(--accent);
+}
+
+button.outline {
+  min-height: var(--tap);
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font-weight: 600;
+}
+button.outline.solve-cancel {
+  width: 100%;
+  border-color: var(--error);
+  color: var(--error);
 }
 
 .shop-categories {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 6px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 .shop-categories button {
-  flex: 0 1 auto;
+  flex: 0 0 auto;
+  min-height: var(--tap);
+  padding: 0 14px;
   border-radius: 999px;
+  white-space: nowrap;
 }
 .shop-categories button.on {
   background: var(--accent);
@@ -495,7 +518,9 @@ input {
   gap: 2px;
   width: 100%;
   text-align: left;
+  transition: background-color 150ms ease;
 }
+.shop-list button.is-pressing,
 .shop-list button[aria-pressed="true"] {
   background: var(--accent);
   border-color: var(--accent);

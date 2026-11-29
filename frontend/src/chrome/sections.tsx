@@ -11,6 +11,7 @@ import { ROOM_EXPIRED_HEADLINE } from "../rooms/roomLink";
 import ResultPanel, { MeetingDetails } from "../components/ResultPanel";
 import ShopList from "../components/ShopList";
 import SolveControls from "../components/SolveControls";
+import { solveProgressPercent } from "../components/solveProgress";
 import SpeedPicker from "../components/SpeedPicker";
 import { DESTINATION_COLOR, DESTINATION_ID, destinationName } from "../components/destination";
 import { OFF_ISLAND_MESSAGE } from "../map/island";
@@ -112,6 +113,7 @@ export function ResultBlock({ model, attachRef = true }: { model: ChromeModel; a
               <ShopList
                 shops={model.shownResult.shops ?? []}
                 selectedId={model.selectedShopId}
+                objective={model.objective}
                 onSelect={model.onSelectShop}
               />
             ) : (
@@ -216,6 +218,7 @@ function MeetingBody({ model }: { model: ChromeModel }) {
         solving={model.solving}
         onSolve={model.onSolve}
         solvePhase={model.solvePhase}
+        solveWaitSeconds={model.solveWaitSeconds}
         prepareProgress={model.prepareProgress}
         waitMessage={model.waitMessage}
         onCancelSolve={model.onCancelSolve ?? undefined}
@@ -271,11 +274,17 @@ function FixedBody({ model }: { model: ChromeModel }) {
         {model.waitMessage && (
           <div className="solve-wait" role="status">
             <p className="hint">{model.waitMessage}</p>
-            {model.solvePhase === "preparing" && model.prepareProgress !== null && (
-              <progress max={100} value={model.prepareProgress} aria-label="準備搜尋動畫" />
+            {model.solvePhase !== "idle" && (
+              <progress
+                max={100}
+                value={
+                  solveProgressPercent(model.solvePhase, model.solveWaitSeconds, model.prepareProgress) ?? 0
+                }
+                aria-label="搜尋進度"
+              />
             )}
             {model.solving && model.onCancelSolve && (
-              <button type="button" className="link" onClick={model.onCancelSolve}>
+              <button type="button" className="outline solve-cancel" onClick={model.onCancelSolve}>
                 取消
               </button>
             )}

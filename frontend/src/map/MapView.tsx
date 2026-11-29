@@ -53,6 +53,7 @@ import {
 import "./mapLayers.css";
 import { TAIWAN_ISLAND } from "./island";
 import { BASE_STYLE_URL, TAIWAN_CENTER, TAIWAN_ZOOM } from "./style";
+import { shouldEmitUiUpdate } from "../animation/uiThrottle";
 
 export interface MapRun {
   result: SolveOk;
@@ -228,6 +229,8 @@ function paddingKey(padding: FitPadding | undefined): string {
 
 /** Duration of the route draw-on once the search finishes. */
 const REVEAL_MS = 1500;
+/** Exploration trees fade to settled opacity after results. */
+const EXPLORE_FADE_MS = 400;
 /** Zoom-button ease, matching MapLibre's default ease. */
 const ZOOM_MS = 500;
 /** Locate re-fit. Shorter than a search-pick frame. */
@@ -666,8 +669,23 @@ export default function MapView({
     // Route draw-on progress: runs 0 -> 1 once the player finishes, back to 0 when it leaves finished.
     let reveal = 0;
     let revealStart: number | null = null;
+    let exploreFade = 0;
+    let exploreStart: number | null = null;
     let frame = 0;
-    const render = () =>
+    let lastLayerMs = 0;
+    const paintLayers = (force = false) => {
+      const now = performance.now();
+      const playing = player.status === "playing";
+      if (playing && !force && !shouldEmitUiUpdate(lastLayerMs, now)) return;
+      lastLayerMs = now;
+      if (player.status === "finished") {
+        exploreStart ??= now;
+        const fadeMs = motionDuration(EXPLORE_FADE_MS);
+        exploreFade = fadeMs <= 0 ? 1 : Math.min(1, (now - exploreStart) / fadeMs);
+      } else {
+        exploreFade = 0;
+        exploreStart = null;
+      }
       overlay.setProps({
         layers: buildLayers({
           run: prepared,
@@ -675,10 +693,13 @@ export default function MapView({
           stepOf: (id) => player.currentStep(id),
           finished: player.status === "finished",
           reveal,
+          exploreFade,
           endLabel: pointLabelRef.current ? "" : run.endLabel,
           project: projectToScreen,
         }),
       });
+    };
+    const render = (force = false) => paintLayers(force);
     // Label placement depends on the view, so re-place labels as the map moves (once per frame).
     let moveFrame = 0;
     const onMove = () => {
@@ -699,7 +720,7 @@ export default function MapView({
       const ms = motionDuration(REVEAL_MS);
       reveal = ms <= 0 ? 1 : easeOutCubic(Math.min(1, (now - revealStart) / ms));
       announce(shouldAnnounceRouteDraw(true, reveal, ms));
-      render();
+      render(true);
       frame = reveal < 1 ? requestAnimationFrame(tick) : 0;
     };
     const cancelReveal = () => {
@@ -707,6 +728,8 @@ export default function MapView({
       frame = 0;
       revealStart = null;
       reveal = 0;
+      exploreFade = 0;
+      exploreStart = null;
       announce(false);
     };
     const frameRoutes = () => {
@@ -729,6 +752,16 @@ export default function MapView({
         ],
         { padding: fitPaddingRef.current ?? DEFAULT_FIT_PADDING, maxZoom: 14, duration: motionDuration(duration) },
       );
+    let exploreFrame = 0;
+    const runExploreFade = () => {
+      if (player.status !== "finished") return;
+      render(true);
+      const now = performance.now();
+      exploreStart ??= now;
+      const fadeMs = motionDuration(EXPLORE_FADE_MS);
+      const done = fadeMs <= 0 || now - exploreStart >= fadeMs;
+      if (!done) exploreFrame = requestAnimationFrame(runExploreFade);
+    };
     const draw = () => {
       const ms = motionDuration(REVEAL_MS);
       if (player.status !== "finished") cancelReveal();
@@ -744,7 +777,13 @@ export default function MapView({
         frame = requestAnimationFrame(tick);
         if (reveal === 0) frameRoutes();
       }
-      render();
+      render(player.status === "finished" || player.status === "paused");
+      if (player.status === "finished") {
+        if (exploreFrame === 0) runExploreFade();
+      } else if (exploreFrame !== 0) {
+        cancelAnimationFrame(exploreFrame);
+        exploreFrame = 0;
+      }
     };
     // A finished run draws its route on this same frame. An idle run shows the region first.
     if (player.status === "finished") draw();
@@ -758,6 +797,7 @@ export default function MapView({
       drawRef.current = null;
       unsubscribe();
       cancelReveal();
+      if (exploreFrame) cancelAnimationFrame(exploreFrame);
       mapRef.current?.off("move", onMove);
       if (moveFrame) cancelAnimationFrame(moveFrame);
     };

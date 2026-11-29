@@ -65,13 +65,13 @@ export function allDriveTimesSummary(result: SolveOk): string {
     .join("、");
 }
 
-/** Suggest minimax when min_sum leaves one person driving much farther than the median. */
+/** Suggest minimax when min_sum leaves one person driving much farther than the nearest. */
 export function travelImbalanceHint(result: SolveOk, objective: Objective): string | null {
   if (objective !== "min_sum" || result.friends.length < 2) return null;
   const distances = result.friends.map((friend) => friend.distance_m).sort((a, b) => a - b);
   const max = distances[distances.length - 1];
-  const median = distances[Math.floor(distances.length / 2)];
-  if (max === undefined || median === undefined || max <= 2 * median) return null;
+  const nearest = distances[0];
+  if (max === undefined || nearest === undefined || nearest <= 0 || max <= 3 * nearest) return null;
   const far = farthestFriend(result);
   if (far === null) return null;
   return `最遠的 ${far.name} ${far.driveText}；若希望縮短最遠那段，可改用「${OBJECTIVE_LABEL.minimax}」。`;

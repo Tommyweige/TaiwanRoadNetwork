@@ -560,7 +560,7 @@ describe("App", () => {
 
   it("pads a fitted run clear of the toolbar and the inspector", () => {
     render(<App />);
-    expect(mapState.props?.fitPadding).toEqual({ top: 100, bottom: 60, left: 40, right: 380 });
+    expect(mapState.props?.fitPadding).toEqual({ top: 140, bottom: 60, left: 60, right: 360 });
   });
 
   it("collapses the desktop panel so it no longer covers the map, then expands it", async () => {
@@ -582,14 +582,14 @@ describe("App", () => {
     expect(toolbar.contains(search)).toBe(true);
     expect(search.closest(".chrome-search")?.contains(reopen)).toBe(false);
     expect(reopen.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
-    expect(mapState.props?.fitPadding).toEqual({ top: 100, bottom: 60, left: 40, right: 40 });
+    expect(mapState.props?.fitPadding).toEqual({ top: 140, bottom: 60, left: 60, right: 60 });
 
     await user.click(reopen);
 
     expect(screen.getByRole("complementary", { name: "控制面板" }).contains(screen.getByRole("heading", { name: /^朋友（/ }))).toBe(
       true,
     );
-    expect(mapState.props?.fitPadding).toEqual({ top: 100, bottom: 60, left: 40, right: 380 });
+    expect(mapState.props?.fitPadding).toEqual({ top: 140, bottom: 60, left: 60, right: 360 });
   });
 
   it("puts the shared-map room at the bottom of the inspector and keeps it collapsed until opened", async () => {
@@ -1090,7 +1090,7 @@ describe("App", () => {
     );
     await user.click(await screen.findByRole("button", { name: "看結果" }));
     expect(screen.getByRole("heading", { name: /^集合點：/ })).toBeTruthy();
-    expect(screen.queryByRole("list", { name: "公平的店" })).toBeNull();
+    expect(screen.queryByRole("list", { name: "最公平的店" })).toBeNull();
     expect(screen.getAllByText("選類別可以找附近的店").length).toBeGreaterThanOrEqual(1);
   });
 
@@ -1123,7 +1123,7 @@ describe("App", () => {
       expect.objectContaining({ categories: ["restaurant"] }),
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
-    const list = screen.getByRole("list", { name: "公平的店" });
+    const list = screen.getByRole("list", { name: "最公平的店" });
     const rows = within(list).getAllByRole("button");
     expect(rows[0]?.textContent).toContain("紅鍋");
     expect(rows[0]?.textContent).toContain("A 1.00 公里");
@@ -1154,7 +1154,7 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: "找集合點" }));
 
     expect((await screen.findByRole("alert")).textContent).toContain("這幾類沒有大家都開得到的店");
-    expect(screen.queryByRole("list", { name: "公平的店" })).toBeNull();
+    expect(screen.queryByRole("list", { name: "最公平的店" })).toBeNull();
   });
 
   it("keeps the shop list inside the phone controls", async () => {
@@ -1164,7 +1164,7 @@ describe("App", () => {
     render(<App />);
     await finishMeeting(user);
 
-    const list = screen.getByRole("list", { name: "公平的店", hidden: true });
+    const list = screen.getByRole("list", { name: "最公平的店", hidden: true });
     expect(screen.getByRole("region", { name: "控制面板" }).contains(list)).toBe(true);
     expect(screen.queryByRole("button", { name: "查看附近地點" })).toBeNull();
   });
@@ -1174,10 +1174,10 @@ describe("App", () => {
     const user = userEvent.setup();
     render(<App />);
     await finishMeeting(user);
-    expect(screen.getByRole("list", { name: "公平的店" })).toBeTruthy();
+    expect(screen.getByRole("list", { name: "最公平的店" })).toBeTruthy();
 
     await user.click(screen.getByRole("tab", { name: "到指定地點" }));
-    expect(screen.queryByRole("list", { name: "公平的店" })).toBeNull();
+    expect(screen.queryByRole("list", { name: "最公平的店" })).toBeNull();
   });
 
   const offIsland = "不在台灣本島";

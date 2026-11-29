@@ -1135,6 +1135,8 @@ describe("shared room", () => {
     expect(left.room.selfId).toBeNull();
     expect(left.room.soloFriends).toBeNull();
     expect(left.meeting.friends).toEqual(solo);
+    expect(left.meeting.lastRemoved).toBeNull();
+    expect(left.fixed.lastRemoved).toBeNull();
   });
 
   it("moves, renames, and removes only your own friend", () => {

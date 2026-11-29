@@ -19,3 +19,22 @@ export function solveProgressLabel(
 }
 
 export const SOLVE_TIMEOUT_MS = 30_000;
+
+/** 0..100 for the solve-wait progress bar across phases. */
+export function solveProgressPercent(
+  phase: SolvePhase,
+  waitSeconds: number,
+  preparingPct: number | null,
+): number | null {
+  if (phase === "idle") return null;
+  if (phase === "computing") {
+    const ratio = Math.min(1, waitSeconds / (SOLVE_TIMEOUT_MS / 1000));
+    return Math.max(3, Math.round(ratio * 45));
+  }
+  if (phase === "loading") return 55;
+  if (phase === "preparing") {
+    if (preparingPct === null) return 60;
+    return Math.min(100, 60 + Math.round((preparingPct / 100) * 40));
+  }
+  return null;
+}

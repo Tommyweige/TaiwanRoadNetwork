@@ -62,6 +62,7 @@ export interface ChromeModel {
   /** Shown while a search is still computing. */
   waitMessage: string | null;
   solvePhase: SolvePhase;
+  solveWaitSeconds: number;
   prepareProgress: number | null;
   onCancelSolve: (() => void) | null;
   onRetrySolve: (() => void) | null;

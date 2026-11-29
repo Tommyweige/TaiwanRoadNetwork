@@ -42,9 +42,50 @@ export interface PreparedRun {
   friends: PreparedFriend[];
 }
 
-export function prepareRun(roads: Roads, playback: FriendPlayback[], bbox?: BBox): PreparedRun {
+export function prepareRun(
+  roads: Roads,
+  playback: FriendPlayback[],
+  bbox?: BBox,
+  onProgress?: (pct: number) => void,
+): PreparedRun {
+  onProgress?.(5);
   const r = buildRoadPaths(roads);
   const roadColors = featherVertexColors(r.positions, r.startIndices, bbox, [90, 110, 140], 40);
+  onProgress?.(15);
+  const friends = playback.map((f, index) => {
+    const color = lighten(f.color, 0);
+    const light = lighten(f.color, 0.45);
+    const tree = buildTreePaths(roads, f);
+    const frontier = buildFrontierPoints(roads, f);
+    const treeColors = featherVertexColors(tree.positions, tree.startIndices, bbox, color, 255);
+    const frontierColors = featherPoints(frontier.positions, light, 220, bbox);
+    if (playback.length > 0) {
+      onProgress?.(15 + Math.round(((index + 1) / playback.length) * 80));
+    }
+    return {
+      friendId: f.friendId,
+      color,
+      light,
+      tree: {
+        length: tree.length,
+        startIndices: tree.startIndices,
+        attributes: {
+          getPath: { value: tree.positions, size: 2 },
+          getFilterValue: { value: tree.filterValues, size: 1 },
+          getColor: { value: treeColors, size: 4 },
+        },
+      },
+      frontier: {
+        length: frontier.length,
+        attributes: {
+          getPosition: { value: frontier.positions, size: 2 },
+          getFilterValue: { value: frontier.filterValues, size: 2 },
+          getFillColor: { value: frontierColors, size: 4 },
+        },
+      },
+    };
+  });
+  onProgress?.(100);
   return {
     roads: {
       length: r.length,
@@ -54,36 +95,7 @@ export function prepareRun(roads: Roads, playback: FriendPlayback[], bbox?: BBox
         getColor: { value: roadColors, size: 4 },
       },
     },
-    friends: playback.map((f) => {
-      const color = lighten(f.color, 0);
-      const light = lighten(f.color, 0.45);
-      const tree = buildTreePaths(roads, f);
-      const frontier = buildFrontierPoints(roads, f);
-      const treeColors = featherVertexColors(tree.positions, tree.startIndices, bbox, color, 255);
-      const frontierColors = featherPoints(frontier.positions, light, 220, bbox);
-      return {
-        friendId: f.friendId,
-        color,
-        light,
-        tree: {
-          length: tree.length,
-          startIndices: tree.startIndices,
-          attributes: {
-            getPath: { value: tree.positions, size: 2 },
-            getFilterValue: { value: tree.filterValues, size: 1 },
-            getColor: { value: treeColors, size: 4 },
-          },
-        },
-        frontier: {
-          length: frontier.length,
-          attributes: {
-            getPosition: { value: frontier.positions, size: 2 },
-            getFilterValue: { value: frontier.filterValues, size: 2 },
-            getFillColor: { value: frontierColors, size: 4 },
-          },
-        },
-      };
-    }),
+    friends,
   };
 }
 
@@ -132,6 +144,8 @@ export interface SceneInput {
   finished: boolean;
   /** Route draw-on progress once finished, 0..1. */
   reveal: number;
+  /** After results, exploration trees fade to settled opacity; 0..1. */
+  exploreFade?: number;
   /** Title on the meeting pin; defaults to meetingTitle(result). */
   endLabel?: string;
   /** Lon/lat to screen px. When given, labels that would cover a higher-priority label are left out. */
@@ -140,18 +154,30 @@ export interface SceneInput {
 
 /** Settled-tree opacity while the search plays. */
 export const TREE_OPACITY_PLAYING = 0.45;
-/** Settled-tree opacity once the routes are fully revealed: none. Several friends' trees stack on the same streets and, at country zoom, hundreds of thousands of segments share each pixel, so any faint opacity still saturates into a solid sheet. */
-export const TREE_OPACITY_REVEALED = 0;
+/** Exploration trees after results: faint enough to read routes and the basemap. */
+export const TREE_OPACITY_SETTLED = 0.15;
 
-/** Tree opacity fades linearly with the route reveal once the run has finished. */
-export function treeOpacity(finished: boolean, reveal: number): number {
+/**
+ * Tree opacity while playing, or after results once ``exploreFade`` reaches 1 (0..1 over ~400ms).
+ * Finished runs keep trees at ``TREE_OPACITY_SETTLED``, not full strength.
+ */
+export function treeOpacity(finished: boolean, exploreFade: number): number {
   if (!finished) return TREE_OPACITY_PLAYING;
-  const t = Math.min(1, Math.max(0, reveal));
-  return TREE_OPACITY_PLAYING + (TREE_OPACITY_REVEALED - TREE_OPACITY_PLAYING) * t;
+  const t = Math.min(1, Math.max(0, exploreFade));
+  return TREE_OPACITY_PLAYING + (TREE_OPACITY_SETTLED - TREE_OPACITY_PLAYING) * t;
 }
 
 /** Called every frame while playing or revealing; pure. */
-export function buildLayers({ run, result, stepOf, finished, reveal, endLabel, project }: SceneInput): Layer[] {
+export function buildLayers({
+  run,
+  result,
+  stepOf,
+  finished,
+  reveal,
+  exploreFade = finished ? 1 : 0,
+  endLabel,
+  project,
+}: SceneInput): Layer[] {
   const layers: Layer[] = [
     new PathLayer({
       id: "roads",
@@ -180,8 +206,8 @@ export function buildLayers({ run, result, stepOf, finished, reveal, endLabel, p
         extensions: [filter1, pathOffset],
         getOffset: treeOffsets[index] ?? 0,
         filterRange: treeFilterRange(stepOf(f.friendId)),
-        opacity: treeOpacity(finished, reveal),
-        visible: treeOpacity(finished, reveal) > 0,
+        opacity: treeOpacity(finished, exploreFade),
+        visible: treeOpacity(finished, exploreFade) > 0,
       }),
     );
   });

@@ -1,21 +1,30 @@
-import { useState } from "react";
-import type { FairShop } from "../types/api";
+import { useEffect, useState } from "react";
+import type { FairShop, Objective } from "../types/api";
 import { formatKm, formatLocation } from "./format";
+import { SHOP_LIST_TITLE, sortShopsForObjective, topShopBadge } from "./shopList";
 import { selectedShop, shopShareText } from "./shops";
 
 /** Ranked real shops. Tapping one draws routes; nothing here is placed on the map. */
 export default function ShopList({
   shops,
   selectedId,
+  objective,
   onSelect,
 }: {
   shops: FairShop[];
   selectedId: string | null;
+  objective: Objective;
   onSelect: (placeId: string) => void;
 }) {
-  const selected = selectedShop(shops, selectedId);
+  const ordered = sortShopsForObjective(shops, objective);
+  const selected = selectedShop(ordered, selectedId);
   const [copied, setCopied] = useState(false);
-  if (shops.length === 0 || selected === null) return null;
+  const [pressingId, setPressingId] = useState<string | null>(null);
+  useEffect(() => {
+    if (selectedId !== null) setPressingId(null);
+  }, [selectedId]);
+  if (ordered.length === 0 || selected === null) return null;
+  const title = SHOP_LIST_TITLE[objective];
   const text = shopShareText(selected);
 
   const copy = () => {
@@ -31,17 +40,29 @@ export default function ShopList({
   };
 
   return (
-    <section className="shop-list" aria-label="公平的店">
-      <h3>最公平的店</h3>
-      <ul aria-label="公平的店">
-        {shops.map((shop) => {
+    <section className="shop-list" aria-label={title}>
+      <h3>{title}</h3>
+      <ul aria-label={title}>
+        {ordered.map((shop, index) => {
           const on = shop.place_id === selected.place_id;
+          const pressing = pressingId === shop.place_id;
           const where = formatLocation(shop.county, shop.district);
           const legs = shop.friends.map((leg) => `${leg.name} ${formatKm(leg.distance_m)}`).join("、");
           return (
             <li key={shop.place_id}>
-              <button type="button" aria-pressed={on} onClick={() => onSelect(shop.place_id)}>
-                <span className="shop-list__name">{shop.name}</span>
+              <button
+                type="button"
+                aria-pressed={on || pressing}
+                className={pressing && !on ? "is-pressing" : undefined}
+                onClick={() => {
+                  setPressingId(shop.place_id);
+                  onSelect(shop.place_id);
+                }}
+              >
+                <span className="shop-list__name">
+                  {shop.name}
+                  {index === 0 && <span className="tag">{topShopBadge(objective)}</span>}
+                </span>
                 <span className="shop-list__meta">
                   {shop.category} · {where}
                 </span>
