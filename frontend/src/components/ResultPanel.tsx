@@ -28,7 +28,10 @@ export default function ResultPanel({
           <li key={f.friend_id}>
             <span className="swatch" style={{ background: f.color }} aria-hidden />
             <strong>{f.name}</strong> {f.distanceText} · 開車{f.driveText}
-            {f.farthest && <span className="tag">最遠</span>}
+            {objective === "minimax" && f.farthest && <span className="tag">最遠</span>}
+            {objective === "min_sum" && ranked[0]?.friend_id === f.friend_id && (
+              <span className="tag">最近</span>
+            )}
             {f.snapNote && <span className="muted small">（{f.snapNote}）</span>}
           </li>
         ))}

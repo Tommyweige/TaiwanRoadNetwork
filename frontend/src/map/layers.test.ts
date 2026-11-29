@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { SolveOk } from "../types/api";
 import type { FriendPlayback } from "../types/playback";
 import type { Roads } from "../types/roads";
-import { buildLayers, prepareRun } from "./layers";
+import { buildLayers, prepareRun, TREE_OPACITY_PLAYING, TREE_OPACITY_SETTLED } from "./layers";
 import { meetingTitle, trimPath } from "./routeGeometry";
 
 // 3 nodes, 2 edges: e0 = 0->1, e1 = 1->2
@@ -63,8 +63,16 @@ const result: SolveOk = {
 type Props = Record<string, unknown>;
 type Layers = ReturnType<typeof buildLayers>;
 
-function layers(finished: boolean, reveal = 1, endLabel?: string): Layers {
-  return buildLayers({ run, result, stepOf: () => 1, finished, reveal, endLabel });
+function layers(finished: boolean, reveal = 1, endLabel?: string, exploreFade?: number): Layers {
+  return buildLayers({
+    run,
+    result,
+    stepOf: () => 1,
+    finished,
+    reveal,
+    exploreFade: exploreFade ?? (finished ? 1 : 0),
+    endLabel,
+  });
 }
 
 function props(all: Layers, id: string): Props {
@@ -159,28 +167,23 @@ describe("buildLayers search fade", () => {
   });
 
   it("starts the finished fade at the playing tree opacity", () => {
-    expect(opacities(layers(true, 0), "tree-")).toEqual(playing);
+    expect(opacities(layers(true, 0, undefined, 0), "tree-")).toEqual(playing);
   });
 
-  it("removes settled roads once the routes are fully revealed (stacked trees saturate at low zoom)", () => {
+  it("dims settled roads to 15% once results are shown", () => {
     const trees = layers(true, 1).filter((l) => l.id.startsWith("tree-"));
     expect(trees).toHaveLength(2);
     for (const t of trees) {
-      expect(t.props.opacity).toBe(0);
-      expect(t.props.visible).toBe(false);
+      expect(t.props.opacity).toBeCloseTo(TREE_OPACITY_SETTLED, 5);
+      expect(t.props.visible).toBe(true);
     }
   });
 
-  it("keeps the trees visible while they fade", () => {
-    for (const reveal of [0, 0.5]) {
-      const trees = layers(true, reveal).filter((l) => l.id.startsWith("tree-"));
-      for (const t of trees) expect(t.props.visible).toBe(true);
-    }
-  });
-
-  it("fades the trees steadily as the reveal grows", () => {
-    const steps = [0, 0.25, 0.5, 0.75, 1].map((r) => opacities(layers(true, r), "tree-")[0] as number);
-    for (let i = 1; i < steps.length; i++) expect(steps[i]).toBeLessThan(steps[i - 1] as number);
+  it("eases exploration trees from playing strength to settled after results", () => {
+    const mid = layers(true, 0, undefined, 0.5).filter((l) => l.id.startsWith("tree-"));
+    expect(mid[0]?.props.opacity).toBeGreaterThan(TREE_OPACITY_SETTLED);
+    expect(mid[0]?.props.opacity).toBeLessThan(TREE_OPACITY_PLAYING);
+    expect(mid[0]?.props.visible).toBe(true);
   });
 
   it("hides the frontiers once finished but not while playing", () => {

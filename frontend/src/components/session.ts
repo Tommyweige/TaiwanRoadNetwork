@@ -450,7 +450,8 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
       return {
         ...s,
         room: EMPTY_ROOM,
-        meeting: swapMeetingFriends(s.meeting, s.room.soloFriends ?? []),
+        meeting: { ...swapMeetingFriends(s.meeting, s.room.soloFriends ?? []), lastRemoved: null },
+        fixed: { ...s.fixed, lastRemoved: null },
       };
     }
 

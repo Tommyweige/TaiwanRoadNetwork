@@ -3,10 +3,10 @@ import type { FitPadding } from "../map/MapView";
 
 /** Search capsule clearance. The card's top edge stays below this, so the search field stays clear. */
 const PHONE_TOP_PX = 100;
-const DESKTOP_TOP_PX = 100;
+const DESKTOP_TOP_PX = 140;
 const DESKTOP_BOTTOM_PX = 60;
-const DESKTOP_SIDE_PX = 40;
-const DESKTOP_INSPECTOR_PX = 380;
+const DESKTOP_SIDE_PX = 60;
+const DESKTOP_INSPECTOR_PX = 360;
 /** The card sits this far above the bottom of the screen (tab bar, its inset, and the gap). */
 const PHONE_TAB_BAR_PX = 88;
 /** So a fitted point does not sit flush on the card. */

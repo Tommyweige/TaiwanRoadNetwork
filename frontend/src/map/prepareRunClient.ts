@@ -2,6 +2,10 @@ import type { FriendPlayback } from "../types/playback";
 import type { Roads } from "../types/roads";
 import { prepareRun, type PreparedRun } from "./layers";
 import type { BBox } from "./searchStyle";
+import {
+  transferablesForPlayback,
+  transferablesForRoads,
+} from "./runTransfer";
 
 let worker: Worker | null = null;
 let nextId = 1;
@@ -29,14 +33,24 @@ export function prepareRunAsync(
   const job = getWorker();
   onProgress?.(0);
   if (job === null) {
-    const prepared = prepareRun(roads, playback, bbox);
-    onProgress?.(100);
+    const prepared = prepareRun(roads, playback, bbox, onProgress);
     return Promise.resolve(prepared);
   }
   const id = nextId++;
   return new Promise((resolve, reject) => {
-  const onMessage = (event: MessageEvent<{ id: number; prepared: PreparedRun }>) => {
+    const onMessage = (
+      event: MessageEvent<
+        | { id: number; type: "progress"; pct: number }
+        | { id: number; type: "done"; prepared: PreparedRun }
+        | { id: number; prepared: PreparedRun }
+      >,
+    ) => {
       if (event.data.id !== id) return;
+      if ("type" in event.data && event.data.type === "progress") {
+        onProgress?.(event.data.pct);
+        return;
+      }
+      if (!("type" in event.data) || event.data.type !== "done") return;
       job.removeEventListener("message", onMessage);
       job.removeEventListener("error", onError);
       onProgress?.(100);
@@ -49,7 +63,7 @@ export function prepareRunAsync(
     };
     job.addEventListener("message", onMessage);
     job.addEventListener("error", onError);
-    onProgress?.(10);
-    job.postMessage({ id, roads, playback, bbox });
+    const transfer = [...transferablesForRoads(roads), ...transferablesForPlayback(playback)];
+    job.postMessage({ id, roads, playback, bbox }, transfer);
   });
 }

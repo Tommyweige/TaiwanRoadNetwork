@@ -719,6 +719,7 @@ export default function App() {
     drawingRoutes,
     waitMessage,
     solvePhase,
+    solveWaitSeconds: waitSeconds,
     prepareProgress,
     onCancelSolve: solving ? onCancelSolve : null,
     onRetrySolve: showSolveRetry ? onRetrySolve : null,

@@ -186,11 +186,11 @@ describe("farthestFriend", () => {
 });
 
 describe("travelImbalanceHint", () => {
-  it("suggests minimax when the farthest is more than twice the median distance", () => {
+  it("suggests minimax when the farthest is more than three times the nearest distance", () => {
     const result = solve([
       friend({ friend_id: "a", name: "台北", color: "#0", distance_m: 10_000, snap_distance_m: 0 }),
       friend({ friend_id: "b", name: "台中", color: "#1", distance_m: 12_000, snap_distance_m: 0 }),
-      friend({ friend_id: "c", name: "高雄", color: "#2", distance_m: 200_000, snap_distance_m: 0 }),
+      friend({ friend_id: "c", name: "高雄", color: "#2", distance_m: 35_000, snap_distance_m: 0 }),
     ]);
     const hint = travelImbalanceHint(result, "min_sum");
     expect(hint).toContain("高雄");

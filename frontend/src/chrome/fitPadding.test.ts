@@ -3,14 +3,14 @@ import { fitPadding } from "./fitPadding";
 
 describe("fitPadding", () => {
   it("clears the desktop toolbar and the right inspector at every sheet size", () => {
-    const desktop = { top: 100, bottom: 60, left: 40, right: 380 };
+    const desktop = { top: 140, bottom: 60, left: 60, right: 360 };
     expect(fitPadding(false, "collapsed", 800)).toEqual(desktop);
     expect(fitPadding(false, "half", 800)).toEqual(desktop);
     expect(fitPadding(false, "expanded", 640)).toEqual(desktop);
   });
 
   it("leaves the right side of the map clear when the desktop inspector is collapsed", () => {
-    expect(fitPadding(false, "half", 800, false)).toEqual({ top: 100, bottom: 60, left: 40, right: 40 });
+    expect(fitPadding(false, "half", 800, false)).toEqual({ top: 140, bottom: 60, left: 60, right: 60 });
   });
 
   it("clears the search capsule, the card at its current height, and the tab bar", () => {

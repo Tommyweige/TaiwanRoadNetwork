@@ -59,7 +59,7 @@ export default function PlaybackControls({
   const stepLabel = `第 ${player.timelineStep().toLocaleString()}／${player.timelineSteps().toLocaleString()} 步`;
   return (
     <div className="playback">
-      <div className="buttons">
+      <div className="buttons playback__primary">
         <button type="button" className="primary" onClick={toggle}>
           {TOGGLE_LABEL[player.status]}
         </button>

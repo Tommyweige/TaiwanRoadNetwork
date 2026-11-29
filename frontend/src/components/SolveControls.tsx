@@ -2,7 +2,7 @@ import type { Objective } from "../types/api";
 import type { Speed } from "./format";
 import { SHOP_CATEGORIES, type ShopCategoryId } from "./shopCategories";
 import SpeedPicker from "./SpeedPicker";
-import type { SolvePhase } from "./solveProgress";
+import { solveProgressPercent, type SolvePhase } from "./solveProgress";
 import { ObjectiveModeHelp } from "./ObjectiveModeHelp";
 import { OBJECTIVE_LABEL, TWO_FRIEND_OBJECTIVE_NOTE, showObjectivePicker } from "./objective";
 
@@ -18,6 +18,7 @@ interface Props {
   solving: boolean;
   onSolve: () => void;
   solvePhase?: SolvePhase;
+  solveWaitSeconds?: number;
   prepareProgress?: number | null;
   waitMessage?: string | null;
   onCancelSolve?: () => void;
@@ -91,12 +92,18 @@ export default function SolveControls(p: Props) {
       {p.waitMessage && (
         <div className="solve-wait" role="status">
           <p className="hint">{p.waitMessage}</p>
-          {p.solvePhase === "preparing" && p.prepareProgress !== null && p.prepareProgress !== undefined && (
-            <progress max={100} value={p.prepareProgress} aria-label="準備搜尋動畫" />
+          {p.solvePhase && p.solvePhase !== "idle" && (
+            <progress
+              max={100}
+              value={
+                solveProgressPercent(p.solvePhase ?? "idle", p.solveWaitSeconds ?? 0, p.prepareProgress ?? null) ?? 0
+              }
+              aria-label="搜尋進度"
+            />
           )}
           {(p.solvePhase === "computing" || p.solvePhase === "loading" || p.solvePhase === "preparing") &&
             p.onCancelSolve && (
-              <button type="button" className="link" onClick={p.onCancelSolve}>
+              <button type="button" className="outline solve-cancel" onClick={p.onCancelSolve}>
                 取消
               </button>
             )}
