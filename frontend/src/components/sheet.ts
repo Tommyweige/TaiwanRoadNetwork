@@ -6,7 +6,7 @@ export type SheetAction =
   | { type: "resultShown" } // settle at half so the result stays visible
   | { type: "set"; size: SheetSize };
 
-/** The handle toggles full height and closed. Half is only the resting size after a result. */
+/** The handle toggles the tall detent and the short strip. The tall detent is not full screen. Half is only the resting size after a result. */
 function toggled(size: SheetSize): SheetSize {
   return size === "expanded" ? "collapsed" : "expanded";
 }

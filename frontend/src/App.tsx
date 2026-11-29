@@ -63,7 +63,7 @@ function useIsPhone(): boolean {
 
 export default function App() {
   const isPhone = useIsPhone();
-  const [sheetSize, dispatchSheet] = useReducer(sheetReducer, "half");
+  const [sheetSize, dispatchSheet] = useReducer(sheetReducer, "collapsed");
   const [layersHost, setLayersHost] = useState<HTMLElement | null>(null);
   const [session, dispatch] = useReducer(sessionReducer<MapRun>, undefined, initialSession);
   /** Mirrors session so a solve can tell, after an await, that its tab has moved on. */
