@@ -64,7 +64,7 @@ function useIsPhone(): boolean {
 export default function App() {
   const isPhone = useIsPhone();
   const [sheetSize, dispatchSheet] = useReducer(sheetReducer, "collapsed");
-  const [layersHost, setLayersHost] = useState<HTMLElement | null>(null);
+  const [controlsHost, setControlsHost] = useState<HTMLElement | null>(null);
   const [session, dispatch] = useReducer(sessionReducer<MapRun>, undefined, initialSession);
   /** Mirrors session so a solve can tell, after an await, that its tab has moved on. */
   const sessionRef = useRef(session);
@@ -533,7 +533,7 @@ export default function App() {
         lockedFriendIds={isFixed ? undefined : lockedFriendIds}
         onOffIsland={() => setOffIsland(true)}
         fitPadding={fitPadding(isPhone, sheetSize, window.innerHeight, inspectorOpen)}
-        layersHost={isPhone ? layersHost : null}
+        controlsHost={isPhone ? controlsHost : null}
         labelResult={shownResult ?? undefined}
         camera={camera}
         searching={solving}
@@ -548,7 +548,7 @@ export default function App() {
         pointLabel={pointLabel}
       />
       {isPhone ? (
-        <PhoneChrome model={model} onLayersHost={setLayersHost} />
+        <PhoneChrome model={model} onControlsHost={setControlsHost} />
       ) : (
         <DesktopChrome model={model} open={inspectorOpen} onToggle={() => setInspectorOpen((value) => !value)} />
       )}

@@ -299,6 +299,21 @@
   }
 }
 
+/* Phone menu: the capsule sits in the … panel instead of on the map edge. */
+.map-capsule.map-capsule--menu {
+  position: static;
+  top: auto;
+  right: auto;
+  z-index: auto;
+}
+
+.map-capsule--menu .map-layers__panel,
+.map-capsule--menu .map-attrib__body {
+  top: calc(100% + 8px);
+  right: 0;
+  bottom: auto;
+}
+
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .map-capsule,
   .map-attrib__body,

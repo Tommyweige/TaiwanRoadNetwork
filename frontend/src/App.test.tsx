@@ -27,7 +27,7 @@ const mapState = vi.hoisted(() => ({
     markerWarnings?: Record<string, string>;
     camera?: { event: "search-pick" | "tab-switched"; seq: number } | null;
     fitPadding?: { top: number; right: number; bottom: number; left: number };
-    layersHost?: HTMLElement | null;
+    controlsHost?: HTMLElement | null;
     metroRoutes?: { name: string; color: string }[];
     pointLabel?: { text: string; href: string } | null;
   },
@@ -62,8 +62,17 @@ vi.mock("./map/MapView", () => ({
             {props.pointLabel.text}
           </a>
         )}
-        {props.layersHost
-          ? createPortal(<button type="button" aria-label="地圖圖層">圖層</button>, props.layersHost)
+        {props.controlsHost
+          ? createPortal(
+              <>
+                <button type="button" aria-label="放大">放大</button>
+                <button type="button" aria-label="縮小">縮小</button>
+                <button type="button" aria-label="地圖圖層">圖層</button>
+                <button type="button" aria-label="對準標記">對準</button>
+                <button type="button" aria-label="地圖出處">出處</button>
+              </>,
+              props.controlsHost,
+            )
           : null}
       </div>
     );
@@ -517,6 +526,8 @@ describe("App", () => {
     expect(toolbar.contains(screen.getByRole("tab", { name: "到指定地點" }))).toBe(true);
     expect(screen.queryByRole("tab", { name: "A→B 路線" })).toBeNull();
     expect(screen.queryByRole("button", { name: "找路線" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "送出" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "更多" })).toBeNull();
     expect(toolbar.contains(screen.getByRole("searchbox", { name: "搜尋地點或地址" }))).toBe(true);
 
     const inspector = screen.getByRole("complementary", { name: "控制面板" });
@@ -604,16 +615,27 @@ describe("App", () => {
     expect(within(card).queryByRole("button", { name: "加入房間" })).toBeNull();
   });
 
-  it("on a phone, starts as a short strip, expands under the search, and settles at half height after a result", async () => {
+  it("on a phone, starts as a short strip under the search, opens map controls from the more menu, and settles at half height", async () => {
     phone = true;
     Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
     const user = userEvent.setup();
     render(<App />);
 
     const capsule = screen.getByRole("group", { name: "搜尋" });
-    expect(capsule.contains(screen.getByRole("searchbox", { name: "搜尋地點或地址" }))).toBe(true);
-    expect(capsule.contains(await screen.findByRole("button", { name: "地圖圖層" }))).toBe(true);
+    const search = screen.getByRole("searchbox", { name: "搜尋地點或地址" });
+    const more = screen.getByRole("button", { name: "更多" });
+    expect(capsule.contains(search)).toBe(true);
+    expect(capsule.contains(more)).toBe(true);
+    expect(screen.queryByRole("button", { name: "放大" })).toBeNull();
     expect(screen.queryByRole("toolbar", { name: "工具列" })).toBeNull();
+
+    await user.click(more);
+    const menu = document.getElementById("phone-map-menu");
+    expect(menu?.contains(search)).toBe(false);
+    for (const name of ["放大", "縮小", "對準標記", "地圖出處", "地圖圖層"]) {
+      expect(menu?.contains(screen.getByRole("button", { name }))).toBe(true);
+    }
+    await user.click(more);
 
     const card = screen.getByRole("region", { name: "控制面板" });
     expect(card.getAttribute("data-size")).toBe("collapsed");
@@ -639,19 +661,19 @@ describe("App", () => {
     await user.click(handle);
     expect(card.getAttribute("data-size")).toBe("expanded");
     expect(handle.getAttribute("aria-expanded")).toBe("true");
-    expect(mapState.props?.fitPadding).toEqual({ top: 96, bottom: 504, left: 24, right: 72 });
+    expect(mapState.props?.fitPadding).toEqual({ top: 96, bottom: 504, left: 24, right: 24 });
 
     await user.click(handle);
     expect(card.getAttribute("data-size")).toBe("collapsed");
     expect(handle.getAttribute("aria-expanded")).toBe("false");
-    expect(mapState.props?.fitPadding).toEqual({ top: 96, bottom: 200, left: 24, right: 72 });
+    expect(mapState.props?.fitPadding).toEqual({ top: 96, bottom: 200, left: 24, right: 24 });
 
     await user.click(handle);
     expect(card.getAttribute("data-size")).toBe("expanded");
 
     await finishMeeting(user);
     expect(card.getAttribute("data-size")).toBe("half");
-    expect(mapState.props?.fitPadding).toEqual({ top: 96, bottom: 440, left: 24, right: 72 });
+    expect(mapState.props?.fitPadding).toEqual({ top: 96, bottom: 440, left: 24, right: 24 });
 
     const summary = screen.getByRole("button", { name: /台北101.*朋友A/ });
     const distanceRows = () =>
@@ -666,6 +688,37 @@ describe("App", () => {
       expect.stringContaining("朋友B"),
     ]);
     expect(distanceRows().every((row) => (row.textContent ?? "").includes("約 1 分鐘"))).toBe(true);
+  });
+
+  it("on a phone, the tab-bar send button runs the current mode", async () => {
+    phone = true;
+    const user = userEvent.setup();
+    render(<App />);
+
+    const send = screen.getByRole("button", { name: "送出" });
+    const tabs = screen.getByRole("tablist", { name: "模式" });
+    expect(send.parentElement).toBe(tabs.parentElement);
+    expect(send.parentElement?.lastElementChild).toBe(send);
+    expect((send as HTMLButtonElement).disabled).toBe(true);
+
+    await addTwoFriends(user);
+    expect((screen.getByRole("button", { name: "送出" }) as HTMLButtonElement).disabled).toBe(false);
+    await user.click(screen.getByRole("button", { name: "送出" }));
+    await waitFor(() => expect(fakeApi.solve).toHaveBeenCalledTimes(1));
+    expect((fakeApi.solve.mock.calls[0]![0] as SolveRequest).destination).toBeUndefined();
+
+    await user.click(screen.getByRole("tab", { name: "到指定地點" }));
+    expect((screen.getByRole("button", { name: "送出" }) as HTMLButtonElement).disabled).toBe(true);
+    await clickMap(user, 121.56, 25.03);
+    await clickMap(user, 121.57, 25.04);
+    fakeApi.solve.mockClear();
+    const fixedSend = screen.getByRole("button", { name: "送出" });
+    expect((fixedSend as HTMLButtonElement).disabled).toBe(false);
+    await user.click(fixedSend);
+    await waitFor(() => expect(fakeApi.solve).toHaveBeenCalledTimes(1));
+    expect((fakeApi.solve.mock.calls[0]![0] as SolveRequest).destination).toEqual(
+      expect.objectContaining({ lng: 121.56, lat: 25.03 }),
+    );
   });
 
   it("shows the network message when the backend is unreachable", async () => {

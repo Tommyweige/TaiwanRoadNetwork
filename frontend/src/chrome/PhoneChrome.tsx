@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react";
-import { ChevronDown, Flag, Users } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
+import { ChevronDown, Ellipsis, Flag, Send, Users } from "lucide-react";
 import { destinationName } from "../components/destination";
 import type { SheetAction, SheetSize } from "../components/sheet";
 import { resultSummary } from "./resultSummary";
@@ -111,48 +111,93 @@ function ResultSummary({ model }: { model: ChromeModel }) {
   );
 }
 
-function LayersSlot({ onHost }: { onHost: (el: HTMLElement | null) => void }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    onHost(ref.current);
+function MapMenu({ onHost }: { onHost: (el: HTMLElement | null) => void }) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const host = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    onHost(host.current);
     return () => onHost(null);
   }, [onHost]);
-  return <div ref={ref} className="chrome-capsule__layers" />;
-}
 
-function TabBar({ model }: { model: ChromeModel }) {
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (event: Event) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
+  }, [open]);
+
   return (
-    <div className="chrome-tabs chrome-glass chrome-glass--thin" role="tablist" aria-label="模式">
-      {TABS.map((tab) => (
-        <button
-          key={tab.value}
-          type="button"
-          role="tab"
-          aria-selected={model.mode === tab.value}
-          className={model.mode === tab.value ? "is-selected" : undefined}
-          onClick={() => model.onMode(tab.value)}
-        >
-          <tab.Icon size={20} aria-hidden />
-          <span>{tab.label}</span>
-        </button>
-      ))}
+    <div ref={root} className="chrome-more">
+      <button
+        type="button"
+        className="chrome-more__button"
+        aria-label="更多"
+        title="更多"
+        aria-expanded={open}
+        aria-controls="phone-map-menu"
+        onClick={() => setOpen((value) => !value)}
+      >
+        <Ellipsis size={22} aria-hidden />
+      </button>
+      <div id="phone-map-menu" className="chrome-more__panel" hidden={!open} ref={host} />
     </div>
   );
 }
 
-/** Phone chrome: search capsule, a card with a grabber, and a bottom tab bar. */
+function canSend(model: ChromeModel): boolean {
+  if (model.solving) return false;
+  return model.isFixed ? model.canFixed : model.canSolve;
+}
+
+function TabBar({ model }: { model: ChromeModel }) {
+  return (
+    <div className="chrome-tabbar chrome-glass chrome-glass--thin">
+      <div className="chrome-tabs" role="tablist" aria-label="模式">
+        {TABS.map((tab) => (
+          <button
+            key={tab.value}
+            type="button"
+            role="tab"
+            aria-selected={model.mode === tab.value}
+            className={model.mode === tab.value ? "is-selected" : undefined}
+            onClick={() => model.onMode(tab.value)}
+          >
+            <tab.Icon size={20} aria-hidden />
+            <span>{tab.label}</span>
+          </button>
+        ))}
+      </div>
+      <button
+        type="button"
+        className="chrome-send"
+        aria-label="送出"
+        title="送出"
+        disabled={!canSend(model)}
+        onClick={() => (model.isFixed ? model.onFixedSolve() : model.onSolve())}
+      >
+        <Send size={20} aria-hidden />
+      </button>
+    </div>
+  );
+}
+
+/** Phone chrome: search and a … menu, a card with a grabber, and a bottom tab bar. */
 export default function PhoneChrome({
   model,
-  onLayersHost,
+  onControlsHost,
 }: {
   model: ChromeModel;
-  onLayersHost: (el: HTMLElement | null) => void;
+  onControlsHost: (el: HTMLElement | null) => void;
 }) {
   return (
     <>
       <div className="chrome-capsule chrome-glass chrome-glass--thin" role="group" aria-label="搜尋">
         <SearchBlock model={model} />
-        <LayersSlot onHost={onLayersHost} />
+        <MapMenu onHost={onControlsHost} />
       </div>
       <section className="chrome-card chrome-glass chrome-glass--readable" data-size={model.sheetSize} aria-label="控制面板">
         <Grabber size={model.sheetSize} onSheet={model.onSheet} />

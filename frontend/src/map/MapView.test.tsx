@@ -342,6 +342,17 @@ describe("map capsule", () => {
     host.remove();
   });
 
+  it("moves zoom, locate, and attribution into a controls host", () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    render(<MapView markers={[]} run={null} onMapClick={() => {}} onMoveMarker={() => {}} controlsHost={host} />);
+    for (const name of names) {
+      expect(host.contains(screen.getByRole("button", { name }))).toBe(true);
+    }
+    expect(document.querySelector(".map-wrap .map-capsule")).toBeNull();
+    host.remove();
+  });
+
   it("makes flyTo, fitBounds and easeTo instant when the user prefers reduced motion", async () => {
     reducedMotion(true);
     const user = userEvent.setup();
