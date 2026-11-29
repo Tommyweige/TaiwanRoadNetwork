@@ -757,7 +757,7 @@ describe("App", () => {
     fakeApi.graphStatus.mockRejectedValue(new Error("offline"));
     render(<App />);
 
-    expect(await screen.findByText("無法連線到後端，請確認後端已啟動")).toBeTruthy();
+    expect(await screen.findByText("現在連不上，請稍等一下再按一次")).toBeTruthy();
   });
 
   const places: Record<string, { name: string; address: string; lat: number; lng: number }> = {

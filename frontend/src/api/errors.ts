@@ -1,8 +1,8 @@
 import type { SolveNoShop, SolveSnapFailed, SolveUnreachable } from "../types/api";
 
-export const NETWORK_MESSAGE = "無法連線到後端，請確認後端已啟動";
+export const NETWORK_MESSAGE = "現在連不上，請稍等一下再按一次";
 
-export const UNEXPECTED_MESSAGE = "資料讀取失敗，請重新整理頁面後再試一次";
+export const UNEXPECTED_MESSAGE = NETWORK_MESSAGE;
 
 export class ApiError extends Error {}
 

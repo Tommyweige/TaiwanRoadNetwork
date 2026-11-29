@@ -431,11 +431,20 @@ def _get_bin(client, url):
     r = client.get(url, headers={"Accept-Encoding": "gzip"})
     assert r.status_code == 200
     assert r.headers["content-type"] == "application/octet-stream"
-    assert "content-encoding" not in r.headers
+    assert r.headers["content-encoding"] == "gzip"
     return decode_bundle(r.content)
 
 
-def test_roads_bin_matches_roads_json_and_is_not_gzipped(client):
+def test_bundles_without_gzip_support_are_identity(client):
+    run = client.post("/api/meeting/solve", json=_request(THREE)).json()["run_id"]
+    for name in ("roads.bin", "playback.bin"):
+        plain = client.get(f"/api/runs/{run}/{name}", headers={"Accept-Encoding": "identity"})
+        assert "content-encoding" not in plain.headers
+        zipped = client.get(f"/api/runs/{run}/{name}", headers={"Accept-Encoding": "gzip"})
+        assert zipped.content == plain.content
+
+
+def test_roads_bin_matches_roads_json_and_is_gzipped(client):
     run = client.post("/api/meeting/solve", json=_request(THREE)).json()["run_id"]
     roads = client.get(f"/api/runs/{run}/roads").json()
     arrays, meta = _get_bin(client, f"/api/runs/{run}/roads.bin")
@@ -454,7 +463,7 @@ def test_roads_bin_matches_roads_json_and_is_not_gzipped(client):
     assert arrays["coordOffsets"].tolist() == edges["coord_offsets"]
 
 
-def test_playback_bin_matches_playback_json_and_is_not_gzipped(client):
+def test_playback_bin_matches_playback_json_and_is_gzipped(client):
     run = client.post("/api/meeting/solve", json=_request(THREE)).json()["run_id"]
     playback = client.get(f"/api/runs/{run}/playback").json()
     arrays, meta = _get_bin(client, f"/api/runs/{run}/playback.bin")

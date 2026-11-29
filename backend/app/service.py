@@ -25,6 +25,7 @@ each run's ``lock`` makes a bundle build once and orders it against renames.
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
 import threading
@@ -820,6 +821,12 @@ class PlaygroundService:
             return encode_bundle(arrays, {"kind": "roads"})
 
         return run.bundle("roads.bin", build)
+
+    def gzipped_bundle(self, run_id: str, name: str) -> bytes:
+        """``roads.bin`` or ``playback.bin`` gzipped once and cached with the run."""
+        run = self._run(run_id)
+        raw = self.roads_bundle if name == "roads.bin" else self.playback_bundle
+        return run.bundle(f"{name}.gz", lambda: gzip.compress(raw(run_id), compresslevel=3, mtime=0))
 
     def _roads_arrays(self, run: _Run) -> dict[str, np.ndarray]:
         g = self.graph
