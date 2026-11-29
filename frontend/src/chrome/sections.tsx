@@ -1,5 +1,4 @@
 import { Search } from "lucide-react";
-import { CoachTarget, useTeachableDisabled } from "../coach/Teaching";
 import FriendStats from "../components/FriendStats";
 import FriendList from "../components/FriendList";
 import PlaybackControls from "../components/PlaybackControls";
@@ -54,16 +53,13 @@ export function SearchBlock({ model }: { model: ChromeModel }) {
 }
 
 export function StaleBar({ model }: { model: ChromeModel }) {
-  const disabled = useTeachableDisabled(model.solving || !model.canRecalculate);
   if (!model.run || !model.stale) return null;
   return (
     <div className="stale" role="status">
       位置改了，結果是舊的{" "}
-      <CoachTarget id="recalculate">
-        <button type="button" className="primary" disabled={disabled} onClick={model.onRecalculate}>
-          重新計算
-        </button>
-      </CoachTarget>
+      <button type="button" className="primary" disabled={model.solving || !model.canRecalculate} onClick={model.onRecalculate}>
+        重新計算
+      </button>
     </div>
   );
 }
@@ -134,13 +130,11 @@ export function PlaybackBlock({ model }: { model: ChromeModel }) {
   return (
     <>
       <SearchLegend />
-      <CoachTarget id="playback">
-        <PlaybackControls
-          player={model.run.player}
-          onSkipToEnd={model.onSkipToEnd}
-          drawingRoutes={model.drawingRoutes}
-        />
-      </CoachTarget>
+      <PlaybackControls
+        player={model.run.player}
+        onSkipToEnd={model.onSkipToEnd}
+        drawingRoutes={model.drawingRoutes}
+      />
     </>
   );
 }
@@ -171,17 +165,15 @@ function MeetingBody({ model }: { model: ChromeModel }) {
     <>
       <section>
         <h2>朋友（{model.friends.length}/10）</h2>
-        <CoachTarget id="friends">
-          <UndoToast model={model} />
-          <FriendList
-            friends={model.friends}
-            onRename={model.onRename}
-            onRemove={model.onRemove}
-            warnings={model.warnings}
-          />
-          {model.notice && <p className="warn">{model.notice}</p>}
-          {model.showOneMoreHint && <p className="hint">再放一位朋友才能找集合點。</p>}
-        </CoachTarget>
+        <UndoToast model={model} />
+        <FriendList
+          friends={model.friends}
+          onRename={model.onRename}
+          onRemove={model.onRemove}
+          warnings={model.warnings}
+        />
+        {model.notice && <p className="warn">{model.notice}</p>}
+        {model.showOneMoreHint && <p className="hint">再放一位朋友才能找集合點。</p>}
       </section>
       <SummaryLine model={model} />
       <SolveControls
@@ -200,55 +192,48 @@ function MeetingBody({ model }: { model: ChromeModel }) {
 
 function FixedBody({ model }: { model: ChromeModel }) {
   const destWarning = model.warnings[DESTINATION_ID];
-  const fixedDisabled = useTeachableDisabled(!model.canFixed || model.solving);
   return (
     <>
-      <CoachTarget id="destination">
-        <section>
-          <h2>① 目的地</h2>
-          {model.destination === null ? (
-            <p className="hint">在地圖上點一下放目的地</p>
-          ) : (
-            <ul className="friend-list">
-              <li className={destWarning ? "has-warning" : undefined}>
-                <span className="swatch" style={{ background: DESTINATION_COLOR }} aria-hidden />
-                <span className="name">{destinationName(model.destination)}</span>
-                <button type="button" className="link" onClick={model.onResetDestination}>
-                  移除
-                </button>
-                {destWarning && <p className="warn small">{destWarning}</p>}
-              </li>
-            </ul>
-          )}
-        </section>
-      </CoachTarget>
+      <section>
+        <h2>① 目的地</h2>
+        {model.destination === null ? (
+          <p className="hint">在地圖上點一下放目的地</p>
+        ) : (
+          <ul className="friend-list">
+            <li className={destWarning ? "has-warning" : undefined}>
+              <span className="swatch" style={{ background: DESTINATION_COLOR }} aria-hidden />
+              <span className="name">{destinationName(model.destination)}</span>
+              <button type="button" className="link" onClick={model.onResetDestination}>
+                移除
+              </button>
+              {destWarning && <p className="warn small">{destWarning}</p>}
+            </li>
+          </ul>
+        )}
+      </section>
       <section className={model.destination === null ? "step-locked" : undefined}>
         <h2>② 出發的人（{model.friends.length}/10）</h2>
-        <CoachTarget id="friends">
-          <UndoToast model={model} />
-          <FriendList
-            friends={model.friends}
-            onRename={model.onRename}
-            onRemove={model.onRemove}
-            nameLabel="名字"
-            warnings={model.warnings}
-            emptyHint={
-              model.destination === null
-                ? "先放好目的地，再點地圖加入出發的人"
-                : "點地圖加入出發的人，可以放 1 到 10 位"
-            }
-          />
-          {model.notice && <p className="warn">{model.notice}</p>}
-        </CoachTarget>
+        <UndoToast model={model} />
+        <FriendList
+          friends={model.friends}
+          onRename={model.onRename}
+          onRemove={model.onRemove}
+          nameLabel="名字"
+          warnings={model.warnings}
+          emptyHint={
+            model.destination === null
+              ? "先放好目的地，再點地圖加入出發的人"
+              : "點地圖加入出發的人，可以放 1 到 10 位"
+          }
+        />
+        {model.notice && <p className="warn">{model.notice}</p>}
       </section>
       <SummaryLine model={model} />
       <div className="controls">
         <SpeedPicker speed={model.speed} onSpeed={model.onSpeed} />
-        <CoachTarget id="fixed">
-          <button type="button" className="primary" disabled={fixedDisabled} onClick={model.onFixedSolve}>
-            {model.solving ? "計算中…" : "開始計算"}
-          </button>
-        </CoachTarget>
+        <button type="button" className="primary" disabled={!model.canFixed || model.solving} onClick={model.onFixedSolve}>
+          {model.solving ? "計算中…" : "開始計算"}
+        </button>
       </div>
       <SearchStatus model={model} />
     </>
