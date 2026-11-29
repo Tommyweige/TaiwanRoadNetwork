@@ -2,7 +2,7 @@ import type { Objective } from "../types/api";
 import type { ShopCategoryId } from "./shopCategories";
 import { fixedCheckPoints, meetingCheckPoints, type Checks } from "./checks";
 import { isDestinationId, type Destination } from "./destination";
-import { addFriend, friendPlaced, moveFriend, removeFriend, renameFriend, type Friend } from "./friends";
+import { addFriend, moveFriend, removeFriend, renameFriend, type Friend } from "./friends";
 import { placeFriendName } from "./search";
 
 export type Mode = "meeting" | "fixed";

@@ -47,6 +47,7 @@ from app.graph.snap import (
     snap_friends,
 )
 from app.graph.store import Region, RoadGraph
+from app.metro import suggest_metro_stations
 from app.optimization.meeting_point import (
     FriendRoute,
     MeetingResult,
@@ -59,13 +60,10 @@ from app.places.build import (
     load_places,
     locate,
     nearest_places,
-)
-from app.metro import suggest_metro_stations
-from app.places.build import suggest_admin_areas as rank_admin_areas
-from app.places.landmarks import suggest_landmarks
-from app.places.build import (
+    suggest_admin_areas as rank_admin_areas,
     suggest_places as rank_places,
 )
+from app.places.landmarks import suggest_landmarks
 from app.places.rank import rank_shops
 
 MAX_RUNS = 10

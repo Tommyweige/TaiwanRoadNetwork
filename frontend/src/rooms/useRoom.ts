@@ -208,11 +208,10 @@ export function useRoom<R>(
     });
     connRef.current = conn;
     hello(conn);
-  }, []);
+  }, [rememberSelfPoint]);
 
   const onCreate = useCallback(
     (name: string, password: string) => {
-      const point = centerRef.current();
       pendingCreds.current = { password, name };
       begin((conn) => conn.create({ name, password }));
     },
@@ -237,7 +236,7 @@ export function useRoom<R>(
       pushRoomPath(normalized);
       begin((conn) => conn.join(joinHello(normalized, name, password)));
     },
-    [begin],
+    [begin, joinHello],
   );
 
   const onLeave = useCallback(() => {

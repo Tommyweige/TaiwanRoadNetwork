@@ -325,9 +325,12 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on checkKey instead of checkPoints on purpose
   }, [mode, checkKey]);
 
-  const names: Record<string, string> = {};
-  for (const friend of friends) names[friend.id] = friend.name;
-  names[DESTINATION_ID] = destinationName(destination);
+  const names = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const friend of friends) map[friend.id] = friend.name;
+    map[DESTINATION_ID] = destinationName(destination);
+    return map;
+  }, [friends, destination]);
   const warnings = useMemo(
     () =>
       pointWarnings(

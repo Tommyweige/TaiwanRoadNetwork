@@ -3,7 +3,13 @@
 import math
 
 from app.main import app
-from app.metro import OFFICIAL_LINES, line_for_tags, metro_routes, routes_from_payload, suggest_metro_stations
+from app.metro import (
+    OFFICIAL_LINES,
+    line_for_tags,
+    metro_routes,
+    routes_from_payload,
+    suggest_metro_stations,
+)
 from fastapi.testclient import TestClient
 
 # Published colors. A change here has to come from the operator, not from a new palette.

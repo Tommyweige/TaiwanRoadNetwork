@@ -315,7 +315,6 @@ def test_friend_far_from_roads_is_named_in_snap_failed(client):
     failed = body["friends"][0]
     assert failed["name"] == "阿遠" and failed["reason"] == "too_far"
     assert 2000 < failed["snap_distance_m"] < 2400
-    d = round(failed["snap_distance_m"])
     assert body["message"] == "「阿遠」的位置不在路邊，請他重新放一次"
 
 

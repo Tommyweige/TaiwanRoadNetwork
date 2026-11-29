@@ -94,6 +94,13 @@ describe("pointWarnings", () => {
     expect(pointWarnings([here], checks, undefined, { a: "a" })).toEqual({ a: OFF_A });
   });
 
+  it("uses self wording when the off-road point is you", () => {
+    const checks = {
+      a: checked(121.5, 25, snap("a", { ok: false, snap_distance_m: 571.4, island: 1 })),
+    };
+    expect(pointWarnings([here], checks, undefined, { a: "我" }, "a")).toEqual({ a: OFF_SELF });
+  });
+
   it("warns when the point is beyond 2 km", () => {
     const checks = {
       a: checked(121.5, 25, snap("a", { ok: false, snap_distance_m: null, snapped_lng: null, snapped_lat: null, island: null })),
