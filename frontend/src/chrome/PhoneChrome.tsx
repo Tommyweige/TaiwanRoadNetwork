@@ -58,7 +58,7 @@ function Grabber({ size, onSheet }: { size: SheetSize; onSheet: (action: SheetAc
       type="button"
       className="chrome-grabber"
       aria-label="調整面板高度"
-      aria-expanded={size !== "collapsed"}
+      aria-expanded={size === "expanded"}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={finish}

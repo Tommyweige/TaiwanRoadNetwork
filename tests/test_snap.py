@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from app.algorithms.dijkstra import Dijkstra
 from app.graph.build import build_graph
-from app.graph.snap import snap_friends
+from app.graph.snap import SnapOverlay, road_name_at, snap_friends
 from app.graph.store import RoadGraph
 from pyproj import Geod
 from shapely.geometry import LineString
@@ -56,6 +56,14 @@ def snap(graph, friends, **kw):
 
 def added_pairs(overlay):
     return sorted((e["from_node"], e["to_node"]) for e in overlay.added_edges)
+
+
+def test_road_name_follows_the_split_edge_and_is_absent_when_unnamed(graph):
+    _, ov = snap(graph, [("f1", 121.0007, 25.0002)])
+
+    assert road_name_at(graph, ov, -1) == "road 10"
+    assert road_name_at(graph, ov, 1) == "road 10"
+    assert road_name_at(graph, SnapOverlay(graph), 999) is None
 
 
 def test_snap_middle_of_two_way_edge_splits_both_directions(graph):

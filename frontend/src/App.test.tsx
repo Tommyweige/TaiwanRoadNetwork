@@ -146,7 +146,7 @@ function solveOk(req: SolveRequest): SolveOk {
     run_id: "run-1",
     objective: req.destination ? "fixed" : req.objective,
     region_bbox: [121.5, 25.0, 121.6, 25.1],
-    meeting: { node_id: 1, lon: 121.55, lat: 25.04, county: "臺北市", district: "信義區" },
+    meeting: { node_id: 1, lon: 121.55, lat: 25.04, county: "臺北市", district: "信義區", road: "信義路" },
     total_distance_m: 1000,
     max_distance_m: 800,
     tie_note: req.destination ? "" : "這是依上述規則選出的路口，可能有其他同樣好的路口。",
@@ -587,6 +587,30 @@ describe("App", () => {
     expect(mapState.props?.fitPadding).toEqual({ top: 96, bottom: 48, left: 48, right: 392 });
   });
 
+  it("collapses the desktop panel so it no longer covers the map, then expands it", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const inspector = screen.getByRole("complementary", { name: "控制面板" });
+    expect(inspector.contains(screen.getByRole("heading", { name: /^朋友（/ }))).toBe(true);
+
+    await user.click(screen.getByRole("button", { name: "收合控制面板" }));
+
+    expect(screen.queryByRole("complementary", { name: "控制面板" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: /^朋友（/ })).toBeNull();
+    expect(mapState.props?.fitPadding).toEqual({ top: 96, bottom: 48, left: 48, right: 72 });
+    expect(screen.getByRole("toolbar", { name: "工具列" }).contains(screen.getByRole("tab", { name: "找集合點" }))).toBe(
+      true,
+    );
+
+    await user.click(screen.getByRole("button", { name: "展開控制面板" }));
+
+    expect(screen.getByRole("complementary", { name: "控制面板" }).contains(screen.getByRole("heading", { name: /^朋友（/ }))).toBe(
+      true,
+    );
+    expect(mapState.props?.fitPadding).toEqual({ top: 96, bottom: 48, left: 48, right: 392 });
+  });
+
   it("on a phone, puts search and layers in a capsule, modes in a tab bar, and a card that settles at half height", async () => {
     phone = true;
     Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
@@ -608,9 +632,19 @@ describe("App", () => {
     expect(screen.getByRole("heading", { name: "① 目的地" })).toBeTruthy();
     await user.click(screen.getByRole("tab", { name: "找集合點" }));
 
-    await user.click(screen.getByRole("button", { name: "調整面板高度" }));
+    const handle = screen.getByRole("button", { name: "調整面板高度" });
+    await user.click(handle);
     expect(card.getAttribute("data-size")).toBe("expanded");
+    expect(handle.getAttribute("aria-expanded")).toBe("true");
     expect(mapState.props?.fitPadding).toEqual({ top: 96, bottom: 720, left: 24, right: 72 });
+
+    await user.click(handle);
+    expect(card.getAttribute("data-size")).toBe("collapsed");
+    expect(handle.getAttribute("aria-expanded")).toBe("false");
+    expect(mapState.props?.fitPadding).toEqual({ top: 96, bottom: 200, left: 24, right: 72 });
+
+    await user.click(handle);
+    expect(card.getAttribute("data-size")).toBe("expanded");
 
     await finishMeeting(user);
     expect(card.getAttribute("data-size")).toBe("half");
@@ -929,12 +963,11 @@ describe("App", () => {
     expect(screen.queryByRole("link", { name: /25\.04000/ })).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "找集合點" }));
+    await user.click(await screen.findByRole("button", { name: "看結果" }));
     await screen.findByRole("heading", { name: /^集合點：/, hidden: true });
 
     const link = screen.getByRole("link", { name: /25\.04000/ });
-    expect(link.textContent).toContain("121.55000");
-    expect(link.textContent).toContain("臺北市");
-    expect(link.textContent).toContain("信義區");
+    expect(link.textContent).toBe("25.04000, 121.55000 · 臺北市 信義區 信義路");
     expect(link.getAttribute("href")).toBe("https://www.google.com/maps/search/?api=1&query=25.04,121.55");
     expect(link.getAttribute("target")).toBe("_blank");
     const card = screen.getByRole("heading", { name: /^集合點：/ }).closest("section");

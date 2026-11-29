@@ -93,6 +93,8 @@ export default function App() {
   /** Note when a search pick was moved onto a nearby road. */
   const [searchNote, setSearchNote] = useState<string | null>(null);
   const [offIsland, setOffIsland] = useState(false);
+  /** Desktop right card. Collapsed, it is not on the map. */
+  const [inspectorOpen, setInspectorOpen] = useState(true);
   const viewboxRef = useRef<(() => ViewBox | null) | null>(null);
 
   const mode = session.mode;
@@ -602,7 +604,7 @@ export default function App() {
         onMapClick={onMapClick}
         onMoveMarker={isRoute ? onMoveEndpoint : isFixed ? onFixedMove : onMoveFriend}
         onOffIsland={() => setOffIsland(true)}
-        fitPadding={fitPadding(isPhone, sheetSize, window.innerHeight)}
+        fitPadding={fitPadding(isPhone, sheetSize, window.innerHeight, inspectorOpen)}
         layersHost={isPhone ? layersHost : null}
         labelResult={shownResult ?? undefined}
         camera={camera}
@@ -617,7 +619,11 @@ export default function App() {
         onCancelPending={() => dispatch({ type: "cancelPending" })}
         pointLabel={pointLabel}
       />
-      {isPhone ? <PhoneChrome model={model} onLayersHost={setLayersHost} /> : <DesktopChrome model={model} />}
+      {isPhone ? (
+        <PhoneChrome model={model} onLayersHost={setLayersHost} />
+      ) : (
+        <DesktopChrome model={model} open={inspectorOpen} onToggle={() => setInspectorOpen((value) => !value)} />
+      )}
       {showPlacesHint && shownResult && (
         <NearbyPlacesHint key={shownResult.run_id} places={shownResult.nearby_places} />
       )}

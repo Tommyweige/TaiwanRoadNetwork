@@ -9,6 +9,10 @@ describe("fitPadding", () => {
     expect(fitPadding(false, "expanded", 640)).toEqual(desktop);
   });
 
+  it("leaves the right side of the map clear when the desktop inspector is collapsed", () => {
+    expect(fitPadding(false, "half", 800, false)).toEqual({ top: 96, bottom: 48, left: 48, right: 72 });
+  });
+
   it("clears the search capsule, the card at its current height, and the tab bar", () => {
     // top 96 clears the capsule. Card: collapsed 96, half 42% of the viewport, expanded viewport − capsule − tab bar.
     // bottom = that card height + tab bar (88) + 16.

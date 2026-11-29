@@ -82,6 +82,33 @@ class SnapOverlay:
         return self.graph.edge_geometry(edge_id)
 
 
+def road_name_at(graph: RoadGraph, overlay: SnapOverlay, node_id: int) -> str | None:
+    """The road name at ``node_id``: the name shared by the most incident edges.
+
+    Edges the overlay removed are replaced by its added pieces. None when every
+    incident edge is unnamed. Equal counts keep the name seen first.
+    """
+    names: list[str] = []
+    if node_id >= 0:
+        edges = graph.edges
+        mask = (edges["from_node"].to_numpy() == node_id) | (edges["to_node"].to_numpy() == node_id)
+        removed = overlay.removed_edge_ids
+        for eid, name in zip(edges["edge_id"].to_numpy()[mask], edges["name"].to_numpy()[mask], strict=True):
+            if int(eid) in removed:
+                continue
+            text = _attr(name)
+            if isinstance(text, str) and text.strip():
+                names.append(text.strip())
+    for edge in overlay.added_edges:
+        if edge["from_node"] == node_id or edge["to_node"] == node_id:
+            text = _attr(edge.get("name"))
+            if isinstance(text, str) and text.strip():
+                names.append(text.strip())
+    if not names:
+        return None
+    return max(names, key=lambda name: (names.count(name), -names.index(name)))
+
+
 @dataclass
 class _Line:
     """One edge's geometry in lon/lat and TM2 with cumulative TM2 distance per vertex."""

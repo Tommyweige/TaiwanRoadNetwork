@@ -39,7 +39,13 @@ from app.algorithms.base import ShortestPathResult
 from app.algorithms.dijkstra import Dijkstra
 from app.algorithms.trace import Trace
 from app.bundle import encode_bundle
-from app.graph.snap import SnapOverlay, _Lines, _nearest_edge, snap_friends
+from app.graph.snap import (
+    SnapOverlay,
+    _Lines,
+    _nearest_edge,
+    road_name_at,
+    snap_friends,
+)
 from app.graph.store import Region, RoadGraph
 from app.optimization.meeting_point import (
     FriendRoute,
@@ -580,6 +586,7 @@ class PlaygroundService:
                 "lat": mlat,
                 "county": where[0] if where else None,
                 "district": where[1] if where else None,
+                "road": road_name_at(self.graph, overlay, meeting.meeting_node),
             },
             "total_distance_m": meeting.total_distance_m,
             "max_distance_m": meeting.max_distance_m,
