@@ -24,7 +24,14 @@ import { FriendMarkers } from "./friendMarkers";
 import { buildLayers, type PreparedRun } from "./layers";
 import { motionDuration } from "./motion";
 import { shouldAnnounceRouteDraw } from "./routeDraw";
-import { SPREAD_MS, coverRadiusM, spreadOpacity, spreadRadiusM } from "./searchMotion";
+import {
+  SPREAD_BLEND,
+  SPREAD_MASK_STOPS,
+  SPREAD_MS,
+  coverRadiusM,
+  spreadOpacity,
+  spreadRadiusM,
+} from "./searchMotion";
 import { routeBounds } from "./routeGeometry";
 import {
   BASE_GROUPS,
@@ -80,6 +87,8 @@ interface Props {
   viewboxRef?: MutableRefObject<(() => ViewBox | null) | null>;
   /** Reasons a marker cannot be used, keyed by friend id. */
   markerWarnings?: Record<string, string>;
+  /** Friend ids that stay visible but cannot be dragged. Omit when every pin is yours. */
+  lockedFriendIds?: ReadonlySet<string>;
   /** 捷運 routes. Empty until they load; the layer toggle still shows. */
   metroRoutes?: MetroRoute[];
   /** True while a finished search is still drawing its routes. */
@@ -116,7 +125,10 @@ function pulseColor(hex: string, opacity: number): [number, number, number, numb
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255, alpha];
 }
 
-/** White disk fading to nothing at the rim. Tinted per friend. One image, reused every frame. */
+/**
+ * Alpha mask for the search wave. White is only the mask; the friend colour tints it.
+ * The middle is clear, so the dark basemap shows through. One image, reused every frame.
+ */
 let softDisk: { url: string; width: number; height: number } | null = null;
 
 function softDiskIcon(): { url: string; width: number; height: number } | null {
@@ -132,26 +144,16 @@ function softDiskIcon(): { url: string; width: number; height: number } | null {
   }
   const mid = size / 2;
   const grad = ctx.createRadialGradient(mid, mid, 0, mid, mid, mid);
-  grad.addColorStop(0, "rgba(255,255,255,1)");
-  grad.addColorStop(0.42, "rgba(255,255,255,0.5)");
-  grad.addColorStop(1, "rgba(255,255,255,0)");
+  for (const stop of SPREAD_MASK_STOPS) {
+    grad.addColorStop(stop.at, `rgba(255,255,255,${stop.alpha})`);
+  }
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
   softDisk = { url: canvas.toDataURL(), width: size, height: size };
   return softDisk;
 }
 
-const SOFT_EDGE = {
-  blend: true,
-  blendColorOperation: "add",
-  blendColorSrcFactor: "src-alpha",
-  blendColorDstFactor: "one",
-  blendAlphaOperation: "add",
-  blendAlphaSrcFactor: "src-alpha",
-  blendAlphaDstFactor: "one",
-} as const;
-
-/** A soft disk from each point. The diameter reaches the farther edge of the view, so the fade sits on the screen, not inside it. */
+/** A soft ring from each point. The diameter reaches the farther edge of the view; the inside stays clear. */
 function spreadLayers(markers: Friend[], elapsedMs: number, view: Bounds) {
   const icon = softDiskIcon();
   if (!icon) return [];
@@ -167,7 +169,7 @@ function spreadLayers(markers: Friend[], elapsedMs: number, view: Bounds) {
       sizeUnits: "meters",
       alphaCutoff: 0,
       pickable: false,
-      parameters: SOFT_EDGE,
+      parameters: SPREAD_BLEND,
       updateTriggers: {
         getSize: elapsedMs,
         getColor: opacity,
@@ -310,6 +312,7 @@ export default function MapView({
   onCancelPending,
   viewboxRef,
   markerWarnings,
+  lockedFriendIds,
   layersHost = null,
   metroRoutes = [],
   onDrawingRoutes,
@@ -594,8 +597,8 @@ export default function MapView({
   }, [onMoveMarker, onOffIsland]);
 
   useEffect(() => {
-    markersRef.current?.sync(markers, markerWarnings ?? {});
-  }, [markers, markerWarnings]);
+    markersRef.current?.sync(markers, markerWarnings ?? {}, lockedFriendIds);
+  }, [markers, markerWarnings, lockedFriendIds]);
 
   // Redraw deck layers on every player change (each frame while playing).
   useEffect(() => {

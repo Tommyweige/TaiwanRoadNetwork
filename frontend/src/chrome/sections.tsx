@@ -1,6 +1,7 @@
 import { Search } from "lucide-react";
 import FriendStats from "../components/FriendStats";
 import FriendList from "../components/FriendList";
+import RoomPanel from "../components/RoomPanel";
 import PlaybackControls from "../components/PlaybackControls";
 import Pseudocode from "../components/Pseudocode";
 import SearchLegend from "../components/SearchLegend";
@@ -155,8 +156,10 @@ function SummaryLine({ model }: { model: ChromeModel }) {
 }
 
 function MeetingBody({ model }: { model: ChromeModel }) {
+  const inRoom = model.room.selfId !== null;
   return (
     <>
+      <RoomPanel room={model.room} />
       <section>
         <h2>朋友（{model.friends.length}/10）</h2>
         <UndoToast model={model} />
@@ -165,9 +168,13 @@ function MeetingBody({ model }: { model: ChromeModel }) {
           onRename={model.onRename}
           onRemove={model.onRemove}
           warnings={model.warnings}
+          ownFriendId={model.room.selfId}
+          emptyHint={inRoom ? "你的朋友會出現在這裡。" : undefined}
         />
         {model.notice && <p className="warn">{model.notice}</p>}
-        {model.showOneMoreHint && <p className="hint">再放一位朋友才能找集合點。</p>}
+        {model.showOneMoreHint && (
+          <p className="hint">{inRoom ? "等另一位朋友加入後就能找集合點。" : "再放一位朋友才能找集合點。"}</p>
+        )}
       </section>
       <SummaryLine model={model} />
       <SolveControls

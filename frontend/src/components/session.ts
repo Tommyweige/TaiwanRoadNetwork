@@ -46,10 +46,22 @@ export interface FixedTab<R> extends RunSlot<R> {
   lastRemoved: { friend: Friend; index: number } | null;
 }
 
+/** Shared map room. `soloFriends` is restored when the user leaves. Null when not in a room. */
+export interface RoomState {
+  code: string | null;
+  selfId: string | null;
+  soloFriends: Friend[] | null;
+}
+
+export const EMPTY_ROOM: RoomState = { code: null, selfId: null, soloFriends: null };
+
+export const ROOM_OWN_PIN_MESSAGE = "在房間裡只能移動自己的朋友";
+
 export interface Session<R> {
   mode: Mode;
   meeting: MeetingTab<R>;
   fixed: FixedTab<R>;
+  room: RoomState;
 }
 
 export type SessionAction<R> =
@@ -71,7 +83,10 @@ export type SessionAction<R> =
   | { type: "runFailed"; tab: Mode; token: number; error: string }
   | { type: "runSettled"; tab: Mode; token: number }
   | { type: "checkStarted"; tab: Mode; token: number }
-  | { type: "checkDone"; tab: Mode; token: number; checks: Checks };
+  | { type: "checkDone"; tab: Mode; token: number; checks: Checks }
+  | { type: "roomEntered"; code: string; selfId: string; friends: Friend[] }
+  | { type: "roomFriends"; friends: Friend[] }
+  | { type: "roomLeft" };
 
 function emptySlot<R>(): RunSlot<R> {
   return {
@@ -92,6 +107,50 @@ export function initialSession<R>(): Session<R> {
     mode: "meeting",
     meeting: { ...emptySlot(), friends: [], objective: "min_sum", previous: null, lastRemoved: null },
     fixed: { ...emptySlot(), destination: null, friends: [], lastRemoved: null },
+    room: EMPTY_ROOM,
+  };
+}
+
+/**
+ * Incoming room list, keeping this browser's own name and position.
+ * The room program does not echo your own drag, so a broadcast can be older than the pin you are holding.
+ */
+function applyRoomFriends(current: Friend[], incoming: Friend[], selfId: string): Friend[] {
+  const self = current.find((friend) => friend.id === selfId);
+  if (self === undefined) return incoming;
+  return incoming.map((friend) =>
+    friend.id === selfId ? { ...friend, name: self.name, lng: self.lng, lat: self.lat } : friend,
+  );
+}
+
+function sameFriends(left: Friend[], right: Friend[]): boolean {
+  if (left.length !== right.length) return false;
+  return left.every((friend, index) => {
+    const other = right[index];
+    return (
+      other !== undefined &&
+      friend.id === other.id &&
+      friend.slot === other.slot &&
+      friend.name === other.name &&
+      friend.color === other.color &&
+      friend.lng === other.lng &&
+      friend.lat === other.lat
+    );
+  });
+}
+
+/** Drop the meeting run when the set of friends is replaced by a room, or restored after leaving. */
+function swapMeetingFriends<R>(meeting: MeetingTab<R>, friends: Friend[]): MeetingTab<R> {
+  return {
+    ...invalidate(meeting),
+    friends,
+    notice: null,
+    lastRemoved: null,
+    previous: null,
+    stale: false,
+    pending: null,
+    checks: {},
+    checkToken: 0,
   };
 }
 
@@ -168,6 +227,10 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
     }
 
     case "addFriend": {
+      if (s.room.selfId !== null) {
+        if (s.meeting.notice === ROOM_OWN_PIN_MESSAGE) return s;
+        return { ...s, meeting: { ...s.meeting, notice: ROOM_OWN_PIN_MESSAGE } };
+      }
       if (a.direct !== true) {
         const held = holdClick(s, "meeting", a.lng, a.lat);
         if (held) return held;
@@ -181,12 +244,14 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
     }
 
     case "moveFriend":
+      if (s.room.selfId !== null && a.id !== s.room.selfId) return s;
       return {
         ...s,
         meeting: editMeeting(s.meeting, { friends: moveFriend(s.meeting.friends, a.id, a.lng, a.lat) }),
       };
 
     case "removeFriend": {
+      if (a.tab === "meeting" && s.room.selfId !== null) return s;
       const picked = taken(s[a.tab].friends, a.id);
       if (picked === null) return s;
       const friends = removeFriend(s[a.tab].friends, a.id);
@@ -198,6 +263,7 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
     }
 
     case "undoRemove": {
+      if (a.tab === "meeting" && s.room.selfId !== null) return s;
       const last = s[a.tab].lastRemoved;
       if (last === null) return s;
       const friends = insertFriend(s[a.tab].friends, last.index, last.friend);
@@ -214,6 +280,7 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
     }
 
     case "renameFriend": {
+      if (a.tab === "meeting" && s.room.selfId !== null && a.id !== s.room.selfId) return s;
       if (a.tab === "meeting") {
         return {
           ...s,
@@ -315,6 +382,38 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
 
     case "checkStarted":
       return patch(s, a.tab, { checkToken: a.token });
+
+    case "roomEntered": {
+      const soloFriends = s.room.soloFriends ?? s.meeting.friends;
+      return {
+        ...s,
+        room: { code: a.code, selfId: a.selfId, soloFriends },
+        meeting: swapMeetingFriends(s.meeting, a.friends),
+      };
+    }
+
+    case "roomFriends": {
+      if (s.room.selfId === null) return s;
+      if (!a.friends.some((friend) => friend.id === s.room.selfId)) {
+        return {
+          ...s,
+          room: EMPTY_ROOM,
+          meeting: swapMeetingFriends(s.meeting, s.room.soloFriends ?? []),
+        };
+      }
+      const friends = applyRoomFriends(s.meeting.friends, a.friends, s.room.selfId);
+      if (sameFriends(friends, s.meeting.friends)) return s;
+      return { ...s, meeting: editMeeting(s.meeting, { friends, lastRemoved: null }) };
+    }
+
+    case "roomLeft": {
+      if (s.room.selfId === null && s.room.soloFriends === null) return s;
+      return {
+        ...s,
+        room: EMPTY_ROOM,
+        meeting: swapMeetingFriends(s.meeting, s.room.soloFriends ?? []),
+      };
+    }
 
     case "checkDone": {
       if (s[a.tab].checkToken !== a.token) return s;

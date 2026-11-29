@@ -1,0 +1,29 @@
+// @vitest-environment jsdom
+
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Friend } from "./friends";
+import FriendList from "./FriendList";
+
+const mine: Friend = { id: "me", slot: 0, name: "小明", color: "#00E5FF", lng: 121.5, lat: 25 };
+const theirs: Friend = { id: "you", slot: 1, name: "小華", color: "#FF2BD6", lng: 121.6, lat: 25.1 };
+
+afterEach(cleanup);
+
+describe("FriendList", () => {
+  it("lets every row be renamed and removed when you are not in a room", () => {
+    render(<FriendList friends={[mine, theirs]} onRename={vi.fn()} onRemove={vi.fn()} />);
+    expect(screen.getAllByRole("textbox")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "移除 小明" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "移除 小華" })).toBeTruthy();
+  });
+
+  it("in a room, only your name can be edited and nobody can be removed", () => {
+    const onRename = vi.fn();
+    render(<FriendList friends={[mine, theirs]} onRename={onRename} onRemove={vi.fn()} ownFriendId="me" />);
+    expect(screen.getAllByRole("textbox")).toHaveLength(1);
+    expect(screen.getByText("小華")).toBeTruthy();
+    expect(screen.getByText("你")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /移除/ })).toBeNull();
+  });
+});

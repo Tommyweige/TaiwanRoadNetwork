@@ -69,7 +69,17 @@ backend\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --por
 
 這個視窗保持開著。後端預設讀 `backend\data\cache`；快取放在別處時，啟動前先設環境變數 `TRN_CACHE_DIR`，例如 `$env:TRN_CACHE_DIR = "D:\其他位置\cache"`。還沒有快取時後端照樣能啟動，但找集合點會回報「尚未載入道路資料」。
 
-### 6. 另開一個 PowerShell 視窗，安裝並啟動前端
+### 6. 啟動房間（埠 8001，要一起看地圖才需要）
+
+再另開一個 PowerShell 視窗：
+
+```powershell
+backend\.venv\Scripts\python.exe -m uvicorn app.rooms:app --app-dir backend --port 8001
+```
+
+這個程式只記住房間裡每位朋友的位置，不算路、也不用道路快取。沒有啟動時，一個人自己放朋友、找集合點都不受影響。關掉這個視窗，房間和位置就消失，不會寫進檔案，也不會上傳到別處。
+
+### 7. 另開一個 PowerShell 視窗，安裝並啟動前端
 
 ```powershell
 cd frontend
@@ -77,9 +87,9 @@ npm ci
 npm run dev
 ```
 
-請用 `npm ci`，不要用 `npm install`（原因見下方「已知問題」）。前端開發伺服器會把 `/api` 轉給 `http://127.0.0.1:8000` 的後端。
+請用 `npm ci`，不要用 `npm install`（原因見下方「已知問題」）。前端開發伺服器會把 `/api` 轉給 `http://127.0.0.1:8000` 的後端，把 `/rooms` 轉給 `http://127.0.0.1:8001` 的房間程式。
 
-### 7. 打開瀏覽器
+### 8. 打開瀏覽器
 
 前往 <http://localhost:5173>（Vite 預設網址；若埠被占用，以 `npm run dev` 顯示的網址為準）。
 
@@ -97,6 +107,26 @@ npm run dev
    - 「上一步」／「下一步」：一次移動總長的 1/50。
    - 「重播」：從頭播放。
    - 「跳到結果」：直接顯示搜尋完的畫面。
+
+## 一起看同一張地圖
+
+一個人用的時候不用開房間。要跟朋友看同一張地圖時，先把上面的房間程式和網頁都開在同一台電腦。
+
+1. 在「找集合點」裡按「開房間」。密碼可以不填；不填表示知道 4 位數代碼就能加入。
+2. 把代碼給朋友。朋友用瀏覽器打開**這台電腦**的網頁，輸入代碼（有設密碼就一併輸入），按「加入房間」。
+3. 每人只能拖曳自己的朋友。其他人的位置會即時更新，不能替別人移動。
+4. 「找集合點」仍由這台電腦的後端（埠 8000）計算。房間程式只同步位置。
+5. 離開房間，或關掉房間程式，就回到自己放朋友的用法。
+
+同一台電腦自己開兩個瀏覽器分頁，也可以互相加入，用來先試。
+
+朋友在同一個網路、要用自己的電腦打開時，啟動前端改成：
+
+```powershell
+npm run dev -- --host
+```
+
+請他們打開 `http://<這台電腦的區網 IP>:5173`（IP 可用 `ipconfig` 查看）。網頁、後端和房間程式都留在這台電腦；瀏覽器只連這個網址。這個程式不綁網域。以後若要把網址指到自己的網域，那是 DNS 的事，不在這裡設定。
 
 ## 已知問題：npm 10.9.9 會當掉
 
@@ -159,7 +189,7 @@ backend\.venv\Scripts\python.exe -u scripts\preprocess_osm.py
 
 | 資料夾 | 說明 |
 | --- | --- |
-| `backend/app/` | FastAPI 後端：路網載入、道路吸附、Dijkstra、集合點計算、縣市區與附近地點查詢 |
+| `backend/app/` | FastAPI 後端：路網載入、道路吸附、Dijkstra、集合點計算、縣市區與附近地點查詢。`rooms.py` 是可另開的房間程式，只同步朋友位置 |
 | `backend/data/` | 下載的 PBF 和預處理快取（不進 git） |
 | `scripts/` | 下載 OSM 資料和預處理的腳本 |
 | `tests/` | 後端 pytest 測試 |
@@ -172,3 +202,4 @@ backend\.venv\Scripts\python.exe -u scripts\preprocess_osm.py
 
 - [0001 一次預處理全台灣道路，而不是每次從 PBF 切區域](docs/adr/0001-preprocess-whole-taiwan-once.md)
 - [0002 用 MapLibre GL + deck.gl 取代 Leaflet](docs/adr/0002-maplibre-deckgl-instead-of-leaflet.md)
+- [0003 房間由自己啟動的程式同步位置，不經雲端](docs/adr/0003-self-hosted-map-rooms.md)

@@ -28,6 +28,10 @@ describe("markerTitle", () => {
   it("puts the reason after the name when there is a warning", () => {
     expect(markerTitle("小明", "離道路太遠")).toBe("小明：離道路太遠");
   });
+
+  it("says only the owner can move a locked pin", () => {
+    expect(markerTitle("小華", undefined, true)).toBe("小華（只有本人能移動）");
+  });
 });
 
 describe("avatarInitial", () => {

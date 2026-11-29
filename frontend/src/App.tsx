@@ -22,7 +22,8 @@ import {
 import NearbyPlacesHint from "./components/NearbyPlacesHint";
 import { DEFAULT_SPEED, formatKm, speedDurationMs, type Speed } from "./components/format";
 import { toFriendInputs, withFriendNames } from "./components/friends";
-import type { SearchTarget } from "./components/search";
+import { suggestionCenter, type SearchTarget } from "./components/search";
+import { useRoom } from "./rooms/useRoom";
 import { onTaiwanIsland } from "./map/island";
 import { initialSession, sessionReducer, type Mode } from "./components/session";
 import DesktopChrome from "./chrome/DesktopChrome";
@@ -87,6 +88,10 @@ export default function App() {
   /** Desktop right card. Collapsed, it is not on the map. */
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const viewboxRef = useRef<(() => ViewBox | null) | null>(null);
+  const roomApi = useRoom(dispatch, session.room.code, session.room.selfId, () => {
+    const [lng, lat] = suggestionCenter(viewboxRef.current?.() ?? null);
+    return { lng, lat };
+  });
 
   const mode = session.mode;
   /** Mirrors mode so a search pick can tell, after its check, that the user has left that tab. */
@@ -94,6 +99,15 @@ export default function App() {
   modeRef.current = mode;
   const active = session[mode];
   const friends = mode === "fixed" ? session.fixed.friends : session.meeting.friends;
+  const lockedFriendIds = useMemo(() => {
+    const selfId = session.room.selfId;
+    if (selfId === null) return undefined;
+    const locked = new Set<string>();
+    for (const friend of session.meeting.friends) {
+      if (friend.id !== selfId) locked.add(friend.id);
+    }
+    return locked;
+  }, [session.room.selfId, session.meeting.friends]);
   const destination = session.fixed.destination;
   const objective = session.meeting.objective;
   const notice = active.notice;
@@ -154,14 +168,19 @@ export default function App() {
     dispatch({ type: "addFriend", lng, lat, name, direct });
   };
 
-  const onMoveFriend = useCallback((id: string, lng: number, lat: number) => {
-    if (!onTaiwanIsland(lng, lat)) {
-      setOffIsland(true);
-      return;
-    }
-    setOffIsland(false);
-    dispatch({ type: "moveFriend", id, lng, lat });
-  }, []);
+  const moveIfSelf = roomApi.moveIfSelf;
+  const onMoveFriend = useCallback(
+    (id: string, lng: number, lat: number) => {
+      if (!onTaiwanIsland(lng, lat)) {
+        setOffIsland(true);
+        return;
+      }
+      setOffIsland(false);
+      dispatch({ type: "moveFriend", id, lng, lat });
+      moveIfSelf(id, lng, lat);
+    },
+    [moveIfSelf],
+  );
 
   // First click places the destination; later clicks add a friend. `name` only names that friend.
   const onFixedMapClick = (lng: number, lat: number, name?: string, direct?: boolean) => {
@@ -274,6 +293,7 @@ export default function App() {
   // Renaming keeps the current run (and any solve in flight); its names are overlaid below.
   const onRename = (id: string, name: string) => {
     dispatch({ type: "renameFriend", tab: mode, id, name });
+    if (mode === "meeting") roomApi.renameIfSelf(id, name);
   };
 
   const onRemove = (id: string) => {
@@ -499,6 +519,7 @@ export default function App() {
     summary,
     sheetSize,
     onSheet: dispatchSheet,
+    room: roomApi.panel,
   };
 
 
@@ -509,6 +530,7 @@ export default function App() {
         run={run}
         onMapClick={onMapClick}
         onMoveMarker={isFixed ? onFixedMove : onMoveFriend}
+        lockedFriendIds={isFixed ? undefined : lockedFriendIds}
         onOffIsland={() => setOffIsland(true)}
         fitPadding={fitPadding(isPhone, sheetSize, window.innerHeight, inspectorOpen)}
         layersHost={isPhone ? layersHost : null}

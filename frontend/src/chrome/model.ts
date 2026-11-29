@@ -7,6 +7,7 @@ import type { PointState, SearchTarget } from "../components/search";
 import type { Mode } from "../components/session";
 import type { SheetAction, SheetSize } from "../components/sheet";
 import type { MapRun } from "../map/MapView";
+import type { RoomPanelModel } from "../rooms/useRoom";
 import type { GraphStatus, Objective, SolveOk, ViewBox } from "../types/api";
 
 /** State and actions the chrome renders. Behaviour stays in App. */
@@ -57,6 +58,7 @@ export interface ChromeModel {
   summary: string;
   sheetSize: SheetSize;
   onSheet: (action: SheetAction) => void;
+  room: RoomPanelModel;
 }
 
 /** Footnote line for the backend and the loaded road network. Wording matches the current panel. */

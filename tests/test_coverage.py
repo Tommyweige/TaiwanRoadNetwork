@@ -6,7 +6,7 @@ Kinmen, Matsu and the mainland, are outside the coastline.
 
 import pytest
 from app.coverage import MAX_LAT, MAX_LNG, MIN_LAT, MIN_LNG, bbox_string, contains
-from app.main import app
+from app.main import OFF_ISLAND_MESSAGE, app
 from fastapi.testclient import TestClient
 
 from tests.test_snap_check import _check, _point, _write_cache
@@ -66,7 +66,13 @@ def test_snap_check_accepts_places_inside_the_coverage_box(client, lng, lat):
     assert response.status_code == 200
 
 
+def test_off_island_message_is_the_short_refusal():
+    assert OFF_ISLAND_MESSAGE == "不在台灣本島"
+
+
 @pytest.mark.parametrize(("lng", "lat"), OUTSIDE)
 def test_snap_check_rejects_places_outside_taiwan_island(client, lng, lat):
     response = _check(client, [_point("p", lng, lat)])
     assert response.status_code == 422
+    if MIN_LNG <= lng <= MAX_LNG and MIN_LAT <= lat <= MAX_LAT:
+        assert OFF_ISLAND_MESSAGE in response.text
