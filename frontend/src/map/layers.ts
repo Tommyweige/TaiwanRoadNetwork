@@ -2,7 +2,7 @@ import type { Layer } from "@deck.gl/core";
 import { DataFilterExtension, PathStyleExtension } from "@deck.gl/extensions";
 import { PathLayer, ScatterplotLayer, TextLayer } from "@deck.gl/layers";
 import { lighten } from "../components/format";
-import type { FriendResult, NearbyPlace, SolveOk } from "../types/api";
+import type { FriendResult, SolveOk } from "../types/api";
 import type { FriendPlayback } from "../types/playback";
 import type { Roads } from "../types/roads";
 import {
@@ -208,7 +208,7 @@ export function buildLayers({ run, result, stepOf, finished, reveal, endLabel, p
   const pinTitle = endLabel ?? meetingTitle(result);
   const routes = revealed ? routeLabels(result, 1) : [];
   const shown = project ? visibleLabels(project, result, pinTitle, revealed, routes) : undefined;
-  layers.push(...routeLayers(result, reveal), ...placeLayers(result.nearby_places));
+  layers.push(...routeLayers(result, reveal));
   if (revealed) {
     layers.push(
       ...meetingPinLayers(result),
@@ -278,28 +278,6 @@ function routeLayers(result: SolveOk, reveal: number): Layer[] {
       extensions: [pathOffset],
       // PathStyleExtension reads getOffset; PathLayer's props type does not list it.
       ...({ getOffset: (d: DrawnRoute) => d.offset } as object),
-    }),
-  ];
-}
-
-function placeLayers(places: NearbyPlace[]): Layer[] {
-  return [
-    // Id "places" and pickable: MapView's tooltip and popup depend on both.
-    // Shop names are not drawn; they stay behind 查看附近地點.
-    new ScatterplotLayer<NearbyPlace>({
-      id: "places",
-      data: places,
-      getPosition: (d) => [d.lon, d.lat],
-      getFillColor: [24, 28, 40, 255],
-      getLineColor: [220, 228, 240, 255],
-      stroked: true,
-      lineWidthUnits: "pixels",
-      getLineWidth: 1.5,
-      getRadius: 6,
-      radiusUnits: "pixels",
-      pickable: true,
-      autoHighlight: true,
-      highlightColor: [255, 255, 255, 120],
     }),
   ];
 }

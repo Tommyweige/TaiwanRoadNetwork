@@ -91,11 +91,10 @@ describe("buildLayers order", () => {
     expect(layers(false, 0.5).map((l) => l.id)).toEqual(SEARCH);
   });
 
-  it("stacks the route line, place dots, the meeting pin, then labels once fully revealed", () => {
+  it("stacks the route line, the meeting pin, then labels once fully revealed", () => {
     expect(layers(true, 1).map((l) => l.id)).toEqual([
       ...SEARCH,
       "route-core",
-      "places",
       "meeting-glow",
       "meeting",
       "route-labels",
@@ -104,14 +103,21 @@ describe("buildLayers order", () => {
   });
 
   it("shows nothing at the meeting point and no route labels while still revealing", () => {
-    expect(layers(true, 0.5).map((l) => l.id)).toEqual([...SEARCH, "route-core", "places"]);
+    expect(layers(true, 0.5).map((l) => l.id)).toEqual([...SEARCH, "route-core"]);
   });
 
-  it("does not draw nearby place names on the map", () => {
+  it("does not draw nearby places on the map", () => {
+    expect(result.nearby_places.length).toBeGreaterThan(0);
     for (const reveal of [0, 0.5, 1]) {
-      expect(layers(true, reveal).some((l) => l.id === "place-labels")).toBe(false);
+      const ids = layers(true, reveal).map((l) => l.id);
+      expect(ids).not.toContain("places");
+      expect(ids).not.toContain("place-labels");
     }
-    expect(layers(true, 1, "終點").some((l) => l.id === "place-labels")).toBe(false);
+    const titled = layers(true, 1, "終點").map((l) => l.id);
+    expect(titled).not.toContain("places");
+    expect(titled).not.toContain("place-labels");
+    expect(titled).toContain("route-core");
+    expect(titled).toContain("meeting");
   });
 });
 
@@ -207,10 +213,6 @@ describe("buildLayers labels", () => {
 
   it("titles the meeting pin with the given endLabel", () => {
     expect(mapData(layers(true, 1, "終點"), "meeting-label", "getText")).toEqual(["終點"]);
-  });
-
-  it("keeps nearby places pickable under the id the tooltip relies on", () => {
-    expect(props(layers(true, 0.5), "places").pickable).toBe(true);
   });
 
   it("shows every label when no projection is given", () => {

@@ -1,5 +1,4 @@
 import { MapLibreOverlay } from "@deck.gl/maplibre";
-import type { PickingInfo } from "@deck.gl/core";
 import { IconLayer } from "@deck.gl/layers";
 import { Layers, Locate, Minus, Plus } from "lucide-react";
 import { maplibregl } from "./maplibreSetup";
@@ -8,8 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } f
 import { createPortal } from "react-dom";
 import type { Player } from "../animation/player";
 import type { Friend } from "../components/friends";
-import { formatMeters } from "../components/format";
-import type { MetroRoute, NearbyPlace, SolveOk, ViewBox } from "../types/api";
+import type { MetroRoute, SolveOk, ViewBox } from "../types/api";
 import {
   INITIAL_CAMERA_MEMORY,
   boundsOf,
@@ -299,10 +297,6 @@ function syncMetro(map: maplibregl.Map, choice: BaseLayerChoice, routes: MetroRo
   });
 }
 
-function placeText(p: NearbyPlace): string {
-  return `${p.name}（${p.category}，${formatMeters(p.distance_m)}）`;
-}
-
 export default function MapView({
   markers,
   run,
@@ -330,7 +324,6 @@ export default function MapView({
   const mapRef = useRef<maplibregl.Map | null>(null);
   const overlayRef = useRef<MapLibreOverlay | null>(null);
   const markersRef = useRef<FriendMarkers | null>(null);
-  const popupRef = useRef<maplibregl.Popup | null>(null);
   const pendingPopupRef = useRef<maplibregl.Popup | null>(null);
   const clickRef = useRef(onMapClick);
   clickRef.current = onMapClick;
@@ -417,7 +410,6 @@ export default function MapView({
         attribBodyRef.current.appendChild(attrib);
       }
     }
-    const popup = new maplibregl.Popup({ closeButton: true, closeOnClick: false, offset: 12 });
     const pendingPopup = new maplibregl.Popup({ closeButton: true, closeOnClick: false, offset: 12 });
     pendingPopup.on("close", () => {
       if (ignoreCloseRef.current) return;
@@ -426,15 +418,6 @@ export default function MapView({
     const overlay = new MapLibreOverlay({
       interleaved: false,
       layers: [],
-      getTooltip: (info: PickingInfo) =>
-        info.layer?.id === "places" && info.object ? { text: placeText(info.object as NearbyPlace) } : null,
-      onClick: (info: PickingInfo) => {
-        if (pendingRef.current != null) return;
-        if (info.layer?.id === "places" && info.object) {
-          const p = info.object as NearbyPlace;
-          popup.setLngLat([p.lon, p.lat]).setText(placeText(p)).addTo(map);
-        }
-      },
     });
     map.addControl(overlay);
     map.on("click", (e: maplibregl.MapMouseEvent) => {
@@ -442,8 +425,6 @@ export default function MapView({
         cancelRef.current?.();
         return;
       }
-      const picked = overlay.pickObject({ x: e.point.x, y: e.point.y, radius: 4 });
-      if (picked?.layer?.id === "places") return;
       clickRef.current(e.lngLat.lng, e.lngLat.lat);
     });
     // Programmatic moves have no originalEvent, so only a person's pan or zoom counts.
@@ -459,7 +440,6 @@ export default function MapView({
     });
     mapRef.current = map;
     overlayRef.current = overlay;
-    popupRef.current = popup;
     pendingPopupRef.current = pendingPopup;
     markersRef.current = new FriendMarkers(map, onMoveMarker, () => refuseRef.current?.());
     if (viewboxRef) viewboxRef.current = () => currentViewbox(mapRef.current);
@@ -470,7 +450,6 @@ export default function MapView({
       markersRef.current?.destroy();
       markersRef.current = null;
       overlayRef.current = null;
-      popupRef.current = null;
       pendingPopupRef.current = null;
       mapRef.current = null;
       map.off("zoom", syncZoom);
@@ -620,7 +599,6 @@ export default function MapView({
   useEffect(() => {
     const overlay = overlayRef.current;
     if (!overlay) return;
-    popupRef.current?.remove();
     if (!run) {
       overlay.setProps({ layers: [] });
       return;
