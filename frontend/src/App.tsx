@@ -84,6 +84,8 @@ export default function App() {
   const checkCounter = useRef(0);
   /** Camera planner request; seq makes a repeat of the same kind of event run again. */
   const [camera, setCamera] = useState<CameraRequest | null>(null);
+  const [drawingRoutes, setDrawingRoutes] = useState(false);
+  const [waitSeconds, setWaitSeconds] = useState(0);
   /** Note when a search pick was moved onto a nearby road. */
   const [searchNote, setSearchNote] = useState<string | null>(null);
   const viewboxRef = useRef<(() => ViewBox | null) | null>(null);
@@ -100,6 +102,22 @@ export default function App() {
   const notice = active.notice;
   const error = active.error;
   const solving = active.solving;
+  useEffect(() => {
+    if (!solving) {
+      setWaitSeconds(0);
+      return;
+    }
+    const started = performance.now();
+    const id = window.setInterval(() => {
+      setWaitSeconds(Math.floor((performance.now() - started) / 1000));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [solving]);
+  const waitMessage = !solving
+    ? null
+    : waitSeconds >= 1
+      ? `正在計算最短路徑…已等待 ${waitSeconds} 秒`
+      : "正在計算最短路徑…";
   const run = active.run;
   const routeResult = active.routeResult;
   const lastRemoved =
@@ -257,6 +275,7 @@ export default function App() {
   const beginRun = (tab: Mode): number => {
     const token = ++counter.current;
     dispatch({ type: "runStarted", tab, token });
+    setCamera((prev) => ({ event: "compute-started", seq: (prev?.seq ?? 0) + 1 }));
     return token;
   };
 
@@ -276,14 +295,15 @@ export default function App() {
     const [roads, playback] = await Promise.all([api.roads(result.run_id), api.playback(result.run_id)]);
     if (sessionRef.current[tab].token !== token) return;
     const player = new Player(playback, durationMsRef.current);
+    // The route is ready: draw it at once. 重播 is what plays the search trace.
+    player.skipToEnd();
     dispatch({
       type: "runSucceeded",
       tab,
       token,
-      run: { result, prepared: prepareRun(roads, playback), player, endLabel },
+      run: { result, prepared: prepareRun(roads, playback, result.region_bbox), player, endLabel },
       routeResult: routeOk,
     });
-    player.play(performance.now());
   };
 
   const onRunError = (tab: Mode, token: number, e: unknown) => {
@@ -502,6 +522,8 @@ export default function App() {
     onRoute: () => void onRoute(),
     showOneMoreHint: mode === "meeting" && friends.length === 1,
     onSkipToEnd: () => resultRef.current?.scrollIntoView({ block: "start", behavior: scrollBehavior() }),
+    drawingRoutes,
+    waitMessage,
     summary,
     sheetSize,
     onSheet: dispatchSheet,
@@ -519,6 +541,8 @@ export default function App() {
         layersHost={isPhone ? layersHost : null}
         labelResult={shownResult ?? undefined}
         camera={camera}
+        searching={solving}
+        onDrawingRoutes={setDrawingRoutes}
         viewboxRef={viewboxRef}
         markerWarnings={warnings}
         pending={active.pending}

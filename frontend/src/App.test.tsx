@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { createPortal } from "react-dom";
 import type {
@@ -236,11 +236,11 @@ async function addTwoFriends(user: UserEvent): Promise<void> {
   expect(screen.getAllByRole("textbox", { name: "朋友名字" })).toHaveLength(2);
 }
 
-/** Meeting tab, two friends, solve, then 看結果 so the result card is showing. */
+/** Meeting tab, two friends, solve. The route is drawn as soon as it is ready. */
 async function finishMeeting(user: UserEvent): Promise<void> {
   await addTwoFriends(user);
   await user.click(screen.getByRole("button", { name: "找集合點" }));
-  await user.click(await screen.findByRole("button", { name: "看結果" }));
+  await screen.findByRole("heading", { name: /^集合點：/, hidden: true });
 }
 
 describe("App", () => {
@@ -734,6 +734,79 @@ describe("App", () => {
     await waitFor(() => expect(fakeApi.geocode).toHaveBeenCalledWith("台北", null));
     expect(screen.queryByRole("textbox", { name: "朋友名字" })).toBeNull();
     expect(screen.queryByRole("listbox", { name: "地點建議" })).toBeNull();
+  });
+
+  it("explains the animation with a legend, textbook words, and pseudocode", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await finishMeeting(user);
+
+    const legend = screen.getByRole("figure", { name: "動畫圖例" });
+    expect(legend.textContent).toContain("已確定（settled）");
+    expect(legend.textContent).toContain("待確認（frontier）");
+    expect(legend.textContent).toContain("尚未探索");
+    expect(legend.textContent).toContain("各自從自己的位置跑一次");
+
+    await user.click(screen.getByText("演算法細節"));
+    expect(screen.getAllByText(/已確定路口（settled）/)).toHaveLength(2);
+    expect(screen.getAllByText(/待確認路口（frontier）/)).toHaveLength(2);
+    expect(screen.getAllByText(/已檢查道路（relaxation）/)).toHaveLength(2);
+    expect(screen.getByText(/每人的已確定路口數一樣/)).toBeTruthy();
+
+    await user.click(screen.getByText("虛擬碼"));
+    expect(screen.getByRole("listitem", { current: "step" }).textContent).toContain("搜尋結束");
+  });
+
+  it("steps one intersection at a time, seeks, and toggles playback from the keyboard", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await addTwoFriends(user);
+    await user.click(screen.getByRole("button", { name: "找集合點" }));
+
+    expect(await screen.findByText("第 1／1 步")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "看結果" }) as HTMLButtonElement).disabled).toBe(true);
+    await user.click(screen.getByRole("button", { name: "重播" }));
+    expect(screen.getByText("第 0／1 步")).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "逐路口", checked: true })).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "下一步" }));
+    expect(screen.getByText("第 1／1 步")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "上一步" }));
+    expect(screen.getByText("第 0／1 步")).toBeTruthy();
+
+    fireEvent.change(screen.getByRole("slider", { name: "播放進度" }), { target: { value: "1000" } });
+    expect(screen.getByText("第 1／1 步")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "看結果" }) as HTMLButtonElement).disabled).toBe(true);
+
+    await user.click(screen.getByText("第 1／1 步"));
+    await user.keyboard(" ");
+    expect(screen.getByRole("button", { name: "❚❚ 暫停" })).toBeTruthy();
+
+    const box = screen.getByRole("searchbox", { name: "搜尋地點或地址" });
+    await user.click(box);
+    await user.keyboard(" ");
+    expect(box).toHaveProperty("value", " ");
+    expect(screen.getByRole("button", { name: "❚❚ 暫停" })).toBeTruthy();
+
+    box.blur();
+    await user.keyboard("{ArrowLeft}");
+    expect(screen.getByRole("button", { name: "▶ 繼續" })).toBeTruthy();
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByText("第 1／1 步")).toBeTruthy();
+    await user.click(screen.getByRole("radio", { name: "一段" }));
+    expect(screen.getByRole("radio", { name: "一段", checked: true })).toBeTruthy();
+  });
+
+  it("does not explain identical counts on an A to B route", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByRole("tab", { name: "A→B 路線" }));
+    await clickMap(user, 121.5, 25.03);
+    await clickMap(user, 121.51, 25.04);
+    await user.click(screen.getByRole("button", { name: "找路線" }));
+    await user.click(await screen.findByText("演算法細節"));
+
+    expect(screen.queryByText(/每人的已確定路口數一樣/)).toBeNull();
   });
 
   it("closes the suggestion list on Escape", async () => {

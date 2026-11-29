@@ -1,5 +1,5 @@
 import type { Layer } from "@deck.gl/core";
-import { DataFilterExtension } from "@deck.gl/extensions";
+import { DataFilterExtension, PathStyleExtension } from "@deck.gl/extensions";
 import { PathLayer, ScatterplotLayer, TextLayer } from "@deck.gl/layers";
 import { lighten } from "../components/format";
 import type { FriendResult, NearbyPlace, SolveOk } from "../types/api";
@@ -14,6 +14,7 @@ import {
 } from "./binary";
 import { labelBox, placeLabels, type LabelCandidate, type LabelSpec } from "./labelPlacement";
 import { meetingTitle, routeLabels, trimPath, type LonLat, type RouteLabel } from "./routeGeometry";
+import { featherPoints, featherSegments, friendOffsets, type BBox } from "./searchStyle";
 
 type RGB = [number, number, number];
 
@@ -21,11 +22,11 @@ type RGB = [number, number, number];
 interface BinaryPathData {
   length: number;
   startIndices: Uint32Array;
-  attributes: Record<string, { value: Float64Array | Float32Array; size: number }>;
+  attributes: Record<string, { value: Float64Array | Float32Array | Uint8Array; size: number }>;
 }
 interface BinaryPointData {
   length: number;
-  attributes: Record<string, { value: Float64Array | Float32Array; size: number }>;
+  attributes: Record<string, { value: Float64Array | Float32Array | Uint8Array; size: number }>;
 }
 
 export interface PreparedFriend {
@@ -41,27 +42,36 @@ export interface PreparedRun {
   friends: PreparedFriend[];
 }
 
-export function prepareRun(roads: Roads, playback: FriendPlayback[]): PreparedRun {
+export function prepareRun(roads: Roads, playback: FriendPlayback[], bbox?: BBox): PreparedRun {
   const r = buildRoadPaths(roads);
+  const roadsFaded = featherSegments(r.positions, r.startIndices, bbox, [90, 110, 140], 40);
   return {
     roads: {
-      length: r.length,
-      startIndices: r.startIndices,
-      attributes: { getPath: { value: r.positions, size: 2 } },
+      length: roadsFaded.length,
+      startIndices: roadsFaded.startIndices,
+      attributes: {
+        getPath: { value: roadsFaded.positions, size: 2 },
+        getColor: { value: roadsFaded.colors, size: 4 },
+      },
     },
     friends: playback.map((f) => {
+      const color = lighten(f.color, 0);
+      const light = lighten(f.color, 0.45);
       const tree = buildTreePaths(roads, f);
       const frontier = buildFrontierPoints(roads, f);
+      const treeFaded = featherSegments(tree.positions, tree.startIndices, bbox, color, 255, tree.filterValues);
+      const frontierColors = featherPoints(frontier.positions, light, 220, bbox);
       return {
         friendId: f.friendId,
-        color: lighten(f.color, 0),
-        light: lighten(f.color, 0.45),
+        color,
+        light,
         tree: {
-          length: tree.length,
-          startIndices: tree.startIndices,
+          length: treeFaded.length,
+          startIndices: treeFaded.startIndices,
           attributes: {
-            getPath: { value: tree.positions, size: 2 },
-            getFilterValue: { value: tree.filterValues, size: 1 },
+            getPath: { value: treeFaded.positions, size: 2 },
+            getFilterValue: { value: treeFaded.filterValues ?? tree.filterValues, size: 1 },
+            getColor: { value: treeFaded.colors, size: 4 },
           },
         },
         frontier: {
@@ -69,6 +79,7 @@ export function prepareRun(roads: Roads, playback: FriendPlayback[]): PreparedRu
           attributes: {
             getPosition: { value: frontier.positions, size: 2 },
             getFilterValue: { value: frontier.filterValues, size: 2 },
+            getFillColor: { value: frontierColors, size: 4 },
           },
         },
       };
@@ -79,6 +90,13 @@ export function prepareRun(roads: Roads, playback: FriendPlayback[]): PreparedRu
 // Shared extension instances so layers are not re-initialised every frame.
 const filter1 = new DataFilterExtension({ filterSize: 1 });
 const filter2 = new DataFilterExtension({ filterSize: 2 });
+const pathOffset = new PathStyleExtension({ offset: true });
+
+/** Background roads fade out with the route draw, then disappear so the analysis box does not stay. */
+export function roadsOpacity(finished: boolean, reveal: number): number {
+  if (!finished) return 1;
+  return 1 - Math.min(1, Math.max(0, reveal));
+}
 /** Higher wins when labels overlap. */
 const MEETING_LABEL_PRIORITY = 2;
 const ROUTE_LABEL_PRIORITY = 1;
@@ -141,36 +159,39 @@ export function buildLayers({ run, result, stepOf, finished, reveal, endLabel, p
       id: "roads",
       data: run.roads,
       _pathType: "open",
-      getColor: [90, 110, 140, 40],
       getWidth: 1,
       widthUnits: "pixels",
       widthMinPixels: 1,
+      opacity: roadsOpacity(finished, reveal),
+      visible: roadsOpacity(finished, reveal) > 0,
     }),
   ];
 
   // All trees under all frontiers, so no friend's search buries another's frontier.
-  for (const f of run.friends) {
+  // Additive blend plus a sideways offset: a later friend brightens the overlap instead of painting over it.
+  const treeOffsets = friendOffsets(run.friends.length);
+  run.friends.forEach((f, index) => {
     layers.push(
       new PathLayer({
         id: `tree-${f.friendId}`,
         data: f.tree,
         _pathType: "open",
-        getColor: [...f.color, 255],
         getWidth: 1.5,
         widthUnits: "pixels",
-        extensions: [filter1],
+        parameters: ADDITIVE,
+        extensions: [filter1, pathOffset],
+        getOffset: treeOffsets[index] ?? 0,
         filterRange: treeFilterRange(stepOf(f.friendId)),
         opacity: treeOpacity(finished, reveal),
         visible: treeOpacity(finished, reveal) > 0,
       }),
     );
-  }
+  });
   for (const f of run.friends) {
     layers.push(
       new ScatterplotLayer({
         id: `frontier-${f.friendId}`,
         data: f.frontier,
-        getFillColor: [...f.light, 220],
         getRadius: 2.5,
         radiusUnits: "pixels",
         parameters: ADDITIVE,
@@ -244,13 +265,16 @@ interface DrawnRoute {
   friendId: string;
   color: RGB;
   path: LonLat[];
+  offset: number;
 }
 
 function routeLayers(result: SolveOk, reveal: number): Layer[] {
-  const drawn: DrawnRoute[] = result.friends.map((f: FriendResult) => ({
+  const offsets = friendOffsets(result.friends.length);
+  const drawn: DrawnRoute[] = result.friends.map((f: FriendResult, index) => ({
     friendId: f.friend_id,
     color: lighten(f.color, 0),
     path: trimPath(f.path, reveal),
+    offset: offsets[index] ?? 0,
   }));
   const common = {
     data: drawn,
@@ -273,6 +297,9 @@ function routeLayers(result: SolveOk, reveal: number): Layer[] {
       id: "route-core",
       getColor: (d) => [...d.color, 255],
       getWidth: 4,
+      extensions: [pathOffset],
+      // PathStyleExtension reads getOffset; PathLayer's props type does not list it.
+      ...({ getOffset: (d: DrawnRoute) => d.offset } as object),
     }),
   ];
 }

@@ -2,6 +2,9 @@ import { Search } from "lucide-react";
 import FriendStats from "../components/FriendStats";
 import FriendList from "../components/FriendList";
 import PlaybackControls from "../components/PlaybackControls";
+import Pseudocode from "../components/Pseudocode";
+import SearchLegend from "../components/SearchLegend";
+import { sameSearchNote } from "../components/teaching";
 import PlaceSearch from "../components/PlaceSearch";
 import ResultPanel, { MeetingDetails } from "../components/ResultPanel";
 import RoutePanel, { RouteDetails, RouteResult } from "../components/RoutePanel";
@@ -95,24 +98,50 @@ export function ResultBlock({ model, attachRef = true }: { model: ChromeModel; a
 }
 
 export function AlgoBlock({ model }: { model: ChromeModel }) {
-  if (!model.run || !model.shownResult) return null;
+  const run = model.run;
+  const shown = model.shownResult;
+  if (!run || !shown) return null;
+  const sameCount = sameSearchNote(
+    model.mode,
+    shown.friends.map((friend) => run.player.settledCount(friend.friend_id)),
+  );
   return (
     <details className="algo-details">
       <summary>演算法細節</summary>
-      <FriendStats player={model.run.player} result={model.shownResult} />
+      <FriendStats player={run.player} result={shown} />
+      {sameCount && <p className="hint">{sameCount}</p>}
+      <Pseudocode progress={run.player.progress} status={run.player.status} />
       {model.finished &&
         (model.isRoute ? (
           model.routeResult && <RouteDetails result={model.routeResult} />
         ) : (
-          <MeetingDetails result={model.shownResult} />
+          <MeetingDetails result={shown} />
         ))}
     </details>
   );
 }
 
+function SearchStatus({ model }: { model: ChromeModel }) {
+  if (!model.waitMessage) return null;
+  return (
+    <p className="hint" role="status">
+      {model.waitMessage}
+    </p>
+  );
+}
+
 export function PlaybackBlock({ model }: { model: ChromeModel }) {
   if (!model.run || !model.shownResult) return null;
-  return <PlaybackControls player={model.run.player} onSkipToEnd={model.onSkipToEnd} />;
+  return (
+    <>
+      <SearchLegend />
+      <PlaybackControls
+        player={model.run.player}
+        onSkipToEnd={model.onSkipToEnd}
+        drawingRoutes={model.drawingRoutes}
+      />
+    </>
+  );
 }
 
 function UndoToast({ model }: { model: ChromeModel }) {
@@ -161,6 +190,7 @@ function MeetingBody({ model }: { model: ChromeModel }) {
         solving={model.solving}
         onSolve={model.onSolve}
       />
+      <SearchStatus model={model} />
     </>
   );
 }
@@ -215,6 +245,7 @@ function FixedBody({ model }: { model: ChromeModel }) {
           {model.solving ? "計算中…" : "開始計算"}
         </button>
       </div>
+      <SearchStatus model={model} />
     </>
   );
 }
@@ -234,6 +265,7 @@ function RouteBody({ model }: { model: ChromeModel }) {
         onRoute={model.onRoute}
         warnings={model.warnings}
       />
+      <SearchStatus model={model} />
       <SummaryLine model={model} />
     </>
   );

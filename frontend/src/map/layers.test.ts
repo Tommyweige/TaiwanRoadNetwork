@@ -275,6 +275,77 @@ describe("buildLayers labels", () => {
   });
 });
 
+describe("overlapping searches", () => {
+  it("adds settled roads and shifts each friend to a different side of the street", () => {
+    const all = layers(false);
+    const trees = all.filter((layer) => layer.id.startsWith("tree-"));
+    expect(trees.map((layer) => (layer.props as { getOffset?: number }).getOffset)).toEqual([-0.5, 0.5]);
+    for (const tree of trees) {
+      expect(tree.props.parameters).toMatchObject({
+        blendColorSrcFactor: "src-alpha",
+        blendColorDstFactor: "one",
+      });
+    }
+  });
+
+  it("shifts the route cores the same way", () => {
+    expect(mapData<number>(layers(true, 1), "route-core", "getOffset")).toEqual([-0.5, 0.5]);
+  });
+
+  it("hides the analysis roads once the routes are fully drawn", () => {
+    expect(props(layers(false), "roads").visible).toBe(true);
+    expect(props(layers(true, 0), "roads").visible).toBe(true);
+    expect(props(layers(true, 1), "roads").visible).toBe(false);
+    expect(props(layers(true, 1), "roads").opacity).toBe(0);
+  });
+
+  it("fades road colour toward the analysis boundary and keeps the centre", () => {
+    const wide: Roads = {
+      nodeLon: Float64Array.from([0, 0.4, 5, 5.1]),
+      nodeLat: Float64Array.from([5, 5, 5, 5]),
+      edgeFrom: Int32Array.from([0, 2]),
+      edgeTo: Int32Array.from([1, 3]),
+      coordOffsets: Uint32Array.from([0, 2, 4]),
+      coords: Float64Array.from([0, 5, 0.4, 5, 5, 5, 5.1, 5]),
+    };
+    const prepared = prepareRun(wide, [], [0, 0, 10, 10]);
+    const colors = prepared.roads.attributes.getColor?.value as Uint8Array;
+    expect(colors[3]).toBeLessThan(8);
+    expect(colors[11]).toBe(40);
+  });
+
+  it("fades a visited road that runs into the clip and keeps one in the centre solid", () => {
+    const wide: Roads = {
+      nodeLon: Float64Array.from([0, 0.4, 5, 5.1]),
+      nodeLat: Float64Array.from([5, 5, 5, 5]),
+      edgeFrom: Int32Array.from([0, 2]),
+      edgeTo: Int32Array.from([1, 3]),
+      coordOffsets: Uint32Array.from([0, 2, 4]),
+      coords: Float64Array.from([0, 5, 0.4, 5, 5, 5, 5.1, 5]),
+    };
+    const prepared = prepareRun(
+      wide,
+      [
+        {
+          friendId: "a",
+          color: "#ff00aa",
+          stepCount: 3,
+          settleNode: Int32Array.from([0, 1, 2]),
+          settleStep: Int32Array.from([1, 2, 3]),
+          settleDist: Float64Array.from([0, 1, 2]),
+          settlePredEdge: Int32Array.from([-1, 0, 1]),
+          discoverNode: Int32Array.from([0]),
+          discoverStep: Int32Array.from([0]),
+        },
+      ],
+      [0, 0, 10, 10],
+    );
+    const tree = prepared.friends[0]?.tree.attributes.getColor?.value as Uint8Array;
+    expect(tree[3]).toBeLessThan(40);
+    expect(tree[11]).toBe(255);
+  });
+});
+
 describe("additive blending", () => {
   // With source factor ONE, alpha and layer opacity are ignored: hidden or translucent glows still add full colour.
   it("weights every additive layer by source alpha so opacity is respected", () => {

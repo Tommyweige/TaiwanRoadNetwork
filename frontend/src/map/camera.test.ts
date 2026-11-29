@@ -199,6 +199,27 @@ describe("planCamera", () => {
     });
   });
 
+  it("frames every point when a search starts, even after the user has panned", () => {
+    const two: CameraView = {
+      points: [
+        [121, 25],
+        [121.4, 25.2],
+      ],
+      zoom: 8,
+    };
+    const fit: CameraMove = {
+      kind: "fit",
+      bounds: [121, 25, 121.4, 25.2],
+      maxZoom: 15,
+      extraTop: 0,
+      duration: 800,
+    };
+    expect(planCamera(occupied, { type: "compute-started" }, two)).toEqual({
+      move: fit,
+      memory: { userMoved: false, last: fit },
+    });
+  });
+
   it("records that the user moved the map and does not move the camera", () => {
     const memory: CameraMemory = { userMoved: false, last: remembered };
     expect(planCamera(memory, { type: "user-moved-map" }, view)).toEqual({
@@ -251,6 +272,7 @@ describe("planCamera", () => {
       { type: "point-added", source: "map" },
       { type: "point-added", source: "drag" },
       { type: "tab-switched" },
+      { type: "compute-started" },
       { type: "viewport-resized" },
       { type: "user-moved-map" },
     ];
