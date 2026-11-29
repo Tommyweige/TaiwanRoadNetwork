@@ -12,9 +12,15 @@ interface Props {
   onSolve: () => void;
 }
 
+/** Visible names for the two meeting goals. The values sent to the solver stay min_sum and minimax. */
+export const OBJECTIVE_LABEL: Record<Objective, string> = {
+  min_sum: "大家加起來最近",
+  minimax: "不要有人特別遠",
+};
+
 const OBJECTIVES: { value: Objective; label: string }[] = [
-  { value: "min_sum", label: "總距離最短" },
-  { value: "minimax", label: "最遠那位最短" },
+  { value: "min_sum", label: OBJECTIVE_LABEL.min_sum },
+  { value: "minimax", label: OBJECTIVE_LABEL.minimax },
 ];
 
 export default function SolveControls(p: Props) {
