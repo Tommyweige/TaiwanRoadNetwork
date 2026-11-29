@@ -295,7 +295,7 @@ describe("map capsule", () => {
     Reflect.deleteProperty(window, "matchMedia");
   });
 
-  it("labels the selected point with its coordinates and district, and opens Google Maps there", () => {
+  it("labels the selected point with 縣市 and 區, a Google Maps pin, and opens Google Maps there", () => {
     render(
       <MapView
         markers={[]}
@@ -303,7 +303,7 @@ describe("map capsule", () => {
         onMapClick={() => {}}
         onMoveMarker={() => {}}
         pointLabel={{
-          text: "25.04000, 121.55000 · 臺北市 信義區",
+          text: "臺北市 信義區",
           href: "https://www.google.com/maps/search/?api=1&query=25.04,121.55",
           lon: 121.55,
           lat: 25.04,
@@ -311,9 +311,9 @@ describe("map capsule", () => {
       />,
     );
 
-    const link = screen.getByRole("link", { name: /25\.04000, 121\.55000/ });
-    expect(link.textContent).toContain("臺北市");
-    expect(link.textContent).toContain("信義區");
+    const link = screen.getByRole("link", { name: "臺北市 信義區，Google 地圖" });
+    expect(link.textContent).toBe("臺北市 信義區");
+    expect(link.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
     expect(link.getAttribute("href")).toBe("https://www.google.com/maps/search/?api=1&query=25.04,121.55");
     expect(link.getAttribute("target")).toBe("_blank");
   });

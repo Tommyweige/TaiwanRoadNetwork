@@ -11,10 +11,11 @@
   inset: 0;
 }
 
-/* Loading chip, centred near the top.
-   z-index 5: above the canvas, below the panel (z 10) and sheet (z 20). */
+/* Place chip on the selected point. The pin is the Google Maps affordance. */
 .map-point-label {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   max-width: 280px;
   padding: 6px 10px;
   border: 1px solid rgba(255, 255, 255, 0.22);
@@ -23,10 +24,19 @@
   color: #f2f2f7;
   font-size: 13px;
   line-height: 1.35;
-  text-align: center;
+  text-align: start;
   text-decoration: none;
   white-space: normal;
+  cursor: pointer;
 }
+.map-point-label svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+/* Loading chip, centred near the top.
+   z-index 5: above the canvas, below the panel (z 10) and sheet (z 20). */
 
 .map-loading {
   position: absolute;
