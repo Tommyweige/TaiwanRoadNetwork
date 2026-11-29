@@ -29,6 +29,7 @@ const mapState = vi.hoisted(() => ({
     camera?: { event: "search-pick" | "tab-switched"; seq: number } | null;
     fitPadding?: { top: number; right: number; bottom: number; left: number };
     layersHost?: HTMLElement | null;
+    metroRoutes?: { name: string; color: string }[];
   },
 }));
 
@@ -41,6 +42,7 @@ const fakeApi = vi.hoisted(() => ({
   geocode: vi.fn(),
   suggest: vi.fn(),
   snapCheck: vi.fn(),
+  metroRoutes: vi.fn(),
 }));
 
 vi.mock("./map/MapView", () => ({
@@ -266,11 +268,22 @@ describe("App", () => {
     fakeApi.geocode.mockResolvedValue([]);
     fakeApi.suggest.mockResolvedValue([]);
     fakeApi.snapCheck.mockImplementation((points: SnapCheckPoint[]) => Promise.resolve(okSnap(points)));
+    fakeApi.metroRoutes.mockResolvedValue([]);
   });
 
   afterEach(() => {
     cleanup();
     vi.useRealTimers();
+  });
+
+  it("gives the map the 捷運 routes", async () => {
+    fakeApi.metroRoutes.mockResolvedValue([
+      { id: "TRTC-BR", system: "臺北捷運", line_id: "BR", name: "文湖線", color: "#b57a25", paths: [] },
+    ]);
+    render(<App />);
+    await waitFor(() =>
+      expect(mapState.props?.metroRoutes).toEqual([expect.objectContaining({ name: "文湖線", color: "#b57a25" })]),
+    );
   });
 
   it("puts the result card above the friend list", async () => {

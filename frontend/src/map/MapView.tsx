@@ -8,7 +8,7 @@ import { createPortal } from "react-dom";
 import type { Player } from "../animation/player";
 import type { Friend } from "../components/friends";
 import { formatMeters } from "../components/format";
-import type { NearbyPlace, SolveOk, ViewBox } from "../types/api";
+import type { MetroRoute, NearbyPlace, SolveOk, ViewBox } from "../types/api";
 import {
   INITIAL_CAMERA_MEMORY,
   boundsOf,
@@ -30,6 +30,7 @@ import {
   type BaseGroup,
   type BaseLayerChoice,
 } from "./baseLayers";
+import { metroBeforeId, metroGeoJSON, metroLayerSpec, METRO_SOURCE_ID } from "./metro";
 import "./mapLayers.css";
 import { BASE_STYLE_URL, TAIWAN_CENTER, TAIWAN_ZOOM } from "./style";
 
@@ -63,6 +64,8 @@ interface Props {
   viewboxRef?: MutableRefObject<(() => ViewBox | null) | null>;
   /** Reasons a marker cannot be used, keyed by friend id. */
   markerWarnings?: Record<string, string>;
+  /** 捷運 routes. Empty until they load; the layer toggle still shows. */
+  metroRoutes?: MetroRoute[];
   /**
    * When set, the layers button and its menu render into this element.
    * Otherwise they sit inline in the map capsule.
@@ -170,6 +173,19 @@ function applyChoice(map: maplibregl.Map, choice: BaseLayerChoice): void {
   }
 }
 
+/** Add or refresh the 捷運 lines. Visibility of an existing layer is applyChoice's job. */
+function syncMetro(map: maplibregl.Map, choice: BaseLayerChoice, routes: MetroRoute[]): void {
+  const data = metroGeoJSON(routes);
+  const source = map.getSource(METRO_SOURCE_ID);
+  if (source?.type === "geojson") {
+    (source as maplibregl.GeoJSONSource).setData(data);
+    return;
+  }
+  if (data.features.length === 0) return;
+  map.addSource(METRO_SOURCE_ID, { type: "geojson", data });
+  map.addLayer(metroLayerSpec(choice.metro ? "visible" : "none"), metroBeforeId(map.getStyle().layers));
+}
+
 function placeText(p: NearbyPlace): string {
   return `${p.name}（${p.category}，${formatMeters(p.distance_m)}）`;
 }
@@ -189,6 +205,7 @@ export default function MapView({
   viewboxRef,
   markerWarnings,
   layersHost = null,
+  metroRoutes = [],
 }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -230,6 +247,8 @@ export default function MapView({
   const attribBodyRef = useRef<HTMLDivElement>(null);
   const choiceRef = useRef(choice);
   choiceRef.current = choice;
+  const metroRef = useRef(metroRoutes);
+  metroRef.current = metroRoutes;
   /** Set once the style's layers exist. Not isStyleLoaded(): that stays false while tiles load, which would drop toggles. */
   const styleReadyRef = useRef(false);
 
@@ -249,6 +268,7 @@ export default function MapView({
       styleReadyRef.current = true;
       applyLocalNames(map);
       applyChoice(map, choiceRef.current);
+      syncMetro(map, choiceRef.current, metroRef.current);
     });
     map.on("load", () => {
       if (alive) setMapLoaded(true);
@@ -413,8 +433,17 @@ export default function MapView({
   useEffect(() => {
     saveChoice(choice);
     const map = mapRef.current;
-    if (map && styleReadyRef.current) applyChoice(map, choice);
+    if (map && styleReadyRef.current) {
+      applyChoice(map, choice);
+      syncMetro(map, choice, metroRef.current);
+    }
   }, [choice]);
+
+  // Routes often arrive after the style. Draw them without waiting for another toggle.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (map && styleReadyRef.current) syncMetro(map, choiceRef.current, metroRoutes);
+  }, [metroRoutes]);
 
   useEffect(() => {
     markersRef.current?.setMoveHandler(onMoveMarker);

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { GeocodeResult, SnapCheckPoint, SnapCheckResult } from "../types/api";
+import type { GeocodeResult, MetroRoute, SnapCheckPoint, SnapCheckResult } from "../types/api";
 import { geocodeUrl, httpApi, suggestUrl } from "./client";
 import { ApiError } from "./errors";
 
@@ -126,6 +126,32 @@ describe("httpApi.geocode", () => {
     );
     expect(err).toBeInstanceOf(ApiError);
     expect((err as ApiError).message).toBe("道路資料尚未載入");
+  });
+});
+
+describe("httpApi.metroRoutes", () => {
+  const route: MetroRoute = {
+    id: "TRTC-BR",
+    system: "臺北捷運",
+    line_id: "BR",
+    name: "文湖線",
+    color: "#b57a25",
+    paths: [
+      [
+        [121.56, 25.03],
+        [121.57, 25.04],
+      ],
+    ],
+  };
+
+  it("GETs the metro routes and returns the routes array", async () => {
+    const fetchMock = stubFetch({ routes: [route] });
+    await expect(httpApi.metroRoutes()).resolves.toEqual([route]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe("/api/metro/routes");
+    expect(init?.method ?? "GET").toBe("GET");
+    expect(init?.body).toBeUndefined();
   });
 });
 

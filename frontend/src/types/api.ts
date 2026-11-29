@@ -203,3 +203,17 @@ export interface GraphStatus {
   node_count: number;
   edge_count: number;
 }
+
+/** One 捷運 line. `color` is that line's official color. `paths` are [lon, lat] linestrings. */
+export interface MetroRoute {
+  id: string;
+  system: string;
+  line_id: string;
+  name: string;
+  color: string;
+  paths: [number, number][][];
+}
+
+export interface MetroRoutesResponse {
+  routes: MetroRoute[];
+}

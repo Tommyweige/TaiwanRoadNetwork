@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Friend } from "../components/friends";
+import type { MetroRoute } from "../types/api";
 import MapView from "./MapView";
 
 const cameraCalls = vi.hoisted(() => ({
@@ -12,6 +13,13 @@ const cameraCalls = vi.hoisted(() => ({
   flyTo: [] as { duration?: number }[],
   zoomIn: [] as { duration?: number }[],
   zoomOut: [] as { duration?: number }[],
+}));
+
+const mapCalls = vi.hoisted(() => ({
+  handlers: {} as Record<string, Array<() => void>>,
+  added: [] as { id: string; beforeId?: string; layout?: { visibility?: string }; paint?: { "line-color"?: unknown } }[],
+  sources: {} as Record<string, { type: string; data: unknown }>,
+  layout: [] as { id: string; name: string; value: unknown }[],
 }));
 
 vi.mock("@deck.gl/maplibre", () => ({
@@ -33,7 +41,8 @@ vi.mock("./maplibreSetup", () => {
     constructor(options: { container: HTMLElement }) {
       this.container = options.container;
     }
-    on() {
+    on(event: string, cb: () => void) {
+      (mapCalls.handlers[event] ??= []).push(cb);
       return this;
     }
     off() {
@@ -66,9 +75,34 @@ vi.mock("./maplibreSetup", () => {
       };
     }
     getStyle() {
-      return { layers: [] };
+      return {
+        layers: [
+          { id: "background", type: "background" },
+          { id: "railway_dashline", type: "line" },
+          { id: "highway_name_other", type: "symbol", layout: { "text-field": "{name}" } },
+          ...mapCalls.added.map((layer) => ({ id: layer.id, type: "line" })),
+        ],
+      };
     }
-    setLayoutProperty() {}
+    getSource(id: string) {
+      const source = mapCalls.sources[id];
+      if (!source) return undefined;
+      return {
+        type: source.type,
+        setData(data: unknown) {
+          source.data = data;
+        },
+      };
+    }
+    addSource(id: string, source: { type: string; data: unknown }) {
+      mapCalls.sources[id] = source;
+    }
+    addLayer(layer: (typeof mapCalls.added)[number], beforeId?: string) {
+      mapCalls.added.push({ ...layer, beforeId });
+    }
+    setLayoutProperty(id: string, name: string, value: unknown) {
+      mapCalls.layout.push({ id, name, value });
+    }
     project(point: [number, number]) {
       return { x: point[0], y: point[1] };
     }
@@ -210,6 +244,11 @@ function reducedMotion(reduced: boolean) {
 
 describe("map capsule", () => {
   beforeEach(() => {
+    localStorage.clear();
+    mapCalls.handlers = {};
+    mapCalls.added.length = 0;
+    mapCalls.layout.length = 0;
+    for (const key of Object.keys(mapCalls.sources)) delete mapCalls.sources[key];
     cameraCalls.easeTo.length = 0;
     cameraCalls.fitBounds.length = 0;
     cameraCalls.flyTo.length = 0;
@@ -300,5 +339,67 @@ describe("map capsule", () => {
     expect(cameraCalls.fitBounds.map((call) => call.duration)).toEqual([800, 600]);
     expect(cameraCalls.zoomIn.map((call) => call.duration)).toEqual([500]);
     expect(cameraCalls.zoomOut.map((call) => call.duration)).toEqual([500]);
+  });
+});
+
+const wenhu: MetroRoute = {
+  id: "TRTC-BR",
+  system: "臺北捷運",
+  line_id: "BR",
+  name: "文湖線",
+  color: "#b57a25",
+  paths: [
+    [
+      [121.56, 25.03],
+      [121.57, 25.04],
+    ],
+  ],
+};
+
+function fireStyleLoad(): void {
+  const handlers = mapCalls.handlers["style.load"] ?? [];
+  handlers[handlers.length - 1]?.();
+}
+
+describe("捷運 layer", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    mapCalls.handlers = {};
+    mapCalls.added.length = 0;
+    mapCalls.layout.length = 0;
+    for (const key of Object.keys(mapCalls.sources)) delete mapCalls.sources[key];
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("draws each line in its official color under the labels, and the 捷運 checkbox shows and hides it", async () => {
+    const user = userEvent.setup();
+    render(<MapView markers={[]} run={null} onMapClick={() => {}} onMoveMarker={() => {}} metroRoutes={[wenhu]} />);
+    fireStyleLoad();
+
+    const layer = mapCalls.added.find((item) => item.id === "metro-routes");
+    expect(layer?.beforeId).toBe("highway_name_other");
+    expect(layer?.layout?.visibility).toBe("none");
+    expect(layer?.paint?.["line-color"]).toEqual(["to-color", ["get", "color"]]);
+    const drawn = mapCalls.sources["metro-routes"]?.data as { features: { properties: { color: string; name: string } }[] };
+    expect(drawn.features[0]?.properties).toMatchObject({ color: "#b57a25", name: "文湖線" });
+
+    await user.click(screen.getByRole("button", { name: "地圖圖層" }));
+    const toggle = screen.getByRole("checkbox", { name: "捷運" });
+    expect(toggle).toHaveProperty("checked", false);
+    await user.click(toggle);
+    expect(toggle).toHaveProperty("checked", true);
+    expect(mapCalls.layout.filter((call) => call.id === "metro-routes").at(-1)).toMatchObject({
+      name: "visibility",
+      value: "visible",
+    });
+    await user.click(toggle);
+    expect(toggle).toHaveProperty("checked", false);
+    expect(mapCalls.layout.filter((call) => call.id === "metro-routes").at(-1)).toMatchObject({
+      name: "visibility",
+      value: "none",
+    });
   });
 });

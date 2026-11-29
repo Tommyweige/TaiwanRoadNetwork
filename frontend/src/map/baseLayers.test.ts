@@ -61,6 +61,7 @@ describe("groupOf", () => {
     ["road_oneway_opposite", "roadNames"],
     ["railway", "rail"],
     ["railway_transit_dashline", "rail"],
+    ["metro-routes", "metro"],
     ["building", "buildings"],
     ["boundary_state", "boundaries"],
     ["boundary_country_z0-4", "boundaries"],
@@ -82,6 +83,7 @@ describe("BASE_GROUPS / DEFAULT_CHOICE", () => {
       { key: "green", label: "山林綠地", defaultOn: false },
       { key: "roadNames", label: "道路名稱", defaultOn: true },
       { key: "rail", label: "鐵路", defaultOn: false },
+      { key: "metro", label: "捷運", defaultOn: false },
       { key: "buildings", label: "建築", defaultOn: false },
       { key: "boundaries", label: "行政界線", defaultOn: false },
     ]);
@@ -96,6 +98,7 @@ describe("BASE_GROUPS / DEFAULT_CHOICE", () => {
       green: false,
       roadNames: true,
       rail: false,
+      metro: false,
       buildings: false,
       boundaries: false,
     });
@@ -104,7 +107,7 @@ describe("BASE_GROUPS / DEFAULT_CHOICE", () => {
 
 describe("layerVisibility", () => {
   it("follows the choice and keeps ungrouped layers visible", () => {
-    const ids = ["background", "water", "landuse_park", "highway_minor", "highway_name_other", "mystery"];
+    const ids = ["background", "water", "landuse_park", "highway_minor", "highway_name_other", "metro-routes", "mystery"];
     const choice: BaseLayerChoice = { ...DEFAULT_CHOICE, water: false, green: true, roadNames: false };
     expect(layerVisibility(ids, choice)).toEqual({
       background: "visible",
@@ -112,8 +115,10 @@ describe("layerVisibility", () => {
       landuse_park: "visible",
       highway_minor: "visible",
       highway_name_other: "none",
+      "metro-routes": "none",
       mystery: "visible",
     });
+    expect(layerVisibility(["metro-routes"], { ...choice, metro: true })["metro-routes"]).toBe("visible");
   });
 });
 

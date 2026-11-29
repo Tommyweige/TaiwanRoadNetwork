@@ -40,7 +40,7 @@ import { prepareRun } from "./map/layers";
 import MapView, { type CameraRequest, type MapRun } from "./map/MapView";
 import { scrollBehavior } from "./map/motion";
 import { meetingTitle } from "./map/routeGeometry";
-import type { GraphStatus, Objective, RouteOk, SnapCheckResult, SolveOk, ViewBox } from "./types/api";
+import type { GraphStatus, MetroRoute, Objective, RouteOk, SnapCheckResult, SolveOk, ViewBox } from "./types/api";
 import "./styles.css";
 
 function objectiveLabel(objective: Objective): string {
@@ -78,6 +78,7 @@ export default function App() {
   /** Current animation length, read when a run's Player is created (after the fetches). */
   const durationMsRef = useRef(speedDurationMs(DEFAULT_SPEED));
   const [graph, setGraph] = useState<GraphStatus | "unreachable" | null>(null);
+  const [metroRoutes, setMetroRoutes] = useState<MetroRoute[]>([]);
   /** Monotonic id of each run. A tab stores the one it is waiting on. */
   const counter = useRef(0);
   /** Monotonic id of each placement check, separate from the run counter. */
@@ -112,6 +113,21 @@ export default function App() {
       .then((api) => api.graphStatus())
       .then(setGraph)
       .catch(() => setGraph("unreachable"));
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    getApi()
+      .then((api) => api.metroRoutes())
+      .then((routes) => {
+        if (alive) setMetroRoutes(routes);
+      })
+      .catch(() => {
+        if (alive) setMetroRoutes([]);
+      });
+    return () => {
+      alive = false;
+    };
   }, []);
 
   const onMode = (m: Mode) => {
@@ -521,6 +537,7 @@ export default function App() {
         camera={camera}
         viewboxRef={viewboxRef}
         markerWarnings={warnings}
+        metroRoutes={metroRoutes}
         pending={active.pending}
         pendingLabel={pendingLabel}
         onConfirmPending={() => dispatch({ type: "confirmPending" })}
