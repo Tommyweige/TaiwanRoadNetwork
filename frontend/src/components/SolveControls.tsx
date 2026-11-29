@@ -14,8 +14,8 @@ interface Props {
 
 /** Visible names for the two meeting goals. The values sent to the solver stay min_sum and minimax. */
 export const OBJECTIVE_LABEL: Record<Objective, string> = {
-  min_sum: "大家加起來最近",
-  minimax: "不要有人特別遠",
+  min_sum: "大家都近",
+  minimax: "沒人太遠",
 };
 
 const OBJECTIVES: { value: Objective; label: string }[] = [

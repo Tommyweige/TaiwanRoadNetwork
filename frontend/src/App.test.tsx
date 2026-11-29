@@ -332,12 +332,14 @@ describe("App", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    const sum = screen.getByRole("radio", { name: "大家加起來最近" });
-    const farthest = screen.getByRole("radio", { name: "不要有人特別遠" });
+    const sum = screen.getByRole("radio", { name: "大家都近" });
+    const farthest = screen.getByRole("radio", { name: "沒人太遠" });
     expect(sum.getAttribute("aria-checked")).toBe("true");
     expect(farthest.getAttribute("aria-checked")).toBe("false");
     expect(screen.queryByRole("radio", { name: "總距離最短" })).toBeNull();
     expect(screen.queryByRole("radio", { name: "最遠那位最短" })).toBeNull();
+    expect(screen.queryByRole("radio", { name: "大家加起來最近" })).toBeNull();
+    expect(screen.queryByRole("radio", { name: "不要有人特別遠" })).toBeNull();
 
     await finishMeeting(user);
     expect((fakeApi.solve.mock.calls[0]![0] as SolveRequest).objective).toBe("min_sum");
@@ -349,7 +351,7 @@ describe("App", () => {
     expect(farthest.getAttribute("aria-checked")).toBe("true");
 
     await user.click(await screen.findByRole("button", { name: "看結果" }));
-    expect(await screen.findByText("改用「大家加起來最近」時：總距離 1.00 公里，最遠那位 0.80 公里")).toBeTruthy();
+    expect(await screen.findByText("改用「大家都近」時：總距離 1.00 公里，最遠那位 0.80 公里")).toBeTruthy();
   });
 
   it("scrolls to the result every time 看結果 is pressed", async () => {
