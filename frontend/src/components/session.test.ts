@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { meetingCheckPoints, toChecks, type Checks } from "./checks";
 import { DESTINATION_ID } from "./destination";
 import { SOURCE_ID, TARGET_ID } from "./route";
-import { initialSession, sessionReducer, type Mode, type Session } from "./session";
+import type { Friend } from "./friends";
+import { ROOM_OWN_PIN_MESSAGE, initialSession, sessionReducer, type Mode, type Session } from "./session";
 import type { RouteOk, SnapCheckResult } from "../types/api";
 
 /** Stand-in for MapRun. The reducer never reads it. */
@@ -1444,5 +1445,88 @@ describe("search target placement", () => {
     expect(next.route.notice).toBeNull();
     expect(next.meeting).toBe(s.meeting);
     expect(next.fixed).toBe(s.fixed);
+  });
+});
+
+function roomFriend(id: string, slot: number, lng: number, lat: number, name?: string): Friend {
+  return { id, slot, name: name ?? `朋友${"ABCDEFGHIJ"[slot]}`, color: "#00E5FF", lng, lat };
+}
+
+describe("shared room", () => {
+  function entered(): { solo: Friend[]; session: Session<Run> } {
+    let s = initialSession<Run>();
+    s = sessionReducer(s, { type: "addFriend", lng: 121.5, lat: 25 });
+    s = sessionReducer(s, { type: "addFriend", lng: 121.6, lat: 25.1 });
+    const solo = s.meeting.friends;
+    const shared = [roomFriend("me", 0, 121.5, 25, "小明"), roomFriend("you", 1, 121.6, 25.1, "小華")];
+    s = sessionReducer(s, { type: "roomEntered", code: "0042", selfId: "me", friends: shared });
+    return { solo, session: s };
+  }
+
+  it("replaces the meeting friends and restores them after leaving", () => {
+    const { solo, session: s } = entered();
+    expect(s.room).toEqual({ code: "0042", selfId: "me", soloFriends: solo });
+    expect(s.meeting.friends.map((friend) => friend.name)).toEqual(["小明", "小華"]);
+    const left = sessionReducer(s, { type: "roomLeft" });
+    expect(left.room.selfId).toBeNull();
+    expect(left.room.soloFriends).toBeNull();
+    expect(left.meeting.friends).toEqual(solo);
+  });
+
+  it("moves, renames, and removes only your own friend", () => {
+    const { session: s } = entered();
+    expect(sessionReducer(s, { type: "moveFriend", id: "you", lng: 121.2, lat: 24.9 })).toBe(s);
+    const moved = sessionReducer(s, { type: "moveFriend", id: "me", lng: 121.2, lat: 24.9 });
+    expect(moved.meeting.friends[0]).toMatchObject({ lng: 121.2, lat: 24.9 });
+    expect(moved.meeting.friends[1]).toMatchObject({ id: "you", lng: 121.6, lat: 25.1 });
+
+    expect(sessionReducer(s, { type: "renameFriend", tab: "meeting", id: "you", name: "改掉" })).toBe(s);
+    expect(sessionReducer(s, { type: "renameFriend", tab: "meeting", id: "me", name: "阿明" }).meeting.friends[0]?.name).toBe(
+      "阿明",
+    );
+
+    expect(sessionReducer(s, { type: "removeFriend", tab: "meeting", id: "you" })).toBe(s);
+    expect(sessionReducer(s, { type: "removeFriend", tab: "meeting", id: "me" })).toBe(s);
+    const added = sessionReducer(s, { type: "addFriend", lng: 121.8, lat: 25.2, direct: true });
+    expect(added.meeting.friends).toHaveLength(2);
+    expect(added.meeting.notice).toBe(ROOM_OWN_PIN_MESSAGE);
+    expect(sessionReducer(added, { type: "addFriend", lng: 121.9, lat: 25.3, direct: true })).toBe(added);
+  });
+
+  it("keeps your pin when someone else moves, and marks a finished search stale", () => {
+    let { session: s } = entered();
+    s = settle(s, "meeting", 4, MEETING_RUN);
+    s = sessionReducer(s, { type: "moveFriend", id: "me", lng: 121.2, lat: 24.9 });
+    const incoming = [roomFriend("me", 0, 121.5, 25, "舊名字"), roomFriend("you", 1, 121.7, 25.2, "小華")];
+    const next = sessionReducer(s, { type: "roomFriends", friends: incoming });
+    expect(next.meeting.friends[0]).toMatchObject({ name: "小明", lng: 121.2, lat: 24.9 });
+    expect(next.meeting.friends[1]).toMatchObject({ lng: 121.7, lat: 25.2 });
+    expect(next.meeting.run).toBe(MEETING_RUN);
+    expect(next.meeting.stale).toBe(true);
+    expect(sessionReducer(next, { type: "roomFriends", friends: incoming })).toBe(next);
+  });
+
+  it("restores the single-player friends when your pin disappears", () => {
+    const { solo, session: s } = entered();
+    const left = sessionReducer(s, { type: "roomFriends", friends: [roomFriend("you", 1, 121.6, 25.1, "小華")] });
+    expect(left.room.selfId).toBeNull();
+    expect(left.meeting.friends).toEqual(solo);
+  });
+
+  it("leaves the single-player meeting flow alone when not in a room", () => {
+    const s = initialSession<Run>();
+    expect(sessionReducer(s, { type: "roomFriends", friends: [] })).toBe(s);
+    expect(sessionReducer(s, { type: "roomLeft" })).toBe(s);
+    const added = sessionReducer(s, { type: "addFriend", lng: 121.5, lat: 25 });
+    expect(added.meeting.friends).toHaveLength(1);
+    expect(added.meeting.notice).toBeNull();
+  });
+
+  it("still places a fixed destination while a meeting room is open", () => {
+    const { session: s } = entered();
+    const next = sessionReducer(s, { type: "fixedClick", lng: 121.7, lat: 25.2 });
+    expect(next.fixed.destination).toEqual({ lng: 121.7, lat: 25.2 });
+    expect(next.meeting.friends).toBe(s.meeting.friends);
+    expect(next.room).toBe(s.room);
   });
 });

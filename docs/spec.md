@@ -252,16 +252,17 @@ class ShortestPathAlgorithm:
 
 ## 12. 隱私與授權
 
-- 朋友位置只在本機處理，不上傳。
+- 沒有加入房間時，朋友位置只在這台電腦處理。
+- 加入房間後，位置只傳給你們自己啟動的房間程式（預設在同一台電腦的埠 8001），不上傳給這個專案的作者或任何雲端服務。房間沒有帳號，程式關掉後位置就消失。
 - 地圖顯示 `© OpenStreetMap contributors` 和 ODbL 授權連結（https://www.openstreetmap.org/copyright ）。
 - 圖磚照 OSM 圖磚使用政策，只隨畫面載入，不批次下載或離線預抓；圖磚和道路資料分開管理。
 
 ## 13. 目錄
 
 ```text
-backend/app/{main.py, api/, graph/, algorithms/, optimization/, places/, models/}
+backend/app/{main.py, rooms.py, graph/, algorithms/, optimization/, places/}
 backend/data/            # PBF 和快取，不進 git
-frontend/src/{components/, map/, animation/, api/, types/}
+frontend/src/{components/, map/, animation/, api/, rooms/, types/}
 tests/
 scripts/{download_osm_data.py, preprocess_osm.py}
 ```
