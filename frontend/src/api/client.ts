@@ -41,6 +41,9 @@ export interface Api {
   metroRoutes(): Promise<MetroRoute[]>;
 }
 
+const BINARY_TIMEOUT_MS = 60_000;
+const BINARY_ATTEMPTS = 3;
+
 async function send(url: string, init?: RequestInit): Promise<Response> {
   try {
     return await fetch(url, init);
@@ -57,17 +60,36 @@ async function request<T>(url: string, init?: RequestInit & { signal?: AbortSign
   return body as T;
 }
 
-/** Fetches an array bundle (`.bin`); error responses are still JSON. */
-async function requestBinary(url: string): Promise<ArrayBuffer> {
-  const res = await send(url);
-  if (!res.ok) {
-    const body: unknown = await res.json().catch(() => null);
-    throw new ApiError(httpErrorMessage(res.status, body));
-  }
+/** One attempt at an array bundle (`.bin`); error responses are still JSON. */
+async function fetchBinaryOnce(url: string): Promise<ArrayBuffer> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), BINARY_TIMEOUT_MS);
   try {
-    return await res.arrayBuffer();
-  } catch {
-    throw new ApiError(NETWORK_MESSAGE);
+    const res = await send(url, { signal: controller.signal });
+    if (!res.ok) {
+      const body: unknown = await res.json().catch(() => null);
+      throw new ApiError(httpErrorMessage(res.status, body));
+    }
+    try {
+      return await res.arrayBuffer();
+    } catch {
+      throw new ApiError(NETWORK_MESSAGE);
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Fetches a bundle, retrying a dropped or timed-out download (the files are large and immutable). */
+async function requestBinary(url: string): Promise<ArrayBuffer> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fetchBinaryOnce(url);
+    } catch (e) {
+      const retryable = e instanceof ApiError && e.message === NETWORK_MESSAGE;
+      if (!retryable || attempt >= BINARY_ATTEMPTS) throw e;
+      await new Promise((r) => setTimeout(r, 500 * attempt));
+    }
   }
 }
 

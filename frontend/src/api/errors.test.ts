@@ -27,7 +27,7 @@ describe("runErrorMessage", () => {
   });
 
   it("has the fixed Chinese text", () => {
-    expect(UNEXPECTED_MESSAGE).toBe("資料讀取失敗，請重新整理頁面後再試一次");
+    expect(UNEXPECTED_MESSAGE).toBe("現在連不上，請稍等一下再按一次");
   });
 });
 
@@ -54,7 +54,7 @@ describe("httpErrorMessage", () => {
   });
 
   it("has the Chinese network message", () => {
-    expect(NETWORK_MESSAGE).toBe("無法連線到後端，請確認後端已啟動");
+    expect(NETWORK_MESSAGE).toBe("現在連不上，請稍等一下再按一次");
   });
 });
 

@@ -49,8 +49,8 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="台灣道路網路演算法遊樂場", lifespan=lifespan)
 # Level 6 instead of the default 9: on the whole-Taiwan roads payload it is ~4x faster
-# for <1% larger output. Array bundles (application/octet-stream) are never gzipped:
-# compressing the whole-Taiwan payload costs far more time than it saves.
+# for <1% larger output. Array bundles (application/octet-stream) skip the middleware: the
+# .bin routes serve a once-per-run cached gzip instead.
 app.add_middleware(
     GZipMiddleware,
     minimum_size=1000,
@@ -502,18 +502,31 @@ def run_playback(run_id: str, service: Service) -> JSONResponse:
         raise _not_found(exc) from None
 
 
+def _bundle_response(service, request: Request, run_id: str, name: str) -> Response:
+    """The bundle, gzipped (cached once per run) for clients that accept it: the files are
+    tens of MB raw, and a slow link dropping that download showed up as 無法連線."""
+    if "gzip" in request.headers.get("accept-encoding", "").lower():
+        return Response(
+            content=service.gzipped_bundle(run_id, name),
+            media_type=BUNDLE_MEDIA_TYPE,
+            headers={"Content-Encoding": "gzip", "Vary": "Accept-Encoding"},
+        )
+    build = service.roads_bundle if name == "roads.bin" else service.playback_bundle
+    return Response(content=build(run_id), media_type=BUNDLE_MEDIA_TYPE, headers={"Vary": "Accept-Encoding"})
+
+
 @app.get("/api/runs/{run_id}/roads.bin")
-def run_roads_bin(run_id: str, service: Service) -> Response:
+def run_roads_bin(run_id: str, service: Service, request: Request) -> Response:
     try:
-        return Response(content=service.roads_bundle(run_id), media_type=BUNDLE_MEDIA_TYPE)
+        return _bundle_response(service, request, run_id, "roads.bin")
     except RunNotFoundError as exc:
         raise _not_found(exc) from None
 
 
 @app.get("/api/runs/{run_id}/playback.bin")
-def run_playback_bin(run_id: str, service: Service) -> Response:
+def run_playback_bin(run_id: str, service: Service, request: Request) -> Response:
     try:
-        return Response(content=service.playback_bundle(run_id), media_type=BUNDLE_MEDIA_TYPE)
+        return _bundle_response(service, request, run_id, "playback.bin")
     except RunNotFoundError as exc:
         raise _not_found(exc) from None
 
