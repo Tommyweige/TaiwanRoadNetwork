@@ -1,4 +1,5 @@
-/* Floating desktop chrome. Glass is only these two surfaces. */
+/* Floating desktop chrome. The toolbar and the inspector are glass.
+   The suggestion list is a separate sheet so it can blur the map on its own. */
 
 .chrome-toolbar,
 .chrome-inspector {
@@ -40,6 +41,38 @@
   gap: 8px;
   padding: 8px;
   border-radius: 22px;
+}
+
+/* The bar's material lives on ::before. backdrop-filter on the toolbar or capsule
+   would be a backdrop root, and the suggestion list could not blur the map. */
+.chrome-toolbar.chrome-glass,
+.chrome-capsule.chrome-glass {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.chrome-toolbar.chrome-glass::before,
+.chrome-capsule.chrome-glass::before {
+  content: "";
+  position: absolute;
+  z-index: 0;
+  inset: -1px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: rgba(30, 30, 32, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  backdrop-filter: blur(20px) saturate(1.4);
+}
+
+.chrome-toolbar > *,
+.chrome-capsule > * {
+  position: relative;
+  z-index: 1;
 }
 
 /* Collapsed inspector: the toolbar keeps its own inset. Nothing else sits on the map. */
@@ -228,10 +261,36 @@
   color: #0a84ff;
 }
 
+/* Frosted sheet under the search field. Alpha stays under 1 so the map reads through. */
 .chrome-search .search-results {
-  background: #2c2c2e;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 12px;
+  position: absolute;
+  z-index: 3;
+  top: calc(100% + 8px);
+  left: 0;
+  right: 0;
+  margin: 0;
+  max-height: min(420px, calc(100vh - 200px));
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: rgba(28, 28, 30, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 16px;
+  box-shadow:
+    0 16px 40px rgba(0, 0, 0, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.32);
+  -webkit-backdrop-filter: blur(28px) saturate(1.8);
+  backdrop-filter: blur(28px) saturate(1.8);
+}
+
+.chrome-search .search-results li + li {
+  border-top: none;
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .chrome-search .search-results {
+    background: rgba(28, 28, 30, 0.92);
+  }
 }
 
 .chrome-search .search-results button {
@@ -246,22 +305,33 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+  justify-content: center;
   gap: 2px;
   width: 100%;
-  padding: 8px 10px;
-  border-radius: 6px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 10px;
   color: #f2f2f7;
   font-size: 0.875rem;
   line-height: 1.25rem;
   cursor: pointer;
 }
 
+.chrome-search .search-results [role="option"]:hover,
+.chrome-search .search-results button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+}
+
 .chrome-search .search-results [role="option"][aria-selected="true"] {
-  background: rgba(10, 132, 255, 0.24);
+  background: rgba(10, 132, 255, 0.32);
+}
+
+.chrome-search .search-results__place,
+.chrome-search .search-results__hint {
+  color: #e5e5ea;
 }
 
 .chrome-search .search-results__place {
-  color: #aeaeb2;
   font-size: 0.8125rem;
   line-height: 1.125rem;
 }
@@ -328,12 +398,20 @@
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .chrome-glass,
   .chrome-glass--thin,
-  .chrome-glass--readable {
+  .chrome-glass--readable,
+  .chrome-toolbar.chrome-glass,
+  .chrome-capsule.chrome-glass,
+  .chrome-search .search-results {
     background: #1c1c1e;
     border-color: rgba(255, 255, 255, 0.72);
     box-shadow: none;
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
+  }
+
+  .chrome-toolbar.chrome-glass::before,
+  .chrome-capsule.chrome-glass::before {
+    content: none;
   }
 }
 
