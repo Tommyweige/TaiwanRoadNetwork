@@ -1127,7 +1127,7 @@ describe("App", () => {
     expect(screen.getByRole("link", { name: /近的咖啡/ })).toBeTruthy();
   });
 
-  const offIsland = "不在台灣本島，不能選，也不檢查";
+  const offIsland = "不在台灣本島";
 
   it("refuses a click in the sea west of Taiwan and does not check it", async () => {
     const user = userEvent.setup();

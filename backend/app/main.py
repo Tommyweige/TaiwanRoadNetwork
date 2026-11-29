@@ -35,6 +35,7 @@ MAX_EVENTS_LIMIT = 10_000
 BUNDLE_MEDIA_TYPE = "application/octet-stream"
 GEOCODE_EMPTY_QUERY = "請輸入要搜尋的地點"
 GEOCODE_UNAVAILABLE = "搜尋服務暫時無法使用，請直接在地圖上點選。"
+OFF_ISLAND_MESSAGE = "不在台灣本島"
 
 
 @asynccontextmanager
@@ -115,7 +116,7 @@ class SnapCheckPoint(BaseModel):
     @model_validator(mode="after")
     def inside_main_island(self) -> SnapCheckPoint:
         if not coverage.contains(self.lng, self.lat):
-            raise ValueError("outside the Taiwan main island")
+            raise ValueError(OFF_ISLAND_MESSAGE)
         return self
 
 
