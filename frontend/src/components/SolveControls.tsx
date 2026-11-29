@@ -1,4 +1,5 @@
 import type { Objective } from "../types/api";
+import { CoachTarget, useTeachableDisabled } from "../coach/Teaching";
 import type { Speed } from "./format";
 import SpeedPicker from "./SpeedPicker";
 
@@ -18,26 +19,31 @@ const OBJECTIVES: { value: Objective; label: string }[] = [
 ];
 
 export default function SolveControls(p: Props) {
+  const solveDisabled = useTeachableDisabled(!p.canSolve || p.solving);
   return (
     <div className="controls">
-      <div className="toggle" role="radiogroup" aria-label="集合點目標">
-        {OBJECTIVES.map((o) => (
-          <button
-            key={o.value}
-            type="button"
-            role="radio"
-            aria-checked={p.objective === o.value}
-            className={p.objective === o.value ? "on" : ""}
-            onClick={() => p.onObjective(o.value)}
-          >
-            {o.label}
-          </button>
-        ))}
-      </div>
+      <CoachTarget id="objective">
+        <div className="toggle" role="radiogroup" aria-label="集合點目標">
+          {OBJECTIVES.map((o) => (
+            <button
+              key={o.value}
+              type="button"
+              role="radio"
+              aria-checked={p.objective === o.value}
+              className={p.objective === o.value ? "on" : ""}
+              onClick={() => p.onObjective(o.value)}
+            >
+              {o.label}
+            </button>
+          ))}
+        </div>
+      </CoachTarget>
       <SpeedPicker speed={p.speed} onSpeed={p.onSpeed} />
-      <button type="button" className="primary" disabled={!p.canSolve || p.solving} onClick={p.onSolve}>
-        {p.solving ? "計算中…" : "找集合點"}
-      </button>
+      <CoachTarget id="solve">
+        <button type="button" className="primary" disabled={solveDisabled} onClick={p.onSolve}>
+          {p.solving ? "計算中…" : "找集合點"}
+        </button>
+      </CoachTarget>
     </div>
   );
 }

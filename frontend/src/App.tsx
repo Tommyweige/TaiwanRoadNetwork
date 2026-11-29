@@ -35,6 +35,7 @@ import type { SearchTarget } from "./components/search";
 import { initialSession, sessionReducer, type Mode } from "./components/session";
 import DesktopChrome from "./chrome/DesktopChrome";
 import PhoneChrome from "./chrome/PhoneChrome";
+import { CoachTarget, TeachingNote, TeachingProvider } from "./coach/Teaching";
 import { fitPadding } from "./chrome/fitPadding";
 import { graphStatusText, type ChromeModel } from "./chrome/model";
 import { prepareRun } from "./map/layers";
@@ -537,28 +538,33 @@ export default function App() {
 
 
   return (
-    <div className="app">
-      <MapView
-        markers={isRoute ? routeMarkers : isFixed ? fixedMarkers : friends}
-        run={run}
-        onMapClick={isRoute ? onPlaceEndpoint : isFixed ? onFixedMapClick : onAddFriend}
-        onMoveMarker={isRoute ? onMoveEndpoint : isFixed ? onFixedMove : onMoveFriend}
-        fitPadding={fitPadding(isPhone, sheetSize, window.innerHeight)}
-        layersHost={isPhone ? layersHost : null}
-        labelResult={shownResult ?? undefined}
-        camera={camera}
-        viewboxRef={viewboxRef}
-        markerWarnings={warnings}
-        metroRoutes={metroRoutes}
-        pending={active.pending}
-        pendingLabel={pendingLabel}
-        onConfirmPending={() => dispatch({ type: "confirmPending" })}
-        onCancelPending={() => dispatch({ type: "cancelPending" })}
-      />
-      {isPhone ? <PhoneChrome model={model} onLayersHost={setLayersHost} /> : <DesktopChrome model={model} />}
-      {placesPopupOpen && shownResult && (
-        <NearbyPlacesPopup places={shownResult.nearby_places} onClose={dismissPlacesPopup} />
-      )}
-    </div>
+    <TeachingProvider>
+      <div className="app">
+        <CoachTarget id="map">
+          <MapView
+            markers={isRoute ? routeMarkers : isFixed ? fixedMarkers : friends}
+            run={run}
+            onMapClick={isRoute ? onPlaceEndpoint : isFixed ? onFixedMapClick : onAddFriend}
+            onMoveMarker={isRoute ? onMoveEndpoint : isFixed ? onFixedMove : onMoveFriend}
+            fitPadding={fitPadding(isPhone, sheetSize, window.innerHeight)}
+            layersHost={isPhone ? layersHost : null}
+            labelResult={shownResult ?? undefined}
+            camera={camera}
+            viewboxRef={viewboxRef}
+            markerWarnings={warnings}
+            metroRoutes={metroRoutes}
+            pending={active.pending}
+            pendingLabel={pendingLabel}
+            onConfirmPending={() => dispatch({ type: "confirmPending" })}
+            onCancelPending={() => dispatch({ type: "cancelPending" })}
+          />
+        </CoachTarget>
+        {isPhone ? <PhoneChrome model={model} onLayersHost={setLayersHost} /> : <DesktopChrome model={model} />}
+        <TeachingNote />
+        {placesPopupOpen && shownResult && (
+          <NearbyPlacesPopup places={shownResult.nearby_places} onClose={dismissPlacesPopup} />
+        )}
+      </div>
+    </TeachingProvider>
   );
 }

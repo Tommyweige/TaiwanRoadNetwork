@@ -1,4 +1,5 @@
 import type { Player } from "../animation/player";
+import { useTeachableDisabled } from "../coach/Teaching";
 
 const TOGGLE_LABEL = { idle: "▶ 播放", playing: "❚❚ 暫停", paused: "▶ 繼續", finished: "▶ 播放" } as const;
 
@@ -9,6 +10,7 @@ export default function PlaybackControls({
   player: Player;
   onSkipToEnd?: () => void;
 }) {
+  const skipDisabled = useTeachableDisabled(player.status === "finished");
   const toggle = () => {
     const now = performance.now();
     if (player.status === "playing") player.pause(now);
@@ -32,7 +34,7 @@ export default function PlaybackControls({
         </button>
         <button
           type="button"
-          disabled={player.status === "finished"}
+          disabled={skipDisabled}
           onClick={() => {
             player.skipToEnd();
             onSkipToEnd?.();
