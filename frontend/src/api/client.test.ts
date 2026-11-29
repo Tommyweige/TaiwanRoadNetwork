@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GeocodeResult, SnapCheckPoint, SnapCheckResult } from "../types/api";
-import { geocodeUrl, httpApi } from "./client";
+import { geocodeUrl, httpApi, suggestUrl } from "./client";
 import { ApiError } from "./errors";
 
 afterEach(() => {
@@ -48,6 +48,53 @@ describe("geocodeUrl", () => {
     expect(geocodeUrl("台北 101", [121.56449, 25.03396, 121.57001, 25.04004])).toBe(
       "/api/geocode?q=%E5%8F%B0%E5%8C%97%20101&viewbox=121.5645,25.0340,121.5700,25.0400",
     );
+  });
+});
+
+describe("suggestUrl", () => {
+  it("encodes spaces and Chinese and formats the centre to 4 decimals, omitting viewbox when none is given", () => {
+    expect(suggestUrl("台北 101", [120.96, 23.7])).toBe(
+      "/api/places/suggest?q=%E5%8F%B0%E5%8C%97%20101&center=120.9600,23.7000",
+    );
+    expect(suggestUrl("", [120.96, 23.7], null)).toBe("/api/places/suggest?q=&center=120.9600,23.7000");
+  });
+
+  it("appends viewbox rounded to 4 decimals with literal commas", () => {
+    expect(suggestUrl("咖啡", [121.5645, 25.03396], [121.56449, 25.03396, 121.57001, 25.04004])).toBe(
+      "/api/places/suggest?q=%E5%92%96%E5%95%A1&center=121.5645,25.0340&viewbox=121.5645,25.0340,121.5700,25.0400",
+    );
+  });
+});
+
+describe("httpApi.suggest", () => {
+  const row = {
+    name: "四四南村",
+    category: "景點",
+    lng: 121.5622,
+    lat: 25.0322,
+    county: "臺北市",
+    district: "信義區",
+  };
+
+  it("GETs the suggest URL and returns the suggestions array", async () => {
+    const fetchMock = stubFetch({ suggestions: [row] });
+    await expect(httpApi.suggest("四四", [120.96, 23.7])).resolves.toEqual([row]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe("/api/places/suggest?q=%E5%9B%9B%E5%9B%9B&center=120.9600,23.7000");
+    expect(init?.method ?? "GET").toBe("GET");
+    expect(init?.body).toBeUndefined();
+  });
+
+  it("GETs the viewbox URL when a box is given", async () => {
+    const fetchMock = stubFetch({ suggestions: [row] });
+    await expect(httpApi.suggest("四四", [121.5645, 25.034], [121.5, 25, 121.6, 25.1])).resolves.toEqual([row]);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe(
+      "/api/places/suggest?q=%E5%9B%9B%E5%9B%9B&center=121.5645,25.0340&viewbox=121.5000,25.0000,121.6000,25.1000",
+    );
+    expect(init?.method ?? "GET").toBe("GET");
+    expect(init?.body).toBeUndefined();
   });
 });
 

@@ -2,6 +2,8 @@ import type {
   GeocodeResponse,
   GeocodeResult,
   GraphStatus,
+  PlaceSuggestResponse,
+  PlaceSuggestion,
   RouteRequest,
   RouteResponse,
   SnapCheckPoint,
@@ -25,6 +27,8 @@ export interface Api {
   graphStatus(): Promise<GraphStatus>;
   /** Place name / address search (0–5 results). `viewbox` biases toward the visible map. Errors are ApiError with the backend's message. */
   geocode(q: string, viewbox?: ViewBox | null): Promise<GeocodeResult[]>;
+  /** Live place suggestions (at most 8). `center` is [lng, lat]. An empty `q` asks for nearby 景點. Errors are ApiError. */
+  suggest(q: string, center: [number, number], viewbox?: ViewBox | null): Promise<PlaceSuggestion[]>;
   /** Whether each point lies on the road network. Errors are ApiError with the backend's message. */
   snapCheck(points: SnapCheckPoint[]): Promise<SnapCheckResult[]>;
 }
@@ -61,11 +65,22 @@ async function requestBinary(url: string): Promise<ArrayBuffer> {
 
 const runUrl = (runId: string, file: string) => `/api/runs/${encodeURIComponent(runId)}/${file}`;
 
+/** Four numbers (minLng, minLat, maxLng, maxLat), each to 4 decimal places, joined by commas. */
+function viewboxParam(viewbox?: ViewBox | null): string {
+  if (viewbox == null) return "";
+  return `&viewbox=${viewbox.map((n) => n.toFixed(4)).join(",")}`;
+}
+
 /** Search URL. A viewbox is four numbers (minLng, minLat, maxLng, maxLat), each to 4 decimal places, joined by commas. */
 export function geocodeUrl(q: string, viewbox?: ViewBox | null): string {
-  const url = `/api/geocode?q=${encodeURIComponent(q)}`;
-  if (viewbox == null) return url;
-  return `${url}&viewbox=${viewbox.map((n) => n.toFixed(4)).join(",")}`;
+  return `/api/geocode?q=${encodeURIComponent(q)}${viewboxParam(viewbox)}`;
+}
+
+/** Suggestion URL. `center` is [lng, lat], each to 4 decimal places. Viewbox matches `geocodeUrl`. */
+export function suggestUrl(q: string, center: [number, number], viewbox?: ViewBox | null): string {
+  const [lng, lat] = center;
+  const centerParam = `${lng.toFixed(4)},${lat.toFixed(4)}`;
+  return `/api/places/suggest?q=${encodeURIComponent(q)}&center=${centerParam}${viewboxParam(viewbox)}`;
 }
 
 export const httpApi: Api = {
@@ -85,6 +100,8 @@ export const httpApi: Api = {
   playback: async (runId) => playbackFromBundle(await requestBinary(runUrl(runId, "playback.bin"))),
   graphStatus: () => request<GraphStatus>("/api/graph/status"),
   geocode: async (q, viewbox) => (await request<GeocodeResponse>(geocodeUrl(q, viewbox))).results,
+  suggest: async (q, center, viewbox) =>
+    (await request<PlaceSuggestResponse>(suggestUrl(q, center, viewbox))).suggestions,
   snapCheck: async (points) =>
     (
       await request<SnapCheckResponse>("/api/snap/check", {

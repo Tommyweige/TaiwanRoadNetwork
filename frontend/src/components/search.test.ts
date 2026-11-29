@@ -3,9 +3,12 @@ import {
   defaultTarget,
   enterAction,
   nextPointHint,
+  nextSuggestionIndex,
   normalizeQuery,
   placeFriendName,
   resultLabel,
+  suggestionCenter,
+  suggestionSubtitle,
   targetChoices,
   targetLabel,
   targetPlaceholder,
@@ -138,6 +141,47 @@ describe("enterAction", () => {
 
   it("searches when there is no query that produced the list", () => {
     expect(enterAction(true, "台北車站", null)).toBe("search");
+  });
+});
+
+describe("suggestionCenter", () => {
+  it("is Taiwan's centre when the map has no viewbox", () => {
+    expect(suggestionCenter(null)).toEqual([120.96, 23.7]);
+  });
+
+  it("is the midpoint of a viewbox", () => {
+    expect(suggestionCenter([120, 22, 122, 24])).toEqual([121, 23]);
+    expect(suggestionCenter([121.56, 25.03, 121.58, 25.05])).toEqual([121.57, 25.04]);
+  });
+});
+
+describe("suggestionSubtitle", () => {
+  it("joins the category and the district", () => {
+    expect(suggestionSubtitle({ category: "景點", district: "信義區", county: "臺北市" })).toBe("景點 · 信義區");
+  });
+
+  it("uses the county when there is no district", () => {
+    expect(suggestionSubtitle({ category: "咖啡店", district: null, county: "臺北市" })).toBe("咖啡店 · 臺北市");
+  });
+
+  it("leaves out a missing category or a missing place", () => {
+    expect(suggestionSubtitle({ category: "景點", district: null, county: null })).toBe("景點");
+    expect(suggestionSubtitle({ category: "", district: "信義區", county: "臺北市" })).toBe("信義區");
+    expect(suggestionSubtitle({ category: "", district: null, county: null })).toBe("");
+  });
+});
+
+describe("nextSuggestionIndex", () => {
+  it("starts at the first suggestion on ArrowDown and the last on ArrowUp", () => {
+    expect(nextSuggestionIndex(null, 3, "ArrowDown")).toBe(0);
+    expect(nextSuggestionIndex(null, 3, "ArrowUp")).toBe(2);
+  });
+
+  it("moves one step and wraps at both ends", () => {
+    expect(nextSuggestionIndex(0, 3, "ArrowDown")).toBe(1);
+    expect(nextSuggestionIndex(2, 3, "ArrowUp")).toBe(1);
+    expect(nextSuggestionIndex(2, 3, "ArrowDown")).toBe(0);
+    expect(nextSuggestionIndex(0, 3, "ArrowUp")).toBe(2);
   });
 });
 
