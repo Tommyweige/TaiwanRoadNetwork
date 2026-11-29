@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import type { Player } from "../animation/player";
-import { useTeachableDisabled } from "../coach/Teaching";
 
 const TOGGLE_LABEL = { idle: "▶ 播放", playing: "❚❚ 暫停", paused: "▶ 繼續", finished: "▶ 播放" } as const;
 
@@ -29,7 +28,7 @@ export default function PlaybackControls({
   /** The search has finished and the routes are still being drawn. */
   drawingRoutes?: boolean;
 }) {
-  const skipDisabled = useTeachableDisabled(player.status === "finished");
+  const skipDisabled = player.status === "finished";
   const [mode, setMode] = useState<StepMode>("node");
   const toggle = () => {
     const now = performance.now();
