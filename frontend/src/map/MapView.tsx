@@ -87,6 +87,8 @@ interface Props {
   viewboxRef?: MutableRefObject<(() => ViewBox | null) | null>;
   /** Reasons a marker cannot be used, keyed by friend id. */
   markerWarnings?: Record<string, string>;
+  /** Friend ids that stay visible but cannot be dragged. Omit when every pin is yours. */
+  lockedFriendIds?: ReadonlySet<string>;
   /** 捷運 routes. Empty until they load; the layer toggle still shows. */
   metroRoutes?: MetroRoute[];
   /** True while a finished search is still drawing its routes. */
@@ -310,6 +312,7 @@ export default function MapView({
   onCancelPending,
   viewboxRef,
   markerWarnings,
+  lockedFriendIds,
   layersHost = null,
   metroRoutes = [],
   onDrawingRoutes,
@@ -594,8 +597,8 @@ export default function MapView({
   }, [onMoveMarker, onOffIsland]);
 
   useEffect(() => {
-    markersRef.current?.sync(markers, markerWarnings ?? {});
-  }, [markers, markerWarnings]);
+    markersRef.current?.sync(markers, markerWarnings ?? {}, lockedFriendIds);
+  }, [markers, markerWarnings, lockedFriendIds]);
 
   // Redraw deck layers on every player change (each frame while playing).
   useEffect(() => {

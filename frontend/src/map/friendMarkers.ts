@@ -14,9 +14,11 @@ export function avatarInitial(name: string): string {
   return Array.from(suffix ?? trimmed)[0] ?? "?";
 }
 
-/** Tooltip: drag hint, or the reason the point cannot be used. */
-export function markerTitle(name: string, warning?: string): string {
-  return warning ? `${name}：${warning}` : `${name}（可拖曳）`;
+/** Tooltip: drag hint, the reason the point cannot be used, or that someone else owns the pin. */
+export function markerTitle(name: string, warning?: string, locked = false): string {
+  if (warning) return `${name}：${warning}`;
+  if (locked) return `${name}（只有本人能移動）`;
+  return `${name}（可拖曳）`;
 }
 
 const DARK_TEXT = "#111318";
@@ -60,9 +62,12 @@ function markerElement(): HTMLDivElement {
   return el;
 }
 
-/** Keeps one draggable DOM marker per friend in sync with the friend list. */
+const NONE_LOCKED: ReadonlySet<string> = new Set();
+
+/** Keeps one DOM marker per friend in sync with the friend list. Locked pins cannot be dragged. */
 export class FriendMarkers {
   private readonly markers = new Map<string, maplibregl.Marker>();
+  private readonly dragging = new Set<string>();
   private onMove: MoveHandler;
   private onRefuse: () => void;
 
@@ -83,50 +88,69 @@ export class FriendMarkers {
     this.onRefuse = onRefuse;
   }
 
-  sync(friends: Friend[], warnings: Record<string, string> = {}): void {
+  sync(friends: Friend[], warnings: Record<string, string> = {}, locked: ReadonlySet<string> = NONE_LOCKED): void {
     const seen = new Set<string>();
     for (const f of friends) {
       seen.add(f.id);
+      const isLocked = locked.has(f.id);
       let marker = this.markers.get(f.id);
       if (!marker) {
-        marker = new maplibregl.Marker({ element: markerElement(), draggable: true, anchor: "center" })
+        marker = new maplibregl.Marker({ element: markerElement(), draggable: !isLocked, anchor: "center" })
           .setLngLat([f.lng, f.lat])
           .addTo(this.map);
         const m = marker;
         let home: [number, number] = [f.lng, f.lat];
+        let moved = false;
         m.on("dragstart", () => {
           const cur = m.getLngLat();
           home = [cur.lng, cur.lat];
+          moved = false;
+          this.dragging.add(f.id);
           m.getElement().classList.add("friend-marker--dragging");
+        });
+        m.on("drag", () => {
+          if (!m.isDraggable()) return;
+          const p = m.getLngLat();
+          if (!onTaiwanIsland(p.lng, p.lat)) return;
+          moved = true;
+          this.onMove(f.id, p.lng, p.lat);
         });
         m.on("dragend", () => {
           m.getElement().classList.remove("friend-marker--dragging");
+          this.dragging.delete(f.id);
           const p = m.getLngLat();
           if (!onTaiwanIsland(p.lng, p.lat)) {
             m.setLngLat(home);
+            if (moved) this.onMove(f.id, home[0], home[1]);
             this.onRefuse();
             return;
           }
           this.onMove(f.id, p.lng, p.lat);
         });
         this.markers.set(f.id, marker);
+      } else if (marker.isDraggable() === isLocked) {
+        marker.setDraggable(!isLocked);
       }
-      const cur = marker.getLngLat();
-      if (cur.lng !== f.lng || cur.lat !== f.lat) marker.setLngLat([f.lng, f.lat]);
+      if (!this.dragging.has(f.id)) {
+        const cur = marker.getLngLat();
+        if (cur.lng !== f.lng || cur.lat !== f.lat) marker.setLngLat([f.lng, f.lat]);
+      }
       const el = marker.getElement();
       const warning = warnings[f.id];
       el.classList.toggle("friend-marker--warn", Boolean(warning));
+      el.classList.toggle("friend-marker--locked", isLocked);
       el.style.setProperty("--friend-color", f.color);
       const text = markerTextColor(f.color);
       el.style.color = text.color;
       el.style.textShadow = text.shadow;
       el.textContent = avatarInitial(f.name);
-      el.title = markerTitle(f.name, warning);
+      el.title = markerTitle(f.name, warning, isLocked);
     }
     for (const [id, marker] of this.markers) {
       if (!seen.has(id)) {
         marker.remove();
         this.markers.delete(id);
+        this.dragging.delete(id);
       }
     }
   }

@@ -1,0 +1,236 @@
+"""Map rooms: a 4-digit code, optional password, and one pin per connection."""
+
+import asyncio
+
+from app.rooms import (
+    MSG_BAD,
+    MSG_CODE,
+    MSG_FULL,
+    MSG_IN_ROOM,
+    MSG_NEED_ROOM,
+    MSG_NO_ROOM,
+    MSG_OFF_ISLAND,
+    MSG_PASSWORD,
+    MSG_TOO_BIG,
+    RoomHub,
+    app,
+    format_code,
+    password_matches,
+)
+from fastapi.testclient import TestClient
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+class FakeWS:
+    def __init__(self) -> None:
+        self.sent: list[dict] = []
+
+    async def send_json(self, data: dict) -> None:
+        self.sent.append(data)
+
+
+def _create(hub: RoomHub, ws: FakeWS, **extra) -> dict:
+    payload = {"op": "create", "name": "小明", "lng": 121.5, "lat": 25.0, "password": ""}
+    payload.update(extra)
+    run(hub.handle(ws, payload))
+    return ws.sent[-1]
+
+
+def test_format_code_is_four_digits():
+    assert format_code(0) == "0000"
+    assert format_code(42) == "0042"
+    assert format_code(9999) == "9999"
+
+
+def test_blank_password_is_open_and_a_set_password_must_match():
+    assert password_matches("", "")
+    assert password_matches("", "anything")
+    assert password_matches("secret", "secret")
+    assert not password_matches("secret", "secret ")
+    assert not password_matches("secret", "")
+
+
+def test_create_returns_a_four_digit_code_and_one_friend():
+    hub = RoomHub()
+    opened = _create(hub, FakeWS())
+    assert opened["op"] == "room"
+    assert len(opened["code"]) == 4 and opened["code"].isdigit()
+    assert opened["friends"][0]["id"] == opened["self_id"]
+    assert opened["friends"][0]["name"] == "小明"
+    assert opened["friends"][0]["color"] == "#00E5FF"
+
+
+def test_blank_password_room_can_be_joined_without_a_password():
+    hub = RoomHub()
+    host = FakeWS()
+    opened = _create(hub, host, password="   ")
+    guest = FakeWS()
+    run(hub.handle(guest, {"op": "join", "code": opened["code"], "name": "小華", "lng": 121.5, "lat": 25.0}))
+    joined = guest.sent[-1]
+    assert joined["op"] == "room"
+    assert len(joined["friends"]) == 2
+    assert host.sent[-1]["op"] == "friends"
+    assert {friend["name"] for friend in host.sent[-1]["friends"]} == {"小明", "小華"}
+
+
+def test_password_room_rejects_a_wrong_password_and_accepts_the_right_one():
+    hub = RoomHub()
+    opened = _create(hub, FakeWS(), password="secret")
+    wrong = FakeWS()
+    run(
+        hub.handle(
+            wrong,
+            {"op": "join", "code": opened["code"], "password": "nope", "name": "小華", "lng": 121.5, "lat": 25.0},
+        )
+    )
+    assert wrong.sent[-1] == {"op": "error", "message": MSG_PASSWORD}
+    blank = FakeWS()
+    run(hub.handle(blank, {"op": "join", "code": opened["code"], "password": "", "name": "小華", "lng": 121.5, "lat": 25.0}))
+    assert blank.sent[-1]["message"] == MSG_PASSWORD
+    right = FakeWS()
+    run(
+        hub.handle(
+            right,
+            {"op": "join", "code": opened["code"], "password": "secret", "name": "小華", "lng": 121.5, "lat": 25.0},
+        )
+    )
+    assert right.sent[-1]["op"] == "room"
+
+
+def test_join_unknown_or_malformed_code():
+    hub = RoomHub()
+    guest = FakeWS()
+    run(hub.handle(guest, {"op": "join", "code": "12", "name": "小華", "lng": 121.5, "lat": 25.0}))
+    assert guest.sent[-1]["message"] == MSG_CODE
+    run(hub.handle(guest, {"op": "join", "code": "0000", "name": "小華", "lng": 121.5, "lat": 25.0}))
+    assert guest.sent[-1]["message"] == MSG_NO_ROOM
+
+
+def test_a_connection_moves_only_its_own_pin():
+    hub = RoomHub()
+    host = FakeWS()
+    opened = _create(hub, host)
+    guest = FakeWS()
+    run(hub.handle(guest, {"op": "join", "code": opened["code"], "name": "小華", "lng": 121.5, "lat": 25.0}))
+    joined = guest.sent[-1]
+    host_id = opened["self_id"]
+    guest_id = joined["self_id"]
+    host_lng = opened["friends"][0]["lng"]
+    run(hub.handle(guest, {"op": "move", "id": host_id, "lng": 121.2, "lat": 24.9}))
+    seen = host.sent[-1]
+    assert seen["op"] == "friends"
+    by_id = {friend["id"]: friend for friend in seen["friends"]}
+    assert by_id[host_id]["lng"] == host_lng
+    assert by_id[guest_id]["lng"] == 121.2
+    assert by_id[guest_id]["lat"] == 24.9
+    # The mover is not echoed their own update.
+    assert guest.sent[-1]["op"] == "room"
+
+
+def test_move_before_joining_and_off_the_island_are_rejected():
+    hub = RoomHub()
+    ws = FakeWS()
+    run(hub.handle(ws, {"op": "move", "lng": 121.5, "lat": 25.0}))
+    assert ws.sent[-1]["message"] == MSG_NEED_ROOM
+    _create(hub, ws)
+    run(hub.handle(ws, {"op": "move", "lng": 100.0, "lat": 25.0}))
+    assert ws.sent[-1]["message"] == MSG_OFF_ISLAND
+
+
+def test_room_holds_at_most_ten_friends():
+    hub = RoomHub()
+    opened = _create(hub, FakeWS(), name="")
+    assert opened["friends"][0]["name"] == "朋友A"
+    for index in range(9):
+        guest = FakeWS()
+        run(
+            hub.handle(
+                guest,
+                {"op": "join", "code": opened["code"], "name": f"朋友{index}", "lng": 121.5, "lat": 25.0},
+            )
+        )
+        assert guest.sent[-1]["op"] == "room"
+    extra = FakeWS()
+    run(hub.handle(extra, {"op": "join", "code": opened["code"], "name": "第11位", "lng": 121.5, "lat": 25.0}))
+    assert extra.sent[-1]["message"] == MSG_FULL
+
+
+def test_pins_that_join_on_the_same_point_do_not_stack():
+    hub = RoomHub()
+    opened = _create(hub, FakeWS())
+    guest = FakeWS()
+    run(hub.handle(guest, {"op": "join", "code": opened["code"], "name": "小華", "lng": 121.5, "lat": 25.0}))
+    friends = guest.sent[-1]["friends"]
+    assert (friends[0]["lng"], friends[0]["lat"]) != (friends[1]["lng"], friends[1]["lat"])
+
+
+def test_leave_and_disconnect_remove_only_that_friend():
+    hub = RoomHub()
+    host = FakeWS()
+    opened = _create(hub, host)
+    guest = FakeWS()
+    run(hub.handle(guest, {"op": "join", "code": opened["code"], "name": "小華", "lng": 121.5, "lat": 25.0}))
+    run(hub.handle(guest, {"op": "leave"}))
+    assert guest.sent[-1] == {"op": "left"}
+    assert [friend["name"] for friend in host.sent[-1]["friends"]] == ["小明"]
+    run(hub.disconnect(host))
+    assert opened["code"] not in hub.rooms
+
+
+def test_second_create_on_the_same_connection_is_rejected():
+    hub = RoomHub()
+    ws = FakeWS()
+    _create(hub, ws)
+    run(hub.handle(ws, {"op": "create", "name": "小明", "lng": 121.5, "lat": 25.0}))
+    assert ws.sent[-1]["message"] == MSG_IN_ROOM
+
+
+def test_expired_room_code_can_be_reused():
+    clock = {"t": 0.0}
+    hub = RoomHub(now=lambda: clock["t"], ttl_s=10)
+    opened = _create(hub, FakeWS())
+    clock["t"] = 11
+    guest = FakeWS()
+    run(hub.handle(guest, {"op": "join", "code": opened["code"], "name": "小華", "lng": 121.5, "lat": 25.0}))
+    assert guest.sent[-1]["message"] == MSG_NO_ROOM
+    assert opened["code"] not in hub.rooms
+
+
+def test_malformed_message():
+    hub = RoomHub()
+    ws = FakeWS()
+    run(hub.handle(ws, ["nope"]))
+    assert ws.sent[-1]["message"] == MSG_BAD
+    run(hub.handle(ws, {"op": "dance"}))
+    assert ws.sent[-1]["message"] == MSG_BAD
+
+
+def test_two_browsers_share_a_move_over_the_socket():
+    with TestClient(app) as client:
+        health = client.get("/rooms/health")
+        assert health.status_code == 200
+        assert health.json() == {"ok": True}
+        with client.websocket_connect("/rooms/ws") as host, client.websocket_connect("/rooms/ws") as guest:
+            host.send_json({"op": "create", "password": "", "name": "小明", "lng": 121.5, "lat": 25.0})
+            created = host.receive_json()
+            guest.send_json({"op": "join", "code": created["code"], "password": "", "name": "小華", "lng": 121.51, "lat": 25.01})
+            joined = guest.receive_json()
+            arrived = host.receive_json()
+            assert arrived["op"] == "friends"
+            assert len(arrived["friends"]) == 2
+            guest.send_json({"op": "move", "lng": 121.4, "lat": 24.95})
+            moved = host.receive_json()
+            by_id = {friend["id"]: friend for friend in moved["friends"]}
+            assert by_id[joined["self_id"]]["lng"] == 121.4
+            assert by_id[created["self_id"]]["lng"] == created["friends"][0]["lng"]
+
+
+def test_oversized_and_invalid_text_are_rejected_on_the_socket():
+    with TestClient(app) as client, client.websocket_connect("/rooms/ws") as ws:
+        ws.send_text("x" * 5000)
+        assert ws.receive_json()["message"] == MSG_TOO_BIG
+        ws.send_text("not-json")
+        assert ws.receive_json()["message"] == MSG_BAD
