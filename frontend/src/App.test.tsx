@@ -111,6 +111,7 @@ vi.mock("./api/client", async (importOriginal) => {
   return { ...actual, getApi: () => Promise.resolve(fakeApi) };
 });
 
+import { OFF_ISLAND_MESSAGE } from "./map/island";
 import App from "./App";
 
 const GRAPH: GraphStatus = {
@@ -1180,7 +1181,7 @@ describe("App", () => {
     expect(screen.queryByRole("list", { name: "最公平的店" })).toBeNull();
   });
 
-  const offIsland = "不在台灣本島";
+  const offIsland = OFF_ISLAND_MESSAGE;
 
   it("refuses a click in the sea west of Taiwan and does not check it", async () => {
     const user = userEvent.setup();

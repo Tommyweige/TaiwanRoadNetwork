@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { ArrowLeftRight } from "lucide-react";
 import { getApi } from "../api/client";
 import { ApiError, runErrorMessage } from "../api/errors";
 import { onTaiwanIsland } from "../map/island";
@@ -63,6 +64,7 @@ export default function PlaceSearch({ mode, points, onPick, onOffIsland, getView
   const lastQuery = useRef<string | null>(null);
   /** Bumped when a newer suggestion request starts, or when the list is closed. */
   const suggestSeq = useRef(0);
+  const inputRef = useRef<HTMLInputElement>(null);
   const suggestTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -114,6 +116,8 @@ export default function PlaceSearch({ mode, points, onPick, onOffIsland, getView
         setSuggestions([]);
         setSuggestOpen(false);
         setHighlight(null);
+        // Done with the field: closes the list and, on a phone, the keyboard, so the map shows the new point.
+        inputRef.current?.blur();
       } finally {
         setPlacing(false);
       }
@@ -260,13 +264,6 @@ export default function PlaceSearch({ mode, points, onPick, onOffIsland, getView
   return (
     <div className="place-search" onKeyDown={onKeyDown}>
       <form role="search" className="search-row" onSubmit={onSubmit} aria-busy={loading || undefined}>
-        {choices.length > 1 ? (
-          <button type="button" className="search-target" aria-label={`放到：${label}（點一下切換）`} onClick={switchTarget}>
-            {label}
-          </button>
-        ) : (
-          <span className="search-target">{label}</span>
-        )}
         <input
           type="search"
           aria-label="搜尋地點或地址"
@@ -277,6 +274,7 @@ export default function PlaceSearch({ mode, points, onPick, onOffIsland, getView
           enterKeyHint="search"
           maxLength={MAX_QUERY_LENGTH}
           value={text}
+          ref={inputRef}
           readOnly={placing}
           aria-busy={placing || undefined}
           onChange={(e) => onText(e.target.value)}
@@ -294,6 +292,15 @@ export default function PlaceSearch({ mode, points, onPick, onOffIsland, getView
           )}
         </button>
       </form>
+      {choices.length > 1 && (
+        <p className="search-target-line">
+          放到
+          <button type="button" className="search-target" aria-label={`放到：${label}（點一下切換）`} onClick={switchTarget}>
+            {label}
+            <ArrowLeftRight size={16} aria-hidden />
+          </button>
+        </p>
+      )}
       {suggestLoading && (
         <p className="search-loading" role="status">
           <span className="search-spinner" aria-hidden />

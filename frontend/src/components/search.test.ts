@@ -68,7 +68,7 @@ describe("targetChoices", () => {
 
 describe("targetLabel", () => {
   it("names each target", () => {
-    expect(targetLabel("friend")).toBe("設定我在哪裡");
+    expect(targetLabel("friend")).toBe("朋友");
     expect(targetLabel("destination")).toBe("目的地");
     expect(targetLabel("person")).toBe("出發的人");
   });
@@ -76,9 +76,9 @@ describe("targetLabel", () => {
 
 describe("targetPlaceholder", () => {
   it("tells the user what the search will place", () => {
-    expect(targetPlaceholder("friend")).toBe("搜尋朋友的位置，例如 台北車站");
+    expect(targetPlaceholder("friend")).toBe("搜尋地點，例如 台北車站");
     expect(targetPlaceholder("destination")).toBe("搜尋目的地，例如 台北車站");
-    expect(targetPlaceholder("person")).toBe("搜尋出發的人在哪，例如 台北車站");
+    expect(targetPlaceholder("person")).toBe("搜尋出發地點，例如 台北車站");
   });
 });
 
@@ -91,8 +91,8 @@ describe("nextPointHint", () => {
   });
 
   it("adds a friend until there are 10", () => {
-    expect(nextPointHint("friend", empty)).toBe("設定我在哪裡");
-    expect(nextPointHint("friend", { ...empty, friendCount: 9 })).toBe("設定我在哪裡");
+    expect(nextPointHint("friend", empty)).toBe("加入朋友");
+    expect(nextPointHint("friend", { ...empty, friendCount: 9 })).toBe("加入朋友");
     expect(nextPointHint("friend", { ...empty, friendCount: 10 })).toBe("人數已滿（10 位）");
   });
 

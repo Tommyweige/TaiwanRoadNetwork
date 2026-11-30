@@ -26,7 +26,7 @@ export function targetChoices(mode: SearchMode): SearchTarget[] {
 export function targetLabel(t: SearchTarget): string {
   switch (t) {
     case "friend":
-      return "設定我在哪裡";
+      return "朋友";
     case "destination":
       return "目的地";
     case "person":
@@ -38,11 +38,11 @@ export function targetLabel(t: SearchTarget): string {
 export function targetPlaceholder(t: SearchTarget): string {
   switch (t) {
     case "friend":
-      return "搜尋朋友的位置，例如 台北車站";
+      return "搜尋地點，例如 台北車站";
     case "destination":
       return "搜尋目的地，例如 台北車站";
     case "person":
-      return "搜尋出發的人在哪，例如 台北車站";
+      return "搜尋出發地點，例如 台北車站";
   }
 }
 
@@ -54,7 +54,7 @@ export function nextPointHint(target: SearchTarget, s: PointState): string {
     case "destination":
       return s.hasDestination ? "換成這個目的地" : "放為目的地";
     case "friend":
-      return s.friendCount >= MAX_FRIENDS ? FULL : "設定我在哪裡";
+      return s.friendCount >= MAX_FRIENDS ? FULL : "加入朋友";
     case "person":
       return s.friendCount >= MAX_FRIENDS ? FULL : "加入出發的人";
   }

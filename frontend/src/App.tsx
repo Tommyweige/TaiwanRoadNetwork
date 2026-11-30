@@ -102,6 +102,14 @@ export default function App() {
     setOffIsland(false);
     setSearchNote(next);
   }, []);
+  /** Search reports `true` when every hit was off the island, `false` once it finds island places. */
+  const onOffIsland = useCallback(
+    (refused: boolean) => {
+      if (refused) showPlacementMessage("off-island");
+      else setOffIsland(false);
+    },
+    [showPlacementMessage],
+  );
   /** Desktop right card. Collapsed, it is not on the map. */
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const viewboxRef = useRef<(() => ViewBox | null) | null>(null);
@@ -419,6 +427,7 @@ export default function App() {
   /** Starts a request on one tab: new token, that tab's previous run cleared. */
   const beginRun = (tab: Mode): number => {
     const token = ++counter.current;
+    latestRun.current[tab] = token;
     dispatch({ type: "runStarted", tab, token });
     setCamera((prev) => ({ event: "compute-started", seq: (prev?.seq ?? 0) + 1 }));
     return token;
@@ -453,8 +462,12 @@ export default function App() {
     });
   };
 
+  /** Latest run started per tab. A failure is hidden only when a newer run replaced it. */
+  const latestRun = useRef<Record<Mode, number>>({ meeting: 0, fixed: 0 });
+  const superseded = (tab: Mode, token: number) => latestRun.current[tab] !== token;
+
   const onRunError = (tab: Mode, token: number, e: unknown) => {
-    if (sessionRef.current[tab].token !== token) return;
+    if (superseded(tab, token)) return;
     if (!(e instanceof ApiError)) console.error(e);
     dispatch({ type: "runFailed", tab, token, error: runErrorMessage(e) });
   };
@@ -486,14 +499,15 @@ export default function App() {
         },
         { signal: controller.signal },
       );
-      if (sessionRef.current[tab].token !== token) return;
       if (res.status !== "ok") {
+        if (superseded(tab, token)) return;
         dispatch({ type: "runFailed", tab, token, error: solveFailureMessage(res) });
         return;
       }
+      if (sessionRef.current[tab].token !== token) return;
       await startRun(api, tab, token, res);
     } catch (e) {
-      if (sessionRef.current[tab].token !== token) return;
+      if (superseded(tab, token)) return;
       if (e instanceof DOMException && e.name === "AbortError") {
         if (!solveCancelledRef.current) {
           dispatch({
@@ -547,14 +561,15 @@ export default function App() {
     try {
       const api = await getApi();
       const res = await api.solve(req, { signal: controller.signal });
-      if (sessionRef.current[tab].token !== token) return;
       if (res.status !== "ok") {
+        if (superseded(tab, token)) return;
         dispatch({ type: "runFailed", tab, token, error: solveFailureMessage(res) });
         return;
       }
+      if (sessionRef.current[tab].token !== token) return;
       await startRun(api, tab, token, res, destinationName(session.fixed.destination));
     } catch (e) {
-      if (sessionRef.current[tab].token !== token) return;
+      if (superseded(tab, token)) return;
       if (e instanceof DOMException && e.name === "AbortError") {
         if (!solveCancelledRef.current) {
           dispatch({
@@ -620,6 +635,12 @@ export default function App() {
     if (isPhone) dispatchSheet({ type: "resultShown" });
   }, [run, finished, isPhone]);
 
+  // On phones, a new error raises the sheet so the whole message is readable above the tab bar.
+  const activeError = active.error;
+  useEffect(() => {
+    if (isPhone && activeError) dispatchSheet({ type: "resultShown" });
+  }, [activeError, isPhone]);
+
   const resultRef = useRef<HTMLDivElement>(null);
   const scrolledForRun = useRef<MapRun | null>(null);
   useEffect(() => {
@@ -664,7 +685,7 @@ export default function App() {
     graphText: graphStatusText(graph),
     searchNote,
     offIsland,
-    onOffIsland: () => showPlacementMessage("off-island"),
+    onOffIsland,
     onSearchPick,
     getViewbox: () => viewboxRef.current?.() ?? null,
     points: {

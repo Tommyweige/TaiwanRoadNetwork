@@ -26,6 +26,8 @@ interface Props {
   showRetry?: boolean;
   /** When false, category chips render elsewhere (phone tab bar). */
   showCategoryPicker?: boolean;
+  /** When false, the wait status and the main button render elsewhere (phone sheet footer). */
+  showAction?: boolean;
 }
 
 export { OBJECTIVE_LABEL } from "./objective";
@@ -89,7 +91,7 @@ export default function SolveControls(p: Props) {
         p.friendCount === 2 && <p className="hint">{TWO_FRIEND_OBJECTIVE_NOTE}</p>
       )}
       <SpeedPicker speed={p.speed} onSpeed={p.onSpeed} />
-      {p.waitMessage && (
+      {p.showAction !== false && p.waitMessage && (
         <div className="solve-wait" role="status">
           <p className="hint">{p.waitMessage}</p>
           {p.solvePhase && p.solvePhase !== "idle" && (
@@ -114,9 +116,11 @@ export default function SolveControls(p: Props) {
           )}
         </div>
       )}
-      <button type="button" className="primary" disabled={!p.canSolve || p.solving} onClick={p.onSolve}>
-        {p.solving ? "計算中…" : "找集合點"}
-      </button>
+      {p.showAction !== false && (
+        <button type="button" className="primary" disabled={!p.canSolve || p.solving} onClick={p.onSolve}>
+          {p.solving ? "計算中…" : "找集合點"}
+        </button>
+      )}
     </div>
   );
 }

@@ -46,7 +46,7 @@ export default function FriendList({
             {!shared && (
               <button
                 type="button"
-                className="link"
+                className="link link--danger"
                 aria-label={`移除 ${f.name.trim() || "這位"}`}
                 onClick={() => onRemove(f.id)}
               >

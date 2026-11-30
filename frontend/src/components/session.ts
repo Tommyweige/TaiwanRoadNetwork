@@ -412,7 +412,9 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
       return patch(s, a.tab, { run: a.run, error: null });
 
     case "runFailed":
-      if (s[a.tab].token !== a.token) return s;
+      // An edit while solving resets the token to 0. The failure must still be shown;
+      // only a newer run (a different non-zero token) hides it.
+      if (s[a.tab].token !== a.token && s[a.tab].token !== 0) return s;
       return patch(s, a.tab, { error: a.error });
 
     case "runSettled":
