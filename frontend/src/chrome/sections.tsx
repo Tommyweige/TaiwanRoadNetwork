@@ -147,6 +147,8 @@ export function Lead({ model, phone }: { model: ChromeModel; phone: boolean }) {
         </p>
       )}
       {phone && <SolveWait model={model} />}
+      {/* The phone keeps 重新計算 here so it stays on screen when the sheet is short. */}
+      {phone && <StaleBar model={model} />}
       {step && !(phone && (model.error || model.waitMessage)) && (
         <>
           <p className="sheet-lead__text">{step}</p>

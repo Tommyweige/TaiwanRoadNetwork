@@ -751,6 +751,20 @@ describe("App", () => {
     );
   });
 
+  it("on a phone, keeps 重新計算 outside the part of the sheet that hides when collapsed", async () => {
+    phone = true;
+    const user = userEvent.setup();
+    render(<App />);
+    await finishMeeting(user);
+
+    await clickMap(user, 121.52, 25.05);
+    await user.click(screen.getByRole("button", { name: "在這裡加人" }));
+    const recalc = await screen.findByRole("button", { name: "重新計算" });
+    const card = screen.getByRole("region", { name: "控制面板" });
+    expect(card.contains(recalc)).toBe(true);
+    expect(recalc.closest(".sheet-body")).toBeNull();
+  });
+
   it("on a phone, 邀朋友一起 raises the sheet and opens the room form", async () => {
     phone = true;
     const user = userEvent.setup();

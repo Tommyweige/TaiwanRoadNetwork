@@ -15,7 +15,6 @@ import {
   ResultBlock,
   RoomBlock,
   SearchBlock,
-  StaleBar,
 } from "./sections";
 import "./chrome.css";
 
@@ -179,7 +178,6 @@ export default function PhoneChrome({
           {showResult && <ResultSummary model={model} />}
           <Lead model={model} phone />
           <div className="sheet-body">
-            <StaleBar model={model} />
             <ModeBody model={model} phone />
             <PlaybackBlock model={model} />
             <Footnote model={model} />
