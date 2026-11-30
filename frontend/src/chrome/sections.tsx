@@ -161,7 +161,7 @@ export function Lead({ model, phone }: { model: ChromeModel; phone: boolean }) {
               {emptyMeeting && !inRoom && (
                 <button type="button" className="bordered" onClick={model.onOpenRoomPanel}>
                   <Users size={18} aria-hidden />
-                  加入房間
+                  邀朋友一起
                 </button>
               )}
             </div>

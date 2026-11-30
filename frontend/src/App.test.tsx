@@ -261,7 +261,9 @@ async function chooseRestaurant(user: UserEvent): Promise<void> {
 async function finishMeeting(user: UserEvent): Promise<void> {
   await addTwoFriends(user);
   await chooseRestaurant(user);
-  await user.click(screen.getByRole("button", { name: "找集合點" }));
+  // Picking a category already starts a search; the phone sheet then hides its main button.
+  const solve = screen.queryByRole("button", { name: "找集合點" });
+  if (solve) await user.click(solve);
   await user.click(await screen.findByRole("button", { name: "看結果" }));
   await screen.findByRole("heading", { name: /^集合點：/, hidden: true });
 }
@@ -676,8 +678,7 @@ describe("App", () => {
     expect(card.contains(screen.getByRole("searchbox", { name: "搜尋地點或地址" }))).toBe(false);
 
     const tabs = screen.getByRole("tablist", { name: "模式" });
-    expect(card.contains(tabs)).toBe(false);
-    expect(screen.getByRole("tab", { name: "找集合點" }).querySelector("svg")).toBeTruthy();
+    expect(card.contains(tabs)).toBe(true);
     expect(screen.queryByRole("tab", { name: "A→B 路線" })).toBeNull();
     expect(tabs.querySelectorAll('[role="tab"]')).toHaveLength(2);
 
@@ -690,22 +691,21 @@ describe("App", () => {
     await user.click(handle);
     expect(card.getAttribute("data-size")).toBe("expanded");
     expect(handle.getAttribute("aria-expanded")).toBe("true");
-    expect(mapState.props?.fitPadding).toEqual({ top: 100, bottom: 504, left: 24, right: 24 });
+    expect(mapState.props?.fitPadding).toEqual({ top: 84, bottom: 520, left: 24, right: 24 });
 
     await user.click(handle);
     expect(card.getAttribute("data-size")).toBe("collapsed");
     expect(handle.getAttribute("aria-expanded")).toBe("false");
-    expect(mapState.props?.fitPadding).toEqual({ top: 100, bottom: 200, left: 24, right: 24 });
+    expect(mapState.props?.fitPadding).toEqual({ top: 84, bottom: 200, left: 24, right: 24 });
 
     await user.click(handle);
     expect(card.getAttribute("data-size")).toBe("expanded");
 
     await chooseRestaurant(user);
-    await user.click(screen.getByRole("button", { name: "找集合點" }));
     await user.click(await screen.findByRole("button", { name: "看結果" }));
     await screen.findByRole("heading", { name: /^集合點：/, hidden: true });
     expect(card.getAttribute("data-size")).toBe("half");
-    expect(mapState.props?.fitPadding).toEqual({ top: 100, bottom: 440, left: 24, right: 24 });
+    expect(mapState.props?.fitPadding).toEqual({ top: 84, bottom: 392, left: 24, right: 24 });
 
     const summary = screen.getByRole("button", { name: /台北101.*朋友A/ });
     const distanceRows = () =>
@@ -723,35 +723,43 @@ describe("App", () => {
     expect(distanceRows().every((row) => (row.textContent ?? "").includes("約 1 分鐘"))).toBe(true);
   });
 
-  it("on a phone, the tab-bar send button runs the current mode", async () => {
+  it("on a phone, the sheet's main button appears once the mode can run, and runs it", async () => {
     phone = true;
     const user = userEvent.setup();
     render(<App />);
 
-    const send = screen.getByRole("button", { name: "送出" });
-    const tabs = screen.getByRole("tablist", { name: "模式" });
-    expect(send.parentElement).toBe(tabs.parentElement);
-    expect(send.parentElement?.lastElementChild).toBe(send);
-    expect((send as HTMLButtonElement).disabled).toBe(true);
+    const card = screen.getByRole("region", { name: "控制面板" });
+    expect(within(card).queryByRole("button", { name: "找集合點" })).toBeNull();
+    expect(within(card).getByText("搜尋地點或在地圖上點一下，加入第一位朋友。")).toBeTruthy();
+    expect(within(card).getByRole("button", { name: "用我的位置" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "送出" })).toBeNull();
 
     await addTwoFriends(user);
-    expect((screen.getByRole("button", { name: "送出" }) as HTMLButtonElement).disabled).toBe(false);
-    await user.click(screen.getByRole("button", { name: "送出" }));
+    await user.click(within(card).getByRole("button", { name: "找集合點" }));
     await waitFor(() => expect(fakeApi.solve).toHaveBeenCalledTimes(1));
     expect((fakeApi.solve.mock.calls[0]![0] as SolveRequest).destination).toBeUndefined();
 
     await user.click(screen.getByRole("tab", { name: "到指定地點" }));
-    expect((screen.getByRole("button", { name: "送出" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(card).queryByRole("button", { name: "開始計算" })).toBeNull();
     await clickMap(user, 121.56, 25.03);
     await clickMap(user, 121.57, 25.04);
     fakeApi.solve.mockClear();
-    const fixedSend = screen.getByRole("button", { name: "送出" });
-    expect((fixedSend as HTMLButtonElement).disabled).toBe(false);
-    await user.click(fixedSend);
+    await user.click(within(card).getByRole("button", { name: "開始計算" }));
     await waitFor(() => expect(fakeApi.solve).toHaveBeenCalledTimes(1));
     expect((fakeApi.solve.mock.calls[0]![0] as SolveRequest).destination).toEqual(
       expect.objectContaining({ lng: 121.56, lat: 25.03 }),
     );
+  });
+
+  it("on a phone, 邀朋友一起 raises the sheet and opens the room form", async () => {
+    phone = true;
+    const user = userEvent.setup();
+    render(<App />);
+
+    const card = screen.getByRole("region", { name: "控制面板" });
+    await user.click(within(card).getByRole("button", { name: "邀朋友一起" }));
+    expect(card.getAttribute("data-size")).toBe("expanded");
+    expect(within(card).getByRole("button", { name: "一起看地圖" }).getAttribute("aria-expanded")).toBe("true");
   });
 
   it("shows the network message when the backend is unreachable", async () => {
@@ -774,10 +782,10 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: "搜尋" }));
   }
 
-  it("shows 設定我在哪裡 as text in meeting mode, with no switch button", () => {
+  it("shows no search target switch in meeting mode: the placeholder says what a pick does", () => {
     render(<App />);
 
-    expect(screen.getByText("設定我在哪裡")).toBeTruthy();
+    expect(screen.getByRole("searchbox", { name: "搜尋地點或地址" }).getAttribute("placeholder")).toBe("搜尋地點，例如 台北車站");
     expect(screen.queryByRole("button", { name: /放到/ })).toBeNull();
   });
 
@@ -1210,7 +1218,7 @@ describe("App", () => {
     await clickMap(user, 118.317, 24.449);
 
     expect(screen.getByRole("alert").textContent).toBe(offIsland);
-    expect(screen.getByText("在地圖上點一下放目的地")).toBeTruthy();
+    expect(screen.getByText("搜尋或在地圖上點一下，先放目的地。")).toBeTruthy();
     expect(fakeApi.snapCheck).not.toHaveBeenCalled();
   });
 
