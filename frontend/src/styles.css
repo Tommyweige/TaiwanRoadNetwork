@@ -753,7 +753,8 @@ button.outline.solve-cancel {
   gap: 8px;
 }
 .room-join label {
-  flex: 1 1 8rem;
+  flex: 1 1 6rem;
+  min-width: 0;
 }
 .you-tag {
   flex: 0 0 auto;
@@ -770,6 +771,10 @@ button.outline.solve-cancel {
 .maplibregl-marker.friend-marker {
   z-index: 3;
   opacity: 1 !important;
+}
+.maplibregl-marker.friend-marker.friend-marker--self {
+  z-index: 4;
+  box-shadow: 0 0 0 3px var(--accent), 0 0 14px 3px var(--friend-color);
 }
 
 /* Warning markers and the panel bits that explain a point that cannot be used. */

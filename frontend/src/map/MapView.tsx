@@ -105,7 +105,7 @@ interface Props {
 }
 
 export interface CameraRequest {
-  event: "search-pick" | "search-fly" | "tab-switched" | "compute-started";
+  event: "search-pick" | "search-fly" | "tab-switched" | "compute-started" | "room-entered";
   seq: number;
   /** Fly here immediately when ``event`` is ``search-fly``. */
   center?: [number, number];
@@ -342,6 +342,8 @@ export default function MapView({
     };
     map.on("zoom", syncZoom);
     syncZoom();
+    // Pins that share a spot fan out by screen distance, so re-check when the zoom settles.
+    map.on("zoomend", () => markersRef.current?.spread());
     // Text links only. The capsule's own button folds and opens them.
     map.addControl(new maplibregl.AttributionControl({ compact: false }));
     const attrib = map.getContainer().querySelector(".maplibregl-ctrl-attrib");
@@ -502,7 +504,9 @@ export default function MapView({
         ? { type: "point-added", source: "search" }
         : request.event === "compute-started"
           ? { type: "compute-started" }
-          : { type: "tab-switched" };
+          : request.event === "room-entered"
+            ? { type: "room-entered" }
+            : { type: "tab-switched" };
     planAndRun(
       map,
       memoryRef,
