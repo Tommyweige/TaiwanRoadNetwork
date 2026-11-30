@@ -22,6 +22,14 @@ function writeOpen(open: boolean): void {
   }
 }
 
+/** Keeps up to four digits, turning full-width IME digits into ASCII first. */
+function digitsOnly(text: string): string {
+  return text
+    .replace(/[\uFF10-\uFF19]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+    .replace(/\D/g, "")
+    .slice(0, 4);
+}
+
 /** Create or join a shared map room. The form stays collapsed until one click opens it. */
 export default function RoomPanel({ room }: { room: RoomPanelModel }) {
   const [name, setName] = useState("");
@@ -35,15 +43,22 @@ export default function RoomPanel({ room }: { room: RoomPanelModel }) {
   const banner = room.linkError ?? (room.needsHomeLink ? room.error : null);
 
   const sectionRef = useRef<HTMLElement>(null);
+  const errorRef = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     if (room.openNonce > 0) {
       setOpen(true);
       writeOpen(true);
-      // Asked for from elsewhere (邀朋友一起): bring the form into view once the phone sheet has risen.
-      const timer = setTimeout(() => sectionRef.current?.scrollIntoView?.({ block: "start", behavior: "smooth" }), 380);
+      // Asked for from elsewhere (加入或開房間): bring the form into view once the phone sheet has risen.
+      const timer = setTimeout(() => sectionRef.current?.scrollIntoView?.({ block: "end", behavior: "smooth" }), 380);
       return () => clearTimeout(timer);
     }
   }, [room.openNonce]);
+
+  useEffect(() => {
+    if (open && room.error && !room.needsHomeLink) {
+      errorRef.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+    }
+  }, [open, room.error, room.needsHomeLink]);
 
   function toggle() {
     setOpen((value) => {
@@ -132,22 +147,31 @@ export default function RoomPanel({ room }: { room: RoomPanelModel }) {
             <button type="button" className="primary" disabled={busy} onClick={() => room.onCreate(name, password)}>
               {busy ? "連線中…" : "開房間"}
             </button>
-            <div className="room-join">
+            {/* A form, so the keyboard's Go key joins too. The button is never silently disabled:
+                a short code gets a message instead of a dead tap. */}
+            <form
+              className="room-join"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!busy) room.onJoin(code, password, name);
+              }}
+            >
               <label>
                 房間代碼
                 <input
                   inputMode="numeric"
                   autoComplete="off"
+                  enterKeyHint="go"
                   maxLength={4}
                   value={code}
                   placeholder="4 位數"
-                  onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 4))}
+                  onChange={(event) => setCode(digitsOnly(event.target.value))}
                 />
               </label>
-              <button type="button" disabled={busy || code.length !== 4} onClick={() => room.onJoin(code, password, name)}>
-                加入房間
+              <button type="submit" className={code.length === 4 ? "bordered" : undefined} disabled={busy}>
+                {busy ? "連線中…" : "加入房間"}
               </button>
-            </div>
+            </form>
           </>
         )}
         {banner && !room.roomExpired && (
@@ -164,7 +188,7 @@ export default function RoomPanel({ room }: { room: RoomPanelModel }) {
           </p>
         )}
         {room.error && !room.needsHomeLink && (
-          <p className="warn" role="alert">
+          <p ref={errorRef} className="warn" role="alert">
             {room.error}
           </p>
         )}

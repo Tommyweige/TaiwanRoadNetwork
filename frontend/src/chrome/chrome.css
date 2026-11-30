@@ -906,3 +906,25 @@
   flex: 0 0 auto;
   white-space: nowrap;
 }
+
+/* Inline 改名 offer after joining a room as 朋友B. */
+.rename-prompt {
+  margin: 0 0 12px;
+}
+
+.rename-prompt__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.rename-prompt__row input {
+  flex: 1 1 10rem;
+  min-width: 0;
+  background: var(--grouped);
+}
+
+.rename-prompt__row button {
+  flex: 0 0 auto;
+}

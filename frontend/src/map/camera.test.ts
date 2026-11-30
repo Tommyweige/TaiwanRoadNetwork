@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   INITIAL_CAMERA_MEMORY,
+  POINTS_MAX_ZOOM,
+  ROOM_FIT_DURATION_MS,
   boundsOf,
   planCamera,
   type Bounds,
@@ -290,5 +292,29 @@ describe("planCamera", () => {
       [120.5, 24.8],
     ]);
     expect(bounds).toEqual(boundsBefore);
+  });
+});
+
+describe("room-entered", () => {
+  it("fits everyone in the room in 600 ms, no closer than zoom 14, even after the user panned", () => {
+    const points: LngLat[] = [
+      [121.5, 25.0],
+      [121.6, 25.1],
+    ];
+    const { move } = planCamera(occupied, { type: "room-entered" }, { points, zoom: 8 });
+    expect(move).toEqual({
+      kind: "fit",
+      bounds: [121.5, 25.0, 121.6, 25.1],
+      maxZoom: POINTS_MAX_ZOOM,
+      extraTop: 0,
+      duration: ROOM_FIT_DURATION_MS,
+    });
+    expect(POINTS_MAX_ZOOM).toBe(14);
+    expect(ROOM_FIT_DURATION_MS).toBe(600);
+  });
+
+  it("centres on the only person in the room", () => {
+    const { move } = planCamera(INITIAL_CAMERA_MEMORY, { type: "room-entered" }, view);
+    expect(move).toEqual(expect.objectContaining({ kind: "center", center: [121.5, 25], duration: ROOM_FIT_DURATION_MS }));
   });
 });

@@ -7,6 +7,7 @@ export type CameraEvent =
   | { type: "point-added"; source: "map" | "search" | "drag" }
   | { type: "tab-switched" } // to a tab with no result
   | { type: "compute-started" } // frame every point, even after the user has panned
+  | { type: "room-entered" } // joined or rejoined (F5) a room: show everyone
   | { type: "result-ready"; bounds: Bounds }
   | { type: "viewport-resized" }
   | { type: "user-moved-map" };
@@ -32,6 +33,8 @@ export const CENTER_ZOOM = 13;
 export const POINTS_MAX_ZOOM = 14;
 export const RESULT_MAX_ZOOM = 14;
 export const FIT_DURATION_MS = 800;
+/** Entering a room is a short, quick move to everyone in it. */
+export const ROOM_FIT_DURATION_MS = 600;
 export const PIN_TOP_PADDING = 40;
 
 export function boundsOf(points: LngLat[]): Bounds {
@@ -50,7 +53,7 @@ export function boundsOf(points: LngLat[]): Bounds {
   return [minLng, minLat, maxLng, maxLat];
 }
 
-function framePoints(points: LngLat[], zoom: number): CameraMove {
+function framePoints(points: LngLat[], zoom: number, duration = FIT_DURATION_MS): CameraMove {
   const [only] = points;
   if (only === undefined) return { kind: "none" };
   if (points.length === 1) {
@@ -58,7 +61,7 @@ function framePoints(points: LngLat[], zoom: number): CameraMove {
       kind: "center",
       center: [only[0], only[1]],
       zoom: Math.max(zoom, CENTER_ZOOM),
-      duration: FIT_DURATION_MS,
+      duration,
     };
   }
   return {
@@ -66,7 +69,7 @@ function framePoints(points: LngLat[], zoom: number): CameraMove {
     bounds: boundsOf(points),
     maxZoom: POINTS_MAX_ZOOM,
     extraTop: 0,
-    duration: FIT_DURATION_MS,
+    duration,
   };
 }
 
@@ -91,6 +94,8 @@ export function planCamera(
       return settle(memory, framePoints(view.points, view.zoom));
     case "compute-started":
       return settle(memory, framePoints(view.points, view.zoom));
+    case "room-entered":
+      return settle(memory, framePoints(view.points, view.zoom, ROOM_FIT_DURATION_MS));
     case "result-ready": {
       const [minLng, minLat, maxLng, maxLat] = event.bounds;
       return settle(memory, {

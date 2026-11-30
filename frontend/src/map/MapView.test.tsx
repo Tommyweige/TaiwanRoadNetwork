@@ -204,6 +204,14 @@ vi.mock("./maplibreSetup", () => {
     getLngLat() {
       return { lng: this.lng, lat: this.lat };
     }
+    private offset = { x: 0, y: 0 };
+    getOffset() {
+      return this.offset;
+    }
+    setOffset(offset: [number, number]) {
+      this.offset = { x: offset[0], y: offset[1] };
+      return this;
+    }
     remove() {
       this.el.remove();
     }

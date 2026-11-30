@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { LocateFixed, Search, Users } from "lucide-react";
 import FriendStats from "../components/FriendStats";
 import FriendList from "../components/FriendList";
@@ -87,9 +88,18 @@ export function SearchBlock({ model }: { model: ChromeModel }) {
   );
 }
 
+/** This browser's own pin in a shared room, if any. */
+function selfFriend(model: ChromeModel) {
+  const selfId = model.room.selfId;
+  return selfId === null ? undefined : model.friends.find((friend) => friend.id === selfId);
+}
+
 /** What to do next when there is nothing to compute yet. Null once the main button can run. */
 function nextStep(model: ChromeModel): string | null {
   const inRoom = model.room.selfId !== null;
+  if (!model.isFixed && selfFriend(model)?.placed === false) {
+    return "拖曳有藍框的標記到你的位置，或搜尋地點設定你在哪裡。";
+  }
   if (model.isFixed) {
     if (model.destination === null) return "搜尋或在地圖上點一下，先放目的地。";
     if (model.friends.length === 0) return "再加入出發的人，1 到 10 位都可以。";
@@ -100,6 +110,68 @@ function nextStep(model: ChromeModel): string | null {
   }
   if (model.friends.length === 1) return inRoom ? "等另一位朋友加入後就能找集合點。" : "再加一位朋友就能找集合點。";
   return null;
+}
+
+/** Default seat names the room hands out: 朋友A … 朋友J. */
+const DEFAULT_SEAT_NAME = /^朋友[A-J]$/u;
+const RENAME_DISMISSED_KEY = "trn.rename-dismissed";
+
+function renameDismissed(code: string | null): boolean {
+  try {
+    return code !== null && sessionStorage.getItem(RENAME_DISMISSED_KEY) === code;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Joined without a name: offer one, inline. It never blocks the map or the main button,
+ * and 先不用 hides it for this room in this tab.
+ */
+export function RenamePrompt({ model }: { model: ChromeModel }) {
+  const self = selfFriend(model);
+  const code = model.room.code;
+  const [text, setText] = useState("");
+  const [dismissed, setDismissed] = useState(() => renameDismissed(code));
+  useEffect(() => setDismissed(renameDismissed(code)), [code]);
+  if (!self || dismissed || !DEFAULT_SEAT_NAME.test(self.name.trim())) return null;
+  const dismiss = () => {
+    setDismissed(true);
+    try {
+      if (code !== null) sessionStorage.setItem(RENAME_DISMISSED_KEY, code);
+    } catch {
+      // Private mode: hidden for this mount only.
+    }
+  };
+  return (
+    <form
+      className="rename-prompt"
+      aria-label="改名字"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const name = text.trim();
+        if (name !== "") model.onRename(self.id, name);
+      }}
+    >
+      <p className="sheet-lead__text">大家看到的你叫「{self.name}」。要換成你的名字嗎？</p>
+      <div className="rename-prompt__row">
+        <input
+          aria-label="你的名字"
+          placeholder="你的名字"
+          maxLength={20}
+          enterKeyHint="done"
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+        />
+        <button type="submit" className="bordered" disabled={text.trim() === ""}>
+          改名
+        </button>
+        <button type="button" className="link" onClick={dismiss}>
+          先不用
+        </button>
+      </div>
+    </form>
+  );
 }
 
 /** Solve progress: message, bar, cancel and retry. */
@@ -141,6 +213,7 @@ export function Lead({ model, phone }: { model: ChromeModel; phone: boolean }) {
   return (
     <div className="sheet-lead">
       <RoomExpiredCallout model={model} />
+      {!model.isFixed && <RenamePrompt model={model} />}
       {phone && model.error && (
         <p className="error" role="alert">
           {model.error}
@@ -163,7 +236,7 @@ export function Lead({ model, phone }: { model: ChromeModel; phone: boolean }) {
               {emptyMeeting && !inRoom && (
                 <button type="button" className="bordered" onClick={model.onOpenRoomPanel}>
                   <Users size={18} aria-hidden />
-                  邀朋友一起
+                  加入或開房間
                 </button>
               )}
             </div>

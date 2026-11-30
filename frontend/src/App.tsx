@@ -641,6 +641,16 @@ export default function App() {
     if (isPhone && activeError) dispatchSheet({ type: "resultShown" });
   }, [activeError, isPhone]);
 
+  // Entering a room (a link, the join form, or F5 rejoining): show everyone in it.
+  // On a phone the sheet drops to its short strip so the map is what you see.
+  const roomSelfId = session.room.selfId;
+  useEffect(() => {
+    if (roomSelfId === null) return;
+    if (isPhone) dispatchSheet({ type: "set", size: "collapsed" });
+    setCamera((prev) => ({ event: "room-entered", seq: (prev?.seq ?? 0) + 1 }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per seat, not again when isPhone flips
+  }, [roomSelfId]);
+
   const resultRef = useRef<HTMLDivElement>(null);
   const scrolledForRun = useRef<MapRun | null>(null);
   useEffect(() => {

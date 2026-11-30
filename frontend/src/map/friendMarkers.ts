@@ -65,6 +65,40 @@ function markerElement(): HTMLDivElement {
 
 const NONE_LOCKED: ReadonlySet<string> = new Set();
 
+/** Markers closer than this on screen are fanned out so each can be seen and dragged. */
+export const SPREAD_PX = 48;
+
+/**
+ * Screen offsets that fan out markers sitting on (nearly) the same spot. Markers within
+ * `SPREAD_PX / 2` of each other form a group; a group of n goes round a circle whose
+ * neighbours are `SPREAD_PX` apart. `first` (this browser's own pin) takes the top position.
+ * Returns only ids that move.
+ */
+export function spreadOffsets(
+  points: { id: string; x: number; y: number }[],
+  first: string | null = null,
+): Map<string, [number, number]> {
+  const near = SPREAD_PX / 2;
+  const ordered = [...points].sort((a, b) => (a.id === first ? -1 : b.id === first ? 1 : 0));
+  const groups: { x: number; y: number; ids: string[] }[] = [];
+  for (const p of ordered) {
+    const group = groups.find((g) => Math.hypot(g.x - p.x, g.y - p.y) < near);
+    if (group) group.ids.push(p.id);
+    else groups.push({ x: p.x, y: p.y, ids: [p.id] });
+  }
+  const out = new Map<string, [number, number]>();
+  for (const g of groups) {
+    const n = g.ids.length;
+    if (n < 2) continue;
+    const radius = SPREAD_PX / (2 * Math.sin(Math.PI / n));
+    g.ids.forEach((id, i) => {
+      const angle = -Math.PI / 2 + (2 * Math.PI * i) / n;
+      out.set(id, [Math.round(radius * Math.cos(angle)), Math.round(radius * Math.sin(angle))]);
+    });
+  }
+  return out;
+}
+
 /** Keeps one DOM marker per friend in sync with the friend list. Locked pins cannot be dragged. */
 export class FriendMarkers {
   private readonly markers = new Map<string, maplibregl.Marker>();
@@ -110,6 +144,12 @@ export class FriendMarkers {
         let home: [number, number] = [f.lng, f.lat];
         let moved = false;
         m.on("dragstart", () => {
+          const offset = m.getOffset();
+          if (offset.x !== 0 || offset.y !== 0) {
+            // Pick the pin up where it is drawn, not where its shared spot is.
+            const drawn = this.map.project(m.getLngLat()).add(offset);
+            m.setOffset([0, 0]).setLngLat(this.map.unproject(drawn));
+          }
           const cur = m.getLngLat();
           home = [cur.lng, cur.lat];
           moved = false;
@@ -148,6 +188,8 @@ export class FriendMarkers {
       const warning = warnings[f.id];
       el.classList.toggle("friend-marker--warn", Boolean(warning));
       el.classList.toggle("friend-marker--locked", isLocked);
+      // In a room, the one pin this browser may move is its own: ring it and keep it on top.
+      el.classList.toggle("friend-marker--self", locked.size > 0 && !isLocked);
       el.style.setProperty("--friend-color", f.color);
       const text = markerTextColor(f.color);
       el.style.color = text.color;
@@ -161,6 +203,28 @@ export class FriendMarkers {
         this.markers.delete(id);
         this.dragging.delete(id);
       }
+    }
+    this.selfId = locked.size > 0 ? (friends.find((f) => !locked.has(f.id))?.id ?? null) : null;
+    this.spread();
+  }
+
+  private selfId: string | null = null;
+
+  /** Fans out markers that overlap on screen. Called after a sync and when the zoom changes. */
+  spread(): void {
+    const points: { id: string; x: number; y: number }[] = [];
+    for (const [id, marker] of this.markers) {
+      if (this.dragging.has(id)) continue;
+      const p = this.map.project(marker.getLngLat());
+      points.push({ id, x: p.x, y: p.y });
+    }
+    const offsets = spreadOffsets(points, this.selfId);
+    for (const { id } of points) {
+      const marker = this.markers.get(id);
+      if (!marker) continue;
+      const [x, y] = offsets.get(id) ?? [0, 0];
+      const cur = marker.getOffset();
+      if (cur.x !== x || cur.y !== y) marker.setOffset([x, y]);
     }
   }
 

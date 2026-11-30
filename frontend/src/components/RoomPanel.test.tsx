@@ -89,10 +89,10 @@ describe("RoomPanel", () => {
     await user.type(screen.getByLabelText("你的名字"), "小明");
     await user.type(screen.getByLabelText("密碼（可不填）"), "secret");
     const code = screen.getByLabelText("房間代碼");
-    expect((screen.getByRole("button", { name: "加入房間" }) as HTMLButtonElement).disabled).toBe(true);
+    // Never a dead tap: a short code still reaches onJoin, which answers with a message.
+    expect((screen.getByRole("button", { name: "加入房間" }) as HTMLButtonElement).disabled).toBe(false);
     await user.type(code, "12ab42");
     expect((code as HTMLInputElement).value).toBe("1242");
-    expect((screen.getByRole("button", { name: "加入房間" }) as HTMLButtonElement).disabled).toBe(false);
 
     await user.click(screen.getByRole("button", { name: "一起看地圖" }));
     await user.click(screen.getByRole("button", { name: "一起看地圖" }));
@@ -103,6 +103,33 @@ describe("RoomPanel", () => {
     expect(model.onCreate).toHaveBeenCalledWith("小明", "secret");
     await user.click(screen.getByRole("button", { name: "加入房間" }));
     expect(model.onJoin).toHaveBeenCalledWith("1242", "secret", "小明");
+  });
+
+  it("joins from the keyboard's Go key and passes a short code on so the user gets a message", async () => {
+    const user = userEvent.setup();
+    const model = room();
+    render(<RoomPanel room={model} />);
+    await user.click(screen.getByRole("button", { name: "一起看地圖" }));
+
+    await user.type(screen.getByLabelText("房間代碼"), "12");
+    await user.click(screen.getByRole("button", { name: "加入房間" }));
+    expect(model.onJoin).toHaveBeenLastCalledWith("12", "", "");
+
+    await user.type(screen.getByLabelText("房間代碼"), "34{Enter}");
+    expect(model.onJoin).toHaveBeenLastCalledWith("1234", "", "");
+  });
+
+  it("normalizes full-width digits typed on mobile IME keyboards", async () => {
+    const user = userEvent.setup();
+    const model = room();
+    render(<RoomPanel room={model} />);
+    await user.click(screen.getByRole("button", { name: "一起看地圖" }));
+
+    const input = screen.getByLabelText("房間代碼") as HTMLInputElement;
+    await user.type(input, "１２３４");
+    expect(input.value).toBe("1234");
+    await user.click(screen.getByRole("button", { name: "加入房間" }));
+    expect(model.onJoin).toHaveBeenLastCalledWith("1234", "", "");
   });
 
   it("collapses an open room the same way, and copy and leave still run", async () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FRIEND_COLORS } from "../components/friends";
-import { avatarInitial, markerTextColor, markerTitle } from "./friendMarkers";
+import { SPREAD_PX, avatarInitial, markerTextColor, markerTitle, spreadOffsets } from "./friendMarkers";
 
 const DARK_TEXT = "#111318";
 const WHITE_TEXT = "#ffffff";
@@ -72,5 +72,44 @@ describe("markerTextColor", () => {
         expect(ratio, background).toBeGreaterThanOrEqual(4.5);
       }
     }
+  });
+});
+
+describe("spreadOffsets", () => {
+  const dist = (a: [number, number], b: [number, number]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+
+  it("leaves markers that are already apart where they are", () => {
+    const out = spreadOffsets([
+      { id: "a", x: 100, y: 100 },
+      { id: "b", x: 200, y: 100 },
+    ]);
+    expect(out.size).toBe(0);
+  });
+
+  it("fans out pins on the same spot about 48px apart, own pin on top", () => {
+    const out = spreadOffsets(
+      [
+        { id: "a", x: 100, y: 100 },
+        { id: "b", x: 100, y: 100 },
+        { id: "me", x: 101, y: 100 },
+      ],
+      "me",
+    );
+    expect(out.size).toBe(3);
+    const [me, a, b] = [out.get("me")!, out.get("a")!, out.get("b")!];
+    expect(me[0]).toBe(0);
+    expect(me[1]).toBeLessThan(0);
+    for (const [p, q] of [[me, a], [a, b], [b, me]] as const) {
+      expect(dist(p, q)).toBeGreaterThanOrEqual(SPREAD_PX - 1);
+      expect(dist(p, q)).toBeLessThanOrEqual(SPREAD_PX + 1);
+    }
+  });
+
+  it("puts two pins on one spot 48px apart", () => {
+    const out = spreadOffsets([
+      { id: "a", x: 0, y: 0 },
+      { id: "b", x: 0, y: 0 },
+    ]);
+    expect(dist(out.get("a")!, out.get("b")!)).toBe(SPREAD_PX);
   });
 });

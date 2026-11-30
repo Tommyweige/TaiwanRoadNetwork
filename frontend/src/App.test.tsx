@@ -25,7 +25,9 @@ const mapState = vi.hoisted(() => ({
     pendingLabel?: string;
     onConfirmPending?: () => void;
     markerWarnings?: Record<string, string>;
-    camera?: { event: "search-pick" | "tab-switched"; seq: number } | null;
+    camera?: { event: "search-pick" | "tab-switched" | "room-entered"; seq: number } | null;
+    markers?: { id: string; name: string }[];
+    lockedFriendIds?: ReadonlySet<string>;
     fitPadding?: { top: number; right: number; bottom: number; left: number };
     controlsHost?: HTMLElement | null;
     metroRoutes?: { name: string; color: string }[];
@@ -268,6 +270,41 @@ async function finishMeeting(user: UserEvent): Promise<void> {
   await screen.findByRole("heading", { name: /^集合點：/, hidden: true });
 }
 
+/** Minimal room socket: opens at once, records what is sent, and lets a test speak for the server. */
+class FakeRoomSocket {
+  static instances: FakeRoomSocket[] = [];
+  readyState = 0;
+  sent: Record<string, unknown>[] = [];
+  private listeners = new Map<string, Set<(event: { data?: unknown }) => void>>();
+  constructor() {
+    FakeRoomSocket.instances.push(this);
+  }
+  addEventListener(type: string, listener: (event: { data?: unknown }) => void) {
+    const set = this.listeners.get(type) ?? new Set();
+    set.add(listener);
+    this.listeners.set(type, set);
+    if (type === "open") {
+      queueMicrotask(() => {
+        this.readyState = 1;
+        listener({});
+      });
+    }
+  }
+  removeEventListener(type: string, listener: (event: { data?: unknown }) => void) {
+    this.listeners.get(type)?.delete(listener);
+  }
+  send(data: string) {
+    this.sent.push(JSON.parse(data) as Record<string, unknown>);
+  }
+  close() {
+    this.readyState = 3;
+    for (const listener of this.listeners.get("close") ?? []) listener({});
+  }
+  serverMessage(payload: unknown) {
+    for (const listener of this.listeners.get("message") ?? []) listener({ data: JSON.stringify(payload) });
+  }
+}
+
 describe("App", () => {
   beforeEach(() => {
     phone = false;
@@ -294,6 +331,98 @@ describe("App", () => {
   afterEach(() => {
     cleanup();
     vi.useRealTimers();
+  });
+
+  it("on a phone, joins a room by code, shows everyone, and offers a name without blocking", async () => {
+    phone = true;
+    FakeRoomSocket.instances = [];
+    vi.stubGlobal(
+      "WebSocket",
+      vi.fn(function WebSocket() {
+        return new FakeRoomSocket();
+      }),
+    );
+    try {
+      const user = userEvent.setup();
+      render(<App />);
+      const card = screen.getByRole("region", { name: "控制面板" });
+      await user.click(within(card).getByRole("button", { name: "加入或開房間" }));
+      await user.type(within(card).getByLabelText("房間代碼"), "1234");
+      await user.click(within(card).getByRole("button", { name: "加入房間" }));
+      await waitFor(() => expect(FakeRoomSocket.instances).toHaveLength(1));
+      const socket = FakeRoomSocket.instances[0]!;
+      await waitFor(() => expect(socket.sent[0]).toEqual(expect.objectContaining({ op: "join", code: "1234" })));
+
+      const before = mapState.props?.camera?.seq ?? 0;
+      act(() =>
+        socket.serverMessage({
+          op: "room",
+          code: "1234",
+          self_id: "f2",
+          friends: [
+            { id: "f1", slot: 0, name: "小明", color: "#00E5FF", lng: 121.5654, lat: 25.033, placed: false },
+            { id: "f2", slot: 1, name: "朋友B", color: "#FF2BD6", lng: 121.5654, lat: 25.033, placed: false },
+          ],
+        }),
+      );
+
+      expect(mapState.props?.camera?.event).toBe("room-entered");
+      expect(mapState.props?.camera?.seq ?? 0).toBeGreaterThan(before);
+      expect(card.getAttribute("data-size")).toBe("collapsed");
+      expect(mapState.props?.lockedFriendIds?.has("f1")).toBe(true);
+      expect(mapState.props?.lockedFriendIds?.has("f2")).toBe(false);
+      expect(within(card).getByText("拖曳有藍框的標記到你的位置，或搜尋地點設定你在哪裡。")).toBeTruthy();
+
+      const prompt = within(card).getByRole("form", { name: "改名字" });
+      expect(within(prompt).getByText("大家看到的你叫「朋友B」。要換成你的名字嗎？")).toBeTruthy();
+      await user.type(within(prompt).getByLabelText("你的名字"), "阿華");
+      await user.click(within(prompt).getByRole("button", { name: "改名" }));
+      await waitFor(() =>
+        expect(socket.sent).toContainEqual(expect.objectContaining({ op: "rename", name: "阿華" })),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+      cleanup();
+      window.history.replaceState(null, "", "/");
+      sessionStorage.clear();
+      localStorage.clear();
+    }
+  });
+
+  it("hides the rename offer for this room after 先不用", async () => {
+    phone = true;
+    FakeRoomSocket.instances = [];
+    vi.stubGlobal(
+      "WebSocket",
+      vi.fn(function WebSocket() {
+        return new FakeRoomSocket();
+      }),
+    );
+    try {
+      const user = userEvent.setup();
+      render(<App />);
+      const card = screen.getByRole("region", { name: "控制面板" });
+      await user.click(within(card).getByRole("button", { name: "加入或開房間" }));
+      await user.type(within(card).getByLabelText("房間代碼"), "5678");
+      await user.click(within(card).getByRole("button", { name: "加入房間" }));
+      await waitFor(() => expect(FakeRoomSocket.instances).toHaveLength(1));
+      act(() =>
+        FakeRoomSocket.instances[0]!.serverMessage({
+          op: "room",
+          code: "5678",
+          self_id: "f2",
+          friends: [{ id: "f2", slot: 1, name: "朋友B", color: "#FF2BD6", lng: 121.5, lat: 25.03 }],
+        }),
+      );
+      await user.click(within(card).getByRole("button", { name: "先不用" }));
+      expect(within(card).queryByRole("form", { name: "改名字" })).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+      cleanup();
+      window.history.replaceState(null, "", "/");
+      sessionStorage.clear();
+      localStorage.clear();
+    }
   });
 
   it("gives the map the 捷運 routes", async () => {
@@ -765,13 +894,13 @@ describe("App", () => {
     expect(recalc.closest(".sheet-body")).toBeNull();
   });
 
-  it("on a phone, 邀朋友一起 raises the sheet and opens the room form", async () => {
+  it("on a phone, 加入或開房間 raises the sheet and opens the room form", async () => {
     phone = true;
     const user = userEvent.setup();
     render(<App />);
 
     const card = screen.getByRole("region", { name: "控制面板" });
-    await user.click(within(card).getByRole("button", { name: "邀朋友一起" }));
+    await user.click(within(card).getByRole("button", { name: "加入或開房間" }));
     expect(card.getAttribute("data-size")).toBe("expanded");
     expect(within(card).getByRole("button", { name: "一起看地圖" }).getAttribute("aria-expanded")).toBe("true");
   });
