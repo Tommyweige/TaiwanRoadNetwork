@@ -1,20 +1,26 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
-import { ChevronDown, Ellipsis, Flag, Send, Users } from "lucide-react";
+import { ChevronDown, Ellipsis } from "lucide-react";
 import { destinationName } from "../components/destination";
 import type { SheetAction, SheetSize } from "../components/sheet";
 import { resultSummary } from "./resultSummary";
 import type { ChromeModel } from "./model";
-import { ShopCategories } from "../components/SolveControls";
-import { AlgoBlock, Footnote, ModeBody, PlaybackBlock, ResultBlock, RoomBlock, SearchBlock, StaleBar } from "./sections";
+import {
+  AlgoBlock,
+  Footnote,
+  Lead,
+  ModeBody,
+  ModeSegments,
+  PlaybackBlock,
+  PrimaryAction,
+  ResultBlock,
+  RoomBlock,
+  SearchBlock,
+  StaleBar,
+} from "./sections";
 import "./chrome.css";
 
 /** Releases that moved less than this many px count as a tap. */
 const TAP_SLOP_PX = 6;
-
-const TABS: { value: ChromeModel["mode"]; label: string; Icon: typeof Users }[] = [
-  { value: "meeting", label: "找集合點", Icon: Users },
-  { value: "fixed", label: "到指定地點", Icon: Flag },
-];
 
 function Grabber({ size, onSheet }: { size: SheetSize; onSheet: (action: SheetAction) => void }) {
   const startY = useRef<number | null>(null);
@@ -149,52 +155,7 @@ function MapMenu({ onHost }: { onHost: (el: HTMLElement | null) => void }) {
   );
 }
 
-function canSend(model: ChromeModel): boolean {
-  if (model.solving) return false;
-  return model.isFixed ? model.canFixed : model.canSolve;
-}
-
-function TabBar({ model }: { model: ChromeModel }) {
-  const showCategories = !model.isFixed && model.friends.length >= 1;
-  return (
-    <div className="chrome-tabbar chrome-glass chrome-glass--thin">
-      {showCategories && (
-        <div className="chrome-tabbar__categories">
-          <ShopCategories categories={model.categories} onToggleCategory={model.onToggleCategory} />
-        </div>
-      )}
-      <div className="chrome-tabbar__row">
-        <div className="chrome-tabs" role="tablist" aria-label="模式">
-          {TABS.map((tab) => (
-            <button
-              key={tab.value}
-              type="button"
-              role="tab"
-              aria-selected={model.mode === tab.value}
-              className={model.mode === tab.value ? "is-selected" : undefined}
-              onClick={() => model.onMode(tab.value)}
-            >
-              <tab.Icon size={20} aria-hidden />
-              <span>{tab.label}</span>
-            </button>
-          ))}
-        </div>
-        <button
-          type="button"
-          className="chrome-send"
-          aria-label="送出"
-          title="送出"
-          disabled={!canSend(model)}
-          onClick={() => (model.isFixed ? model.onFixedSolve() : model.onSolve())}
-        >
-          <Send size={20} aria-hidden />
-        </button>
-      </div>
-    </div>
-  );
-}
-
-/** Phone chrome: search and a … menu, a card with a grabber, and a bottom tab bar. */
+/** Phone chrome: a search capsule on top, and one sheet with the mode switch, the next step and the main button. */
 export default function PhoneChrome({
   model,
   onControlsHost,
@@ -202,24 +163,31 @@ export default function PhoneChrome({
   model: ChromeModel;
   onControlsHost: (el: HTMLElement | null) => void;
 }) {
+  const showResult = model.run !== null && model.shownResult !== null;
   return (
     <>
-      <div className="chrome-capsule chrome-glass chrome-glass--thin" role="group" aria-label="搜尋">
+      <div className="chrome-capsule chrome-glass" role="group" aria-label="搜尋">
         <SearchBlock model={model} />
         <MapMenu onHost={onControlsHost} />
       </div>
       <section className="chrome-card chrome-glass chrome-glass--readable" data-size={model.sheetSize} aria-label="控制面板">
         <Grabber size={model.sheetSize} onSheet={model.onSheet} />
-        <div className="chrome-scroll">
-          {model.run && model.shownResult ? <ResultSummary model={model} /> : <p className="chrome-card__status">{model.summary}</p>}
-          <StaleBar model={model} />
-          <ModeBody model={model} />
-          <PlaybackBlock model={model} />
-          <Footnote model={model} />
-          <RoomBlock model={model} />
+        <div className="sheet-header">
+          <ModeSegments model={model} />
         </div>
+        <div className="chrome-scroll">
+          {showResult && <ResultSummary model={model} />}
+          <Lead model={model} phone />
+          <div className="sheet-body">
+            <StaleBar model={model} />
+            <ModeBody model={model} phone />
+            <PlaybackBlock model={model} />
+            <Footnote model={model} />
+            <RoomBlock model={model} />
+          </div>
+        </div>
+        <PrimaryAction model={model} />
       </section>
-      <TabBar model={model} />
     </>
   );
 }

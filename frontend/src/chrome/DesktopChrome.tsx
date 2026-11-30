@@ -1,5 +1,5 @@
 import type { ChromeModel } from "./model";
-import { AlgoBlock, Footnote, ModeBody, ModeSegments, PlaybackBlock, ResultBlock, RoomBlock, SearchBlock, StaleBar } from "./sections";
+import { AlgoBlock, Footnote, Lead, ModeBody, ModeSegments, PlaybackBlock, ResultBlock, RoomBlock, SearchBlock, StaleBar } from "./sections";
 import "./chrome.css";
 
 /** Desktop chrome: a floating toolbar for mode and search, and a right inspector for the rest. */
@@ -43,6 +43,7 @@ export default function DesktopChrome({
             收合控制面板
           </button>
           <div className="chrome-scroll">
+            <Lead model={model} phone={false} />
             <StaleBar model={model} />
             <ResultBlock model={model} />
             <ModeBody model={model} />

@@ -26,7 +26,7 @@ export default function FriendList({
   ownFriendId = null,
 }: Props) {
   if (friends.length === 0) {
-    return <p className="hint">{emptyHint}</p>;
+    return emptyHint ? <p className="hint">{emptyHint}</p> : null;
   }
   const shared = ownFriendId !== null;
   return (

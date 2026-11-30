@@ -745,12 +745,16 @@ export default function App() {
     onCancelSolve: solving ? onCancelSolve : null,
     onRetrySolve: showSolveRetry ? onRetrySolve : null,
     showSolveRetry,
-    shopCategoriesInPanel: !isPhone,
+    shopCategoriesInPanel: true,
     summary,
     sheetSize,
     onSheet: dispatchSheet,
     room: roomApi.panel,
-    onOpenRoomPanel: roomApi.requestOpenRoom,
+    onOpenRoomPanel: () => {
+      roomApi.requestOpenRoom();
+      // The room form sits at the bottom of the sheet: raise it so the form is on screen.
+      if (isPhone) dispatchSheet({ type: "set", size: "expanded" });
+    },
     onUseMyLocation: () => {
       if (!navigator.geolocation) return;
       navigator.geolocation.getCurrentPosition((pos) => {
