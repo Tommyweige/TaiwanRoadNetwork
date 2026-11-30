@@ -14,9 +14,9 @@ describe("fitPadding", () => {
   });
 
   it("clears the search capsule and the sheet at its current height", () => {
-    // top 84 clears the capsule. Sheet: collapsed 176, half 46% of the viewport, expanded 62%.
+    // top 84 clears the capsule. Sheet: collapsed 204 (empty state, measured at 360px), half 46% of the viewport, expanded 62%.
     // bottom = that sheet height + its 8px inset + 16. Right matches left: map controls are in the … menu.
-    expect(fitPadding(true, "collapsed", 800)).toEqual({ top: 84, bottom: 200, left: 24, right: 24 });
+    expect(fitPadding(true, "collapsed", 800)).toEqual({ top: 84, bottom: 228, left: 24, right: 24 });
     expect(fitPadding(true, "half", 800)).toEqual({ top: 84, bottom: 392, left: 24, right: 24 });
     expect(fitPadding(true, "expanded", 800)).toEqual({ top: 84, bottom: 520, left: 24, right: 24 });
     expect(fitPadding(true, "half", 700)).toEqual({ top: 84, bottom: 346, left: 24, right: 24 });
