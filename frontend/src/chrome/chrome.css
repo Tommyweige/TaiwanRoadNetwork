@@ -276,7 +276,8 @@
   z-index: 25;
   top: 12px;
   left: 12px;
-  right: 376px;
+  /* Clear of the map control column (376px from the right) and the inspector. */
+  right: 432px;
   display: flex;
   align-items: flex-start;
   gap: 8px;
@@ -284,10 +285,6 @@
   border-radius: 30px;
 }
 
-.chrome-toolbar.is-panel-collapsed {
-  right: 12px;
-  max-width: 820px;
-}
 
 .chrome-segments {
   display: flex;
@@ -301,7 +298,7 @@
 .chrome-segments button {
   flex: 1 1 0;
   min-width: 0;
-  min-height: 38px;
+  min-height: 44px;
   padding: 6px 16px;
   border-radius: 999px;
   background: transparent;
@@ -494,9 +491,6 @@
   display: flex;
 }
 
-.sheet-header .chrome-segments button {
-  min-height: 40px;
-}
 
 .sheet-lead:empty {
   display: none;

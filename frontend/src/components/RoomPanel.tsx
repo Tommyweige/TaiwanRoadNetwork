@@ -39,8 +39,9 @@ export default function RoomPanel({ room }: { room: RoomPanelModel }) {
     if (room.openNonce > 0) {
       setOpen(true);
       writeOpen(true);
-      // Asked for from elsewhere (加入房間): bring the form into view.
-      requestAnimationFrame(() => sectionRef.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" }));
+      // Asked for from elsewhere (邀朋友一起): bring the form into view once the phone sheet has risen.
+      const timer = setTimeout(() => sectionRef.current?.scrollIntoView?.({ block: "start", behavior: "smooth" }), 380);
+      return () => clearTimeout(timer);
     }
   }, [room.openNonce]);
 

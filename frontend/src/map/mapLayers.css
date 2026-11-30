@@ -264,10 +264,10 @@
   accent-color: var(--accent);
 }
 
-/* Desktop: sit just left of the inspector panel (12px gap + 340px panel + 12px gap). */
+/* Desktop: sit just left of the inspector panel (12px gap + 352px panel + 12px gap). */
 @media (min-width: 768px) {
   .map-capsule {
-    right: calc(env(safe-area-inset-right, 0px) + 364px);
+    right: calc(env(safe-area-inset-right, 0px) + 376px);
   }
 }
 
@@ -276,7 +276,7 @@
   /* Below the search capsule, which spans the top of the screen (also when it shows a note). */
   .map-capsule {
     --ctrl: 44px;
-    top: calc(env(safe-area-inset-top, 0px) + 112px);
+    top: calc(env(safe-area-inset-top, 0px) + 84px);
   }
   .map-capsule svg,
   .map-layers--hosted svg {
