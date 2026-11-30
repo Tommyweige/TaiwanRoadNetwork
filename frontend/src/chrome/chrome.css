@@ -271,6 +271,11 @@
 
 /* ---------- Desktop ---------- */
 
+/* On narrow desktop windows the search field drops under the mode switch instead of shrinking. */
+.chrome-toolbar .chrome-search {
+  flex: 1 1 260px;
+}
+
 .chrome-toolbar {
   position: fixed;
   z-index: 25;
@@ -279,6 +284,7 @@
   /* Clear of the map control column (376px from the right) and the inspector. */
   right: 432px;
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: 8px;
   padding: 8px;

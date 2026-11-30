@@ -832,8 +832,8 @@ button.outline.solve-cancel {
   line-height: 1.4;
   padding: 1px 6px;
   border-radius: 999px;
-  background: var(--warn);
-  color: var(--bg);
+  background: light-dark(#ffcc00, #ffd60a);
+  color: #000000;
 }
 .friend-list li.has-warning {
   flex-wrap: wrap;
