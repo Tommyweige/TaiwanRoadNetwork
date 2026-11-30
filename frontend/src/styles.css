@@ -30,7 +30,7 @@
   --glass-blur: blur(24px) saturate(180%);
   /* Tint: marks use --accent, text uses --tint-text, filled buttons --tint-fill + white. */
   --accent: light-dark(#0088ff, #0091ff);
-  --tint-text: light-dark(#1a66e6, #3aa5ff);
+  --tint-text: light-dark(#0b55c4, #3aa5ff);
   --tint-fill: #0a6fe0;
   --tint-fill-hover: #0a63c9;
   --tint-soft: light-dark(rgba(0, 136, 255, 0.12), rgba(0, 145, 255, 0.2));
@@ -38,9 +38,9 @@
   /* Status */
   --warn: light-dark(#8a4d00, #ffd60a);
   --warn-bg: light-dark(rgba(255, 141, 40, 0.14), rgba(255, 214, 10, 0.14));
-  --error: light-dark(#c8102e, #ff6165);
+  --error: light-dark(#a50d24, #ff6165);
   --error-bg: light-dark(rgba(255, 56, 60, 0.1), rgba(255, 66, 69, 0.16));
-  --focus: light-dark(#1a66e6, #3aa5ff);
+  --focus: light-dark(#0b55c4, #3aa5ff);
   /* Shape and size */
   --tap: 44px;
   --radius-sm: 10px;
@@ -54,7 +54,7 @@
   :root {
     --muted: light-dark(rgba(60, 60, 67, 0.95), rgba(235, 235, 245, 0.86));
     --line: light-dark(rgba(60, 60, 67, 0.5), rgba(235, 235, 245, 0.45));
-    --tint-text: light-dark(#165fd9, #5cb8ff);
+    --tint-text: light-dark(#0a4fb8, #5cb8ff);
     --tint-fill: #0f55cc;
   }
 }

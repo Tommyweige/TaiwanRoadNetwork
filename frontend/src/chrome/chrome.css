@@ -900,3 +900,9 @@
   font-size: 1rem;
   background: var(--tint-soft);
 }
+
+.friend-list li > button,
+.friend-list .you-tag {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
