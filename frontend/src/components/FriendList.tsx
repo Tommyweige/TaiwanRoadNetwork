@@ -26,7 +26,7 @@ export default function FriendList({
   ownFriendId = null,
 }: Props) {
   if (friends.length === 0) {
-    return <p className="hint">{emptyHint}</p>;
+    return emptyHint ? <p className="hint">{emptyHint}</p> : null;
   }
   const shared = ownFriendId !== null;
   return (
@@ -46,7 +46,7 @@ export default function FriendList({
             {!shared && (
               <button
                 type="button"
-                className="link"
+                className="link link--danger"
                 aria-label={`移除 ${f.name.trim() || "這位"}`}
                 onClick={() => onRemove(f.id)}
               >

@@ -4,7 +4,7 @@ export { MSG_NO_ROOM };
 
 export const ROOM_PATH_INVALID = "這個房間連結不正確。";
 export const ROOM_LINK_HOME_LABEL = "回到首頁";
-export const ROOM_EXPIRED_HEADLINE = "這個房間已經關了，請朋友再傳一次連結";
+export const ROOM_EXPIRED_HEADLINE = "找不到這個房間。可能已經關了，或代碼不對。可以請朋友再傳一次連結，或自己開新房間。";
 
 /** Code from `/r/<code>`, `invalid` when the path shape is wrong, or null when not a room URL. */
 export type RoomPathCode = string | "invalid" | null;

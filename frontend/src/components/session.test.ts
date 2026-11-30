@@ -325,6 +325,17 @@ describe("runs", () => {
     expect(staleSettled).toBe(current);
   });
 
+  it("still shows a failure when an edit during the first solve reset the token", () => {
+    let s = initialSession<Run>();
+    s = sessionReducer(s, { type: "addFriend", lng: 121.5, lat: 25 });
+    s = sessionReducer(s, { type: "addFriend", lng: 121.6, lat: 25.1 });
+    s = sessionReducer(s, { type: "runStarted", tab: "meeting", token: 3 });
+    s = sessionReducer(s, { type: "moveFriend", id: s.meeting.friends[0]!.id, lng: 121.55, lat: 25.02 });
+    expect(s.meeting.token).toBe(0);
+    s = sessionReducer(s, { type: "runFailed", tab: "meeting", token: 3, error: "現在連不上，請稍等一下再按一次" });
+    expect(s.meeting.error).toBe("現在連不上，請稍等一下再按一次");
+  });
+
   it("clears the error when a run succeeds", () => {
     let s = sessionReducer(initialSession<Run>(), { type: "runStarted", tab: "meeting", token: 1 });
     s = sessionReducer(s, { type: "runFailed", tab: "meeting", token: 1, error: "失敗" });

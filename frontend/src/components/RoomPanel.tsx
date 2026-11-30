@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { ROOM_LINK_HOME_LABEL, roomInviteCopyText } from "../rooms/roomLink";
 import type { RoomPanelModel } from "../rooms/useRoom";
@@ -34,10 +34,14 @@ export default function RoomPanel({ room }: { room: RoomPanelModel }) {
   const inRoom = room.selfId !== null && room.code !== null;
   const banner = room.linkError ?? (room.needsHomeLink ? room.error : null);
 
+  const sectionRef = useRef<HTMLElement>(null);
   useEffect(() => {
     if (room.openNonce > 0) {
       setOpen(true);
       writeOpen(true);
+      // Asked for from elsewhere (邀朋友一起): bring the form into view once the phone sheet has risen.
+      const timer = setTimeout(() => sectionRef.current?.scrollIntoView?.({ block: "start", behavior: "smooth" }), 380);
+      return () => clearTimeout(timer);
     }
   }, [room.openNonce]);
 
@@ -50,7 +54,7 @@ export default function RoomPanel({ room }: { room: RoomPanelModel }) {
   }
 
   return (
-    <section className="room-panel" aria-label="房間">
+    <section ref={sectionRef} className="room-panel" aria-label="房間">
       <h2>
         <button
           type="button"
