@@ -13,8 +13,8 @@ const DESKTOP_INSPECTOR_PX = 360;
 const PHONE_SHEET_INSET_PX = 8;
 /** So a fitted point does not sit flush on the card. */
 const PHONE_FIT_GAP_PX = 16;
-/** Collapsed sheet: grabber, mode switch, one or two lines and the main button. */
-const PHONE_CARD_COLLAPSED_PX = 204;
+/** Collapsed sheet: grabber, mode switch, one status line and the main button (measured at 390px). */
+const PHONE_CARD_COLLAPSED_PX = 208;
 /** Resting height after a result. Matches chrome.css. */
 const PHONE_HALF_RATIO = 0.46;
 /** Tall detent. A band of map stays between the search capsule and the sheet. Matches chrome.css. */

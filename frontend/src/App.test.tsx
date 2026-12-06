@@ -860,7 +860,7 @@ describe("App", () => {
     await user.click(handle);
     expect(card.getAttribute("data-size")).toBe("collapsed");
     expect(handle.getAttribute("aria-expanded")).toBe("false");
-    expect(mapState.props?.fitPadding).toEqual({ top: 84, bottom: 228, left: 24, right: 24 });
+    expect(mapState.props?.fitPadding).toEqual({ top: 84, bottom: 232, left: 24, right: 24 });
 
     await user.click(handle);
     expect(card.getAttribute("data-size")).toBe("expanded");
