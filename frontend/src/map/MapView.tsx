@@ -48,7 +48,8 @@ import { TAIWAN_ISLAND } from "./island";
 import { baseStyleUrl, TAIWAN_CENTER, TAIWAN_ZOOM } from "./style";
 import { recolorPreparedRun } from "./prepare";
 import { useColorScheme, type ColorScheme } from "../theme";
-import { shouldEmitUiUpdate } from "../animation/uiThrottle";
+import { PaintPacer } from "../animation/paintPacer";
+import { UI_UPDATE_MS } from "../animation/uiThrottle";
 
 export interface MapRun {
   result: SolveOk;
@@ -104,6 +105,8 @@ interface Props {
    * instead of sitting on the map. Phone uses this for the … menu.
    */
   controlsHost?: HTMLElement | null;
+  /** Phone: the search repaints at about 30 fps instead of a few times a second. */
+  mobile?: boolean;
 }
 
 export interface CameraRequest {
@@ -163,6 +166,17 @@ function paddingKey(padding: FitPadding | undefined): string {
 }
 
 /** Duration of the route draw-on once the search finishes. */
+/** Phone search repaint interval while playing, before any back-off (about 30 fps; phone runs are prepared lighter). */
+const PHONE_LAYER_FRAME_MS = 1000 / 30 - 2;
+
+/**
+ * Canvas resolution cap. Phones report 3; at 3 the map and search canvases are 2.25x the
+ * pixels of 2 for thin lines that look the same.
+ */
+function maxPixelRatio(): number {
+  return Math.min(typeof window === "undefined" ? 1 : window.devicePixelRatio || 1, 2);
+}
+
 const REVEAL_MS = 1500;
 /** Exploration trees fade to settled opacity after results. */
 const EXPLORE_FADE_MS = 400;
@@ -262,6 +276,7 @@ export default function MapView({
   onDrawingRoutes,
   searching = false,
   pointLabel = null,
+  mobile = false,
 }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -325,6 +340,8 @@ export default function MapView({
   metroRef.current = metroRoutes;
   /** Set once the style's layers exist. Not isStyleLoaded(): that stays false while tiles load, which would drop toggles. */
   const styleReadyRef = useRef(false);
+  const mobileRef = useRef(mobile);
+  mobileRef.current = mobile;
 
   // Create the map once.
   useEffect(() => {
@@ -339,6 +356,7 @@ export default function MapView({
       center: TAIWAN_CENTER,
       zoom: TAIWAN_ZOOM,
       attributionControl: false,
+      pixelRatio: maxPixelRatio(),
     });
     map.on("style.load", () => {
       styleReadyRef.current = true;
@@ -376,7 +394,7 @@ export default function MapView({
     // deck.gl loads after the map: placing friends does not need it.
     void import("./deckRuntime").then((rt) => {
       if (!alive) return;
-      const overlay = new rt.MapLibreOverlay({ interleaved: false, layers: [] });
+      const overlay = new rt.MapLibreOverlay({ interleaved: false, useDevicePixels: maxPixelRatio(), layers: [] });
       map.addControl(overlay);
       overlayRef.current = overlay;
       setDeck(rt);
@@ -650,12 +668,13 @@ export default function MapView({
     let exploreFade = 0;
     let exploreStart: number | null = null;
     let frame = 0;
-    let lastLayerMs = 0;
+    // Phones repaint the search at ~30 fps and back off towards the desktop rate if frames run slow.
+    const pacer = new PaintPacer(mobileRef.current ? PHONE_LAYER_FRAME_MS : UI_UPDATE_MS, UI_UPDATE_MS);
     const paintLayers = (force = false) => {
       const now = performance.now();
       const playing = player.status === "playing";
-      if (playing && !force && !shouldEmitUiUpdate(lastLayerMs, now)) return;
-      lastLayerMs = now;
+      if (playing && !force && !pacer.frame(now)) return;
+      if (force) pacer.painted(now);
       if (player.status === "finished") {
         exploreStart ??= now;
         const fadeMs = motionDuration(EXPLORE_FADE_MS);
@@ -684,7 +703,8 @@ export default function MapView({
     const onMove = () => {
       moveFrame ||= requestAnimationFrame(() => {
         moveFrame = 0;
-        render();
+        // While playing there are no labels to re-place, and the player's own frames feed the pacer.
+        if (player.status !== "playing") render();
       });
     };
     mapRef.current?.on("move", onMove);

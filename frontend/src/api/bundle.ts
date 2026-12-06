@@ -8,7 +8,7 @@
  *   array data, little-endian, each starting at an absolute offset that is a multiple of 8.
  */
 import type { FriendPlayback } from "../types/playback";
-import type { Roads } from "../types/roads";
+import { TWIN_COPY, TWIN_KEPT, type Roads } from "../types/roads";
 import { roadsProblem, type RoadsProblem } from "./convert";
 import { ApiError } from "./errors";
 
@@ -123,6 +123,34 @@ export function unvarints(bytes: Uint8Array, delta = false): Float64Array {
   return out;
 }
 
+/** Fast Int32 variant of `unvarints` avoiding an intermediate Float64Array copy. */
+export function unvarintsInt32(bytes: Uint8Array, delta = false): Int32Array {
+  let count = 0;
+  for (let i = 0; i < bytes.length; i++) if ((bytes[i] as number) < 0x80) count++;
+  if (bytes.length > 0 && (bytes[bytes.length - 1] as number) >= 0x80) {
+    throw new ApiError("陣列包格式不正確：數字編碼不完整");
+  }
+  const out = new Int32Array(count);
+  let k = 0;
+  let z = 0;
+  let shift = 0;
+  let sum = 0;
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i] as number;
+    z += (b & 0x7f) * (shift < 28 ? 1 << shift : 2 ** shift);
+    if (b < 0x80) {
+      const v = z % 2 === 1 ? -(z + 1) / 2 : z / 2;
+      sum = delta ? sum + v : v;
+      out[k++] = sum;
+      z = 0;
+      shift = 0;
+    } else {
+      shift += 7;
+    }
+  }
+  return out;
+}
+
 const count = (x: unknown): number | null => (isCount(x) ? (x as number) : null);
 
 /** Node and edge arrays of a roads bundle, without the geometry (what playback needs). */
@@ -135,8 +163,8 @@ function roadEdges(buf: ArrayBuffer) {
   const unit = meta.unit;
   if (nodes === null || edges === null) fail("缺少節點或道路數量");
   if (!Array.isArray(origin) || origin.length !== 2 || typeof unit !== "number") fail("缺少座標原點");
-  const edgeFrom = Int32Array.from(unvarints(get("edgeFrom", "u8"), true));
-  const edgeTo = Int32Array.from(unvarints(get("edgeTo", "u8"), true));
+  const edgeFrom = unvarintsInt32(get("edgeFrom", "u8"), true);
+  const edgeTo = unvarintsInt32(get("edgeTo", "u8"), true);
   if (edgeFrom.length !== edges || edgeTo.length !== edges) fail(ROADS_PROBLEMS.edgeLengths);
   for (let e = 0; e < edges; e++) {
     const a = edgeFrom[e] as number;
@@ -146,21 +174,23 @@ function roadEdges(buf: ArrayBuffer) {
   return { meta, get, fail, nodes, edges, edgeFrom, edgeTo, origin: origin as number[], unit };
 }
 
-export function roadsFromBundle(buf: ArrayBuffer): Roads {
-  const { get, fail, nodes, edges, edgeFrom, edgeTo, origin, unit } = roadEdges(buf);
+function roadsFromEdgeMeta(edgeMeta: ReturnType<typeof roadEdges>): { roads: Roads; twinFlags: Uint8Array } {
+  const { get, fail, nodes, edges, edgeFrom, edgeTo, origin, unit } = edgeMeta;
   const [ox, oy] = origin as [number, number];
-  const nx = unvarints(get("nodeX", "u8"), true);
-  const ny = unvarints(get("nodeY", "u8"), true);
+  const nx = unvarintsInt32(get("nodeX", "u8"), true);
+  const ny = unvarintsInt32(get("nodeY", "u8"), true);
   if (nx.length !== nodes || ny.length !== nodes) fail(ROADS_PROBLEMS.nodeLengths);
-  const twinGap = unvarints(get("edgeTwin", "u8"));
-  const innerCount = unvarints(get("innerCount", "u8"));
-  const dx = unvarints(get("innerX", "u8"));
-  const dy = unvarints(get("innerY", "u8"));
+  const twinGap = unvarintsInt32(get("edgeTwin", "u8"));
+  const innerCount = unvarintsInt32(get("innerCount", "u8"));
+  const dx = unvarintsInt32(get("innerX", "u8"));
+  const dy = unvarintsInt32(get("innerY", "u8"));
   if (twinGap.length !== edges) fail("edgeTwin 的長度應為道路數");
 
   // Pass 1: point count per edge (a twin has its twin's count).
   const coordOffsets = new Uint32Array(edges + 1);
+  const twinFlags = new Uint8Array(edges);
   let own = 0;
+  let twinPoints = 0;
   for (let e = 0; e < edges; e++) {
     const gap = twinGap[e] as number;
     let n: number;
@@ -169,19 +199,22 @@ export function roadsFromBundle(buf: ArrayBuffer): Roads {
       n = (innerCount[own++] as number) + 2;
     } else {
       if (gap < 0 || gap > e) fail("edgeTwin 指向不存在的道路");
+      twinFlags[e] = TWIN_COPY;
+      if (twinFlags[e - gap] === 0) twinFlags[e - gap] = TWIN_KEPT;
       n = (coordOffsets[e - gap + 1] as number) - (coordOffsets[e - gap] as number);
+      twinPoints += n;
     }
     coordOffsets[e + 1] = (coordOffsets[e] as number) + n;
   }
   if (own !== innerCount.length) fail("innerCount 數量不符");
   const total = coordOffsets[edges] as number;
-  if (total - 2 * own - countTwinPoints(twinGap, coordOffsets) !== dx.length || dx.length !== dy.length) {
+  if (total - 2 * own - twinPoints !== dx.length || dx.length !== dy.length) {
     fail("形狀點數量不符");
   }
 
   // Pass 2: integer grid points, then degrees.
-  const qx = new Float64Array(total);
-  const qy = new Float64Array(total);
+  const qx = new Int32Array(total);
+  const qy = new Int32Array(total);
   let p = 0;
   for (let e = 0; e < edges; e++) {
     const a = coordOffsets[e] as number;
@@ -225,24 +258,23 @@ export function roadsFromBundle(buf: ArrayBuffer): Roads {
   const r = { nodeLon, nodeLat, edgeFrom, edgeTo, coordOffsets, coords };
   const problem = roadsProblem(r);
   if (problem) fail(ROADS_PROBLEMS[problem]);
-  return r;
+  return { roads: r, twinFlags };
 }
 
-function countTwinPoints(twinGap: Float64Array, offsets: Uint32Array): number {
-  let n = 0;
-  for (let e = 0; e < twinGap.length; e++) {
-    if (twinGap[e] !== 0) n += (offsets[e + 1] as number) - (offsets[e] as number);
-  }
-  return n;
+export function roadsFromBundle(buf: ArrayBuffer): Roads {
+  return roadsFromEdgeMeta(roadEdges(buf)).roads;
 }
 
 /**
  * Playback arrays, with what the backend leaves out rebuilt: the k-th settled node's step
  * is k + 1, and first discoveries replay the expansion order. Expanding each settled node
  * but the last, out-edges in edge order, a node seen for the first time is discovered at
- * that step (the source at step 0). `roadsBuf` is the same run's roads bundle.
+ * that step (the source at step 0).
  */
-export function playbackFromBundle(buf: ArrayBuffer, roadsBuf: ArrayBuffer): FriendPlayback[] {
+function playbackWithEdgeMeta(
+  buf: ArrayBuffer,
+  edgeMeta: { nodes: number; edges: number; edgeFrom: Int32Array; edgeTo: Int32Array },
+): FriendPlayback[] {
   const { meta, get, ...rest } = decodeKind(buf, "playback", "播放資料");
   const fail: Fail = rest.fail; // explicit type so `fail(...)` narrows below
   if (!Array.isArray(meta.friends)) fail("缺少 friends 清單");
@@ -250,7 +282,7 @@ export function playbackFromBundle(buf: ArrayBuffer, roadsBuf: ArrayBuffer): Fri
   if (typeof scale !== "number" || !(scale > 0)) fail("缺少 distScale");
   const friends = meta.friends as unknown[];
   if (friends.length === 0) return [];
-  const { nodes, edges, edgeFrom, edgeTo } = roadEdges(roadsBuf);
+  const { nodes, edges, edgeFrom, edgeTo } = edgeMeta;
 
   // Out-edges per node in edge order (CSR by counting sort; stable).
   const start = new Int32Array(nodes + 1);
@@ -277,9 +309,9 @@ export function playbackFromBundle(buf: ArrayBuffer, roadsBuf: ArrayBuffer): Fri
     ) {
       fail(`第 ${i} 位朋友的 friendId、color 或 stepCount 不正確`);
     }
-    const settleNode = Int32Array.from(unvarints(get(`${i}.settleNode`, "u8"), true));
+    const settleNode = unvarintsInt32(get(`${i}.settleNode`, "u8"), true);
     const dist = unvarints(get(`${i}.settleDist`, "u8"), true);
-    const pred = unvarints(get(`${i}.settlePredEdge`, "u8"), true);
+    const pred = unvarintsInt32(get(`${i}.settlePredEdge`, "u8"), true);
     const n = settleNode.length;
     if (dist.length !== n || pred.length !== n) fail(`第 ${i} 位朋友的 settle 陣列長度不同`);
     const settleStep = new Int32Array(n);
@@ -295,12 +327,15 @@ export function playbackFromBundle(buf: ArrayBuffer, roadsBuf: ArrayBuffer): Fri
     }
 
     const seen = new Uint8Array(nodes);
-    const discNode: number[] = [];
-    const discStep: number[] = [];
+    const discNode = new Int32Array(nodes);
+    const discStep = new Int32Array(nodes);
+    let discCount = 0;
     if (n > 0) {
-      seen[settleNode[0] as number] = 1;
-      discNode.push(settleNode[0] as number);
-      discStep.push(0);
+      const first = settleNode[0] as number;
+      seen[first] = 1;
+      discNode[discCount] = first;
+      discStep[discCount] = 0;
+      discCount++;
     }
     for (let k = 0; k < n - 1; k++) {
       const u = settleNode[k] as number;
@@ -308,8 +343,9 @@ export function playbackFromBundle(buf: ArrayBuffer, roadsBuf: ArrayBuffer): Fri
         const v = edgeTo[out[s] as number] as number;
         if (seen[v] === 0) {
           seen[v] = 1;
-          discNode.push(v);
-          discStep.push(k + 1);
+          discNode[discCount] = v;
+          discStep[discCount] = k + 1;
+          discCount++;
         }
       }
     }
@@ -321,8 +357,27 @@ export function playbackFromBundle(buf: ArrayBuffer, roadsBuf: ArrayBuffer): Fri
       settleStep,
       settleDist,
       settlePredEdge,
-      discoverNode: Int32Array.from(discNode),
-      discoverStep: Int32Array.from(discStep),
+      discoverNode: discNode.slice(0, discCount),
+      discoverStep: discStep.slice(0, discCount),
     };
   });
+}
+
+/** `roadsBuf` is the same run's roads bundle. */
+export function playbackFromBundle(buf: ArrayBuffer, roadsBuf: ArrayBuffer): FriendPlayback[] {
+  return playbackWithEdgeMeta(buf, roadEdges(roadsBuf));
+}
+
+/**
+ * Both bundles of a run, decoding the shared edge arrays once. `twinFlags` marks each
+ * edge TWIN_COPY, TWIN_KEPT or 0 (one-way).
+ */
+export function decodeRunBundles(
+  roadsBuf: ArrayBuffer,
+  playbackBuf: ArrayBuffer,
+): { roads: Roads; playback: FriendPlayback[]; twinFlags: Uint8Array } {
+  const edgeMeta = roadEdges(roadsBuf);
+  const { roads, twinFlags } = roadsFromEdgeMeta(edgeMeta);
+  const playback = playbackWithEdgeMeta(playbackBuf, edgeMeta);
+  return { roads, playback, twinFlags };
 }

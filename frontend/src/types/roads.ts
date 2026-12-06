@@ -9,3 +9,10 @@ export interface Roads {
   /** Flat lon, lat, lon, lat, ... */
   coords: Float64Array;
 }
+
+/**
+ * Per-edge twin flags from roads.bin. A two-way road is stored as two edges with the same
+ * shape reversed: the later one is a copy, the earlier one is kept.
+ */
+export const TWIN_COPY = 1;
+export const TWIN_KEPT = 2;

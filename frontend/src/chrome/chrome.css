@@ -60,6 +60,15 @@
   }
 }
 
+/* While a phone search plays, the map under the glass changes every frame and each blurred
+   surface is re-blurred with it. Use the solid no-blur materials until it settles. */
+.app.is-animating {
+  --glass-blur: none;
+  --glass-bg: light-dark(#f2f2f7, #2c2c2e);
+  --sheet-bg: light-dark(#f2f2f7, #1c1c1e);
+  --popover-bg: light-dark(#ffffff, #2c2c2e);
+}
+
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   :root {
     --glass-bg: light-dark(#f7f7f9, #1c1c1e);

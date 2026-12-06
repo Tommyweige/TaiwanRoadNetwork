@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decodeBundle, playbackFromBundle, roadsFromBundle, unvarints } from "./bundle";
+import { decodeBundle, decodeRunBundles, playbackFromBundle, roadsFromBundle, unvarints } from "./bundle";
 import { toPlayback, toRoads } from "./convert";
 import fixture from "./fixtures/run_v2.json";
 import { ApiError } from "./errors";
@@ -323,5 +323,26 @@ describe("playbackFromBundle", () => {
       a.map((x) => (x.name === "0.settleNode" ? { ...x, values: [200, ...x.values.slice(1)] } : x)),
     );
     expectApiError(() => playbackFromBundle(buf, roadsBin()));
+  });
+});
+
+describe("decodeRunBundles", () => {
+  it("decodes both bundles exactly like roadsFromBundle and playbackFromBundle", () => {
+    const { roads, playback, twinFlags } = decodeRunBundles(roadsBin(), playbackBin());
+    expect(roads).toEqual(roadsFromBundle(roadsBin()));
+    expect(playback).toEqual(playbackFromBundle(playbackBin(), roadsBin()));
+    expect(twinFlags.length).toBe(roads.edgeFrom.length);
+  });
+
+  it("flags each two-way road's copy and the edge it copies", () => {
+    const { twinFlags } = decodeRunBundles(roadsBin(), playbackBin());
+    const gaps = Array.from(unvarints(decodeBundle(roadsBin()).arrays.get("edgeTwin") as Uint8Array));
+    expect(gaps.some((gap) => gap !== 0)).toBe(true);
+    gaps.forEach((gap, e) => {
+      if (gap !== 0) {
+        expect(twinFlags[e]).toBe(1);
+        expect(twinFlags[e - gap]).toBe(2);
+      }
+    });
   });
 });

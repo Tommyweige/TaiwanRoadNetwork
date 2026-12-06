@@ -5,17 +5,28 @@
 import { mapThemeTokens, schemeFrontierColor, schemeRouteColor, type ColorScheme, type RGB } from "../theme";
 import type { FriendPlayback } from "../types/playback";
 import type { Roads } from "../types/roads";
-import { buildFrontierPoints, buildRoadPaths, buildTreePaths } from "./binary";
+import {
+  buildFrontierPoints,
+  buildRoadPaths,
+  buildTreePaths,
+  buildTwinFreeRoadPaths,
+  simplifyRoads,
+  toOffsets,
+  type BinaryPaths,
+} from "./binary";
 import { featherPoints, featherVertexColors, type BBox } from "./searchStyle";
 
 /** deck.gl binary data objects, built once per run; their identity must stay stable. */
 export interface BinaryPathData {
   length: number;
   startIndices: Uint32Array;
+  /** Set when positions are 32-bit offsets from this lon, lat (deck.gl LNGLAT_OFFSETS). */
+  coordinateOrigin?: [number, number, number];
   attributes: Record<string, { value: Float64Array | Float32Array | Uint8Array; size: number }>;
 }
 export interface BinaryPointData {
   length: number;
+  coordinateOrigin?: [number, number, number];
   attributes: Record<string, { value: Float64Array | Float32Array | Uint8Array; size: number }>;
 }
 
@@ -34,17 +45,73 @@ export interface PreparedRun {
   friends: PreparedFriend[];
 }
 
+export interface PrepareOptions {
+  scheme?: ColorScheme;
+  /**
+   * Phone GPUs: shape points that would move a line by under a fraction of a pixel (with the
+   * region filling the screen) are dropped, two-way roads are drawn once, and positions are
+   * 32-bit offsets. Every road and tree edge is still drawn.
+   */
+  lite?: boolean;
+  /** From the roads bundle; lets `lite` draw each two-way road once. */
+  twinFlags?: Uint8Array;
+}
+
+/** Simplification tolerance as a share of the region's longer side (~0.25 px on a phone). */
+const LITE_TOLERANCE = 1 / 1500;
+
+export function liteTolerance(bbox: BBox | undefined): number {
+  if (!bbox) return 0;
+  const span = Math.max(bbox[2] - bbox[0], bbox[3] - bbox[1]);
+  return span > 0 ? span * LITE_TOLERANCE : 0;
+}
+
+/** Alpha of two identical lines stacked with ordinary blending. */
+function stackedAlpha(alpha: number): number {
+  const a = alpha / 255;
+  return Math.round(255 * (1 - (1 - a) * (1 - a)));
+}
+
+function roadPaths(roads: Roads, bbox: BBox | undefined, rgb: RGB, alpha: number, twinFlags?: Uint8Array) {
+  if (!twinFlags || twinFlags.length !== roads.edgeFrom.length) {
+    const r: BinaryPaths = buildRoadPaths(roads);
+    return { r, colors: featherVertexColors(r.positions, r.startIndices, bbox, rgb, alpha) };
+  }
+  const r = buildTwinFreeRoadPaths(roads, twinFlags);
+  const colors = featherVertexColors(r.positions, r.startIndices, bbox, rgb, alpha);
+  const vertices = r.positions.length / 2;
+  for (let p = 0; p < r.length; p++) {
+    if (r.doubled[p] !== 1) continue;
+    const to = p + 1 < r.length ? (r.startIndices[p + 1] as number) : vertices;
+    for (let v = r.startIndices[p] as number; v < to; v++) colors[v * 4 + 3] = stackedAlpha(colors[v * 4 + 3] as number);
+  }
+  return { r, colors };
+}
+
 export function prepareRun(
-  roads: Roads,
+  fullRoads: Roads,
   playback: FriendPlayback[],
   bbox?: BBox,
   onProgress?: (pct: number) => void,
-  scheme: ColorScheme = "dark",
+  options: PrepareOptions = {},
 ): PreparedRun {
   onProgress?.(5);
+  const scheme = options.scheme ?? "dark";
   const tokens = mapThemeTokens(scheme);
-  const r = buildRoadPaths(roads);
-  const roadColors = featherVertexColors(r.positions, r.startIndices, bbox, tokens.roadsRgb, tokens.roadsAlpha);
+  const lite = options.lite === true;
+  const roads = lite ? simplifyRoads(fullRoads, liteTolerance(bbox)) : fullRoads;
+  const origin: [number, number, number] | undefined =
+    lite && bbox ? [(bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2, 0] : undefined;
+  const place = (positions: Float64Array) => (origin ? toOffsets(positions, [origin[0], origin[1]]) : positions);
+  const at = origin ? { coordinateOrigin: origin } : {};
+
+  const { r, colors: roadColors } = roadPaths(
+    roads,
+    bbox,
+    tokens.roadsRgb,
+    tokens.roadsAlpha,
+    lite ? options.twinFlags : undefined,
+  );
   onProgress?.(15);
   const friends = playback.map((f, index) => {
     const color = schemeRouteColor(f.color, scheme);
@@ -64,16 +131,18 @@ export function prepareRun(
       tree: {
         length: tree.length,
         startIndices: tree.startIndices,
+        ...at,
         attributes: {
-          getPath: { value: tree.positions, size: 2 },
+          getPath: { value: place(tree.positions), size: 2 },
           getFilterValue: { value: tree.filterValues, size: 1 },
           getColor: { value: treeColors, size: 4 },
         },
       },
       frontier: {
         length: frontier.length,
+        ...at,
         attributes: {
-          getPosition: { value: frontier.positions, size: 2 },
+          getPosition: { value: place(frontier.positions), size: 2 },
           getFilterValue: { value: frontier.filterValues, size: 2 },
           getFillColor: { value: frontierColors, size: 4 },
         },
@@ -86,8 +155,9 @@ export function prepareRun(
     roads: {
       length: r.length,
       startIndices: r.startIndices,
+      ...at,
       attributes: {
-        getPath: { value: r.positions, size: 2 },
+        getPath: { value: place(r.positions), size: 2 },
         getColor: { value: roadColors, size: 4 },
       },
     },

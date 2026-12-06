@@ -1,4 +1,4 @@
-import type { Layer } from "@deck.gl/core";
+import { COORDINATE_SYSTEM, type Layer } from "@deck.gl/core";
 import { DataFilterExtension, PathStyleExtension } from "@deck.gl/extensions";
 import { PathLayer, ScatterplotLayer, TextLayer } from "@deck.gl/layers";
 import { mapThemeTokens, schemeRouteColor, type ColorScheme, type RGB } from "../theme";
@@ -9,6 +9,13 @@ import { meetingTitle, routeLabels, trimPath, type LonLat, type RouteLabel } fro
 import { friendOffsets } from "./searchStyle";
 
 import type { PreparedRun } from "./prepare";
+
+/** Layer props for data whose positions are offsets from an origin (phone runs). */
+function placed(data: { coordinateOrigin?: [number, number, number] }) {
+  return data.coordinateOrigin
+    ? { coordinateSystem: COORDINATE_SYSTEM.LNGLAT_OFFSETS, coordinateOrigin: data.coordinateOrigin }
+    : {};
+}
 
 export { prepareRun, recolorPreparedRun, type PreparedFriend, type PreparedRun } from "./prepare";
 
@@ -110,6 +117,7 @@ export function buildLayers({
     new PathLayer({
       id: "roads",
       data: run.roads,
+      ...placed(run.roads),
       _pathType: "open",
       getWidth: 1,
       widthUnits: "pixels",
@@ -127,6 +135,7 @@ export function buildLayers({
       new PathLayer({
         id: `tree-${f.friendId}`,
         data: f.tree,
+        ...placed(f.tree),
         _pathType: "open",
         getWidth: 1.5,
         widthUnits: "pixels",
@@ -144,6 +153,7 @@ export function buildLayers({
       new ScatterplotLayer({
         id: `frontier-${f.friendId}`,
         data: f.frontier,
+        ...placed(f.frontier),
         getRadius: scheme === "light" ? 3 : 2.5,
         radiusUnits: "pixels",
         parameters: searchBlend,

@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { FriendPlayback } from "../types/playback";
-import type { Roads } from "../types/roads";
+import { TWIN_COPY, TWIN_KEPT, type Roads } from "../types/roads";
 import {
   NEVER_STEP,
   buildFrontierPoints,
   buildRoadPaths,
   buildTreePaths,
+  buildTwinFreeRoadPaths,
   frontierFilterRange,
+  simplifyRoads,
+  toOffsets,
   treeFilterRange,
 } from "./binary";
 
@@ -109,5 +112,49 @@ describe("filter ranges", () => {
     expect(visible(2, 2)).toBe(false); // already settled at 2
     expect(visible(3, 4)).toBe(false); // not yet discovered
     expect(visible(1, NEVER_STEP)).toBe(true);
+  });
+});
+
+describe("simplifyRoads", () => {
+  it("drops shape points within the tolerance and keeps every edge's end points", () => {
+    const s = simplifyRoads(roads, 0.2);
+    expect(Array.from(s.coordOffsets)).toEqual([0, 2, 4, 6]);
+    expect(Array.from(s.coords)).toEqual([0, 0, 1, 0, 1, 0, 2, 0, 1, 0, 1, 1]);
+    expect(s.edgeFrom).toBe(roads.edgeFrom);
+    expect(s.nodeLon).toBe(roads.nodeLon);
+  });
+
+  it("keeps a bend wider than the tolerance", () => {
+    const s = simplifyRoads(roads, 0.05);
+    expect(Array.from(s.coords)).toEqual(Array.from(roads.coords));
+  });
+
+  it("is the identity at zero tolerance", () => {
+    expect(simplifyRoads(roads, 0)).toBe(roads);
+  });
+
+  it("keeps tree edge ids valid", () => {
+    const tree = buildTreePaths(simplifyRoads(roads, 0.2), playback);
+    expect(Array.from(tree.positions)).toEqual([0, 0, 1, 0, 1, 0, 1, 1]);
+    expect(Array.from(tree.filterValues)).toEqual([2, 2, 3, 3]);
+  });
+});
+
+describe("buildTwinFreeRoadPaths", () => {
+  it("leaves out twin copies and marks the edges that stand for two", () => {
+    // e1 has a reversed copy at e2 (e2's own shape is irrelevant here)
+    const p = buildTwinFreeRoadPaths(roads, Uint8Array.from([0, TWIN_KEPT, TWIN_COPY]));
+    expect(p.length).toBe(2);
+    expect(Array.from(p.startIndices)).toEqual([0, 2]);
+    expect(Array.from(p.positions)).toEqual([0, 0, 1, 0, 1, 0, 1.5, 0.1, 2, 0]);
+    expect(Array.from(p.doubled)).toEqual([0, 1]);
+  });
+});
+
+describe("toOffsets", () => {
+  it("subtracts the origin into 32-bit floats", () => {
+    const out = toOffsets(Float64Array.from([121.5, 25.0, 121.25, 25.5]), [121.5, 25.0]);
+    expect(out).toBeInstanceOf(Float32Array);
+    expect(Array.from(out)).toEqual([0, 0, -0.25, 0.5]);
   });
 });

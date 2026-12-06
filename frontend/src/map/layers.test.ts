@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { SolveOk } from "../types/api";
 import type { FriendPlayback } from "../types/playback";
-import type { Roads } from "../types/roads";
+import { COORDINATE_SYSTEM } from "@deck.gl/core";
+import { TWIN_COPY, TWIN_KEPT, type Roads } from "../types/roads";
 import { buildLayers, prepareRun, recolorPreparedRun, TREE_OPACITY_PLAYING, TREE_OPACITY_SETTLED } from "./layers";
 import { meetingTitle, trimPath } from "./routeGeometry";
 
@@ -394,5 +395,48 @@ describe("trimPath", () => {
       [2, 0],
     ];
     expect(trimPath(path, Number.NaN)).toEqual([[0, 0]]);
+  });
+});
+
+describe("phone (lite) runs", () => {
+  const bbox: [number, number, number, number] = [0, -1, 2, 1];
+  const lite = prepareRun(roads, [playback("a", "#ff0000", 0, 1, 0)], bbox, undefined, {
+    lite: true,
+    twinFlags: Uint8Array.from([0, 0]),
+  });
+
+  it("keeps every road and tree edge", () => {
+    expect(lite.roads.length).toBe(run.roads.length);
+    expect(lite.friends[0]!.tree.length).toBe(run.friends[0]!.tree.length);
+    expect(lite.friends[0]!.frontier.length).toBe(run.friends[0]!.frontier.length);
+  });
+
+  it("stores 32-bit offsets from the region centre and draws them as such", () => {
+    expect(lite.roads.coordinateOrigin).toEqual([1, 0, 0]);
+    expect(Array.from(lite.roads.attributes.getPath!.value)).toEqual([-1, 0, 0, 0, 0, 0, 1, 0]);
+    expect(lite.friends[0]!.frontier.attributes.getPosition!.value).toBeInstanceOf(Float32Array);
+    const layers = buildLayers({ run: lite, result, stepOf: () => 1, finished: false, reveal: 0 });
+    for (const id of ["roads", "tree-a", "frontier-a"]) {
+      const props = layers.find((l) => l.id === id)!.props as { coordinateOrigin?: number[]; coordinateSystem?: unknown };
+      expect(props.coordinateOrigin).toEqual([1, 0, 0]);
+      expect(props.coordinateSystem).toBe(COORDINATE_SYSTEM.LNGLAT_OFFSETS);
+    }
+  });
+
+  it("draws a two-way road once, as strong as the two stacked copies", () => {
+    const twoWay = prepareRun(roads, [], bbox, undefined, { lite: true, twinFlags: Uint8Array.from([TWIN_KEPT, TWIN_COPY]) });
+    expect(twoWay.roads.length).toBe(1);
+    const full = prepareRun(roads, [], bbox);
+    // vertex 1 sits at the region centre, clear of the edge fade
+    const alpha = (full.roads.attributes.getColor!.value[7] as number) / 255;
+    expect(alpha).toBeGreaterThan(0);
+    expect(twoWay.roads.attributes.getColor!.value[7]).toBe(Math.round(255 * (1 - (1 - alpha) ** 2)));
+  });
+});
+
+describe("desktop runs", () => {
+  it("keep 64-bit absolute positions", () => {
+    expect(run.roads.coordinateOrigin).toBeUndefined();
+    expect(run.roads.attributes.getPath!.value).toBeInstanceOf(Float64Array);
   });
 });
