@@ -45,3 +45,79 @@ export function clearRoomTab(): void {
     // ignore
   }
 }
+/** A fresh seat token (URL-safe, 32 chars). The room program keeps it as this tab's seat. */
+export function newSeatToken(): string {
+  const bytes = new Uint8Array(24);
+  globalThis.crypto.getRandomValues(bytes);
+  let text = "";
+  for (const byte of bytes) text += String.fromCharCode(byte);
+  return btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+/*
+ * The seat token is also kept per room in localStorage, so closing the tab and opening the
+ * room link again takes the same seat back instead of leaving a second, offline copy of you.
+ * Two tabs open at once must not share a seat: a new tab first asks the open ones (over a
+ * BroadcastChannel) whether the token is in use, and takes a fresh one if so.
+ */
+const SEAT_PREFIX = "trn.room-seat.";
+const SEAT_CHANNEL = "trn-room-seat";
+/** How long a new tab waits for an open tab to say "that seat is mine". */
+export const SEAT_ASK_MS = 300;
+
+export function storedSeat(code: string): string | null {
+  try {
+    return localStorage.getItem(SEAT_PREFIX + code);
+  } catch {
+    return null;
+  }
+}
+
+export function rememberSeat(code: string, token: string): void {
+  try {
+    localStorage.setItem(SEAT_PREFIX + code, token);
+  } catch {
+    // Private mode: the tab still has its own copy.
+  }
+}
+
+export function forgetSeat(code: string): void {
+  try {
+    localStorage.removeItem(SEAT_PREFIX + code);
+  } catch {
+    // ignore
+  }
+}
+
+function channel(): BroadcastChannel | null {
+  return typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(SEAT_CHANNEL);
+}
+
+/** True when another open tab answers that it holds `token`. */
+export function seatHeldElsewhere(token: string, waitMs = SEAT_ASK_MS): Promise<boolean> {
+  const ch = channel();
+  if (ch === null) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const done = (held: boolean) => {
+      clearTimeout(timer);
+      ch.close();
+      resolve(held);
+    };
+    const timer = setTimeout(() => done(false), waitMs);
+    ch.onmessage = (event: MessageEvent<{ held?: string }>) => {
+      if (event.data?.held === token) done(true);
+    };
+    ch.postMessage({ ask: token });
+  });
+}
+
+/** Answer other tabs' questions while this tab holds a seat. Returns a stop function. */
+export function answerSeatQuestions(holds: (token: string) => boolean): () => void {
+  const ch = channel();
+  if (ch === null) return () => {};
+  ch.onmessage = (event: MessageEvent<{ ask?: string }>) => {
+    const ask = event.data?.ask;
+    if (typeof ask === "string" && holds(ask)) ch.postMessage({ held: ask });
+  };
+  return () => ch.close();
+}

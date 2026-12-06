@@ -325,3 +325,9 @@
     backdrop-filter: none;
   }
 }
+
+/* Room friend offline (reconnecting): faded, still where they were. */
+.friend-marker--offline {
+  opacity: 0.45;
+  filter: grayscale(0.6);
+}

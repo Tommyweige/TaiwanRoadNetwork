@@ -147,7 +147,7 @@ describe("RoomPanel", () => {
     expect(screen.queryByRole("button", { name: "離開房間" })).toBeNull();
 
     await user.click(toggle);
-    expect(screen.getByText("你只能移動自己的朋友。其他人的位置會即時更新。找集合點仍在這台電腦計算。")).toBeTruthy();
+    expect(screen.getByText("你只能移動自己的朋友。其他人的位置會即時更新。找集合點在你這台裝置上計算。")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "複製連結" }));
     expect(model.onCopy).toHaveBeenCalledWith(
       roomInviteCopyText("http://localhost:3000", "0042"),
@@ -160,16 +160,13 @@ describe("RoomPanel", () => {
     expect(screen.queryByRole("button", { name: "離開房間" })).toBeNull();
   });
 
-  it("shows a home link for a bad room URL", async () => {
-    const user = userEvent.setup();
+  it("leaves a bad room URL to the callout at the top of the panel", () => {
     const model = room({
       linkError: "這個房間連結不正確。",
       needsHomeLink: true,
       preferOpen: true,
     });
     render(<RoomPanel room={model} />);
-    expect(screen.getByRole("alert").textContent).toContain("這個房間連結不正確。");
-    await user.click(screen.getByRole("button", { name: "回到首頁" }));
-    expect(model.onGoHome).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

@@ -4,10 +4,14 @@ Start::
 
     python -m uvicorn app.rooms:app --app-dir backend --port 8001
 
-Rooms live only in this process. There is no account and no cloud store.
+Rooms live in this process. There is no account and no cloud store. When
+``TRN_ROOMS_STATE`` names a file, rooms are written there on shutdown and
+read back on start, so a restart or deploy does not end everyone's room.
 A dropped socket keeps its seat for ``RESUME_GRACE_S`` seconds. Joining
-again with the secret ``resume`` token from the ``room`` reply takes the
-same seat back, so a reconnect or a page refresh is not a new friend.
+again with the secret ``resume`` token takes the same seat back, so a
+reconnect or a page refresh is not a new friend. The browser picks that
+token itself before its first join, so two rejoins racing each other (a
+busy tab firing its retries late) still land on one seat.
 A blank password means anyone with the 4-digit code can join. Each
 connection can move only its own friend pin. The road network and the
 meeting-point search stay on the existing backend (port 8000).
@@ -21,6 +25,8 @@ import hashlib
 import hmac
 import json
 import math
+import os
+import re
 import secrets
 import time
 from collections.abc import Callable
@@ -52,9 +58,15 @@ NAME_MAX = 20
 PASSWORD_MAX = 64
 MAX_MESSAGE_CHARS = 4096
 ROOM_TTL_S = 12 * 60 * 60
-# Longer than the browser's ~30 s retry window.
-RESUME_GRACE_S = 60.0
+# A phone that locks, or a tab busy drawing for a minute or two, comes back to its seat.
+# The browser keeps retrying for about this long too (frontend/src/rooms/useRoom.ts).
+RESUME_GRACE_S = 10 * 60.0
 REAP_EVERY_S = 5.0
+# Seat tokens the browser may choose: URL-safe, long enough not to guess.
+_TOKEN = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
+# Two pins closer than this (degrees, about 30 m) count as the same spot.
+_SAME_SPOT_DEG = 0.0003
+STATE_ENV = "TRN_ROOMS_STATE"
 
 # About a few hundred metres, so pins that join on the same view do not stack.
 _OFFSETS: tuple[tuple[float, float], ...] = (
@@ -185,6 +197,8 @@ def public_friend(member: Member) -> dict[str, Any]:
         "lng": member.lng,
         "lat": member.lat,
         "placed": member.placed,
+        # False while the seat waits for its browser to come back.
+        "online": member.away_since is None,
     }
 
 
@@ -282,6 +296,7 @@ class RoomHub:
         ws: Any,
         name: object,
         point: tuple[float, float] | None,
+        token: str | None = None,
     ) -> Member:
         used = {member.slot for member in room.members.values()}
         slot = next(index for index in range(MAX_FRIENDS) if index not in used)
@@ -290,9 +305,15 @@ class RoomHub:
         if chosen == "":
             chosen = fallback
         if point is None:
-            lng, lat, placed = 121.5654, 25.033, False
-        else:
+            # Not placed yet: a default spot, nudged per seat so two new pins are not on one pixel.
+            lng, lat = place_pin(121.5654, 25.033, slot)
+            placed = False
+        elif self._spot_taken(room, point):
             lng, lat = place_pin(point[0], point[1], slot)
+            placed = True
+        else:
+            # A browser coming back after its seat expired sends its own last spot: keep it exact.
+            lng, lat = point
             placed = True
         member = Member(
             member_id=f"f{secrets.token_hex(4)}",
@@ -303,13 +324,36 @@ class RoomHub:
             lat=lat,
             placed=placed,
             ws=ws,
-            resume=secrets.token_urlsafe(16),
+            resume=token or secrets.token_urlsafe(16),
         )
         room.members[member.member_id] = member
         room.by_ws[id(ws)] = member.member_id
         self.socket_room[id(ws)] = room.code
         room.touched = self.now()
         return member
+
+    @staticmethod
+    def _spot_taken(room: Room, point: tuple[float, float]) -> bool:
+        return any(
+            member.placed
+            and abs(member.lng - point[0]) < _SAME_SPOT_DEG
+            and abs(member.lat - point[1]) < _SAME_SPOT_DEG
+            for member in room.members.values()
+        )
+
+    @staticmethod
+    def _chosen_token(value: object) -> str | None:
+        """A seat token the browser picked, or None to let the server pick one."""
+        if isinstance(value, str) and _TOKEN.match(value):
+            return value
+        return None
+
+    def _token_in_use(self, token: str) -> bool:
+        return any(
+            hmac.compare_digest(member.resume.encode(), token.encode())
+            for room in self.rooms.values()
+            for member in room.members.values()
+        )
 
     def _resumable(self, room: Room, token: object) -> Member | None:
         if not isinstance(token, str) or token == "" or len(token) > 64:
@@ -362,9 +406,12 @@ class RoomHub:
         if code is None:
             await self._send(ws, {"op": "error", "message": MSG_NO_NEW})
             return
+        token = self._chosen_token(msg.get("resume"))
+        if token is not None and self._token_in_use(token):
+            token = None
         room = Room(code=code, password=password, touched=self.now())
         self.rooms[code] = room
-        member = self._add_member(room, ws, msg.get("name"), point)
+        member = self._add_member(room, ws, msg.get("name"), point, token)
         await self._send(ws, self._room_reply(room, member))
 
     async def join(self, ws: Any, msg: dict[str, Any]) -> None:
@@ -396,7 +443,11 @@ class RoomHub:
             if len(room.members) >= MAX_FRIENDS:
                 await self._send(ws, {"op": "error", "message": MSG_FULL})
                 return
-            member = self._add_member(room, ws, msg.get("name"), point)
+            # The browser's own token: a second join racing this one finds this seat.
+            token = self._chosen_token(msg.get("resume"))
+            if token is not None and self._token_in_use(token):
+                token = None
+            member = self._add_member(room, ws, msg.get("name"), point, token)
         await self._send(ws, self._room_reply(room, member))
         await self._broadcast(
             room,
@@ -462,6 +513,8 @@ class RoomHub:
                 if member is not None:
                     member.ws = None
                     member.away_since = self.now()
+                    # Others see the seat as waiting, not gone.
+                    await self._broadcast(room, {"op": "friends", "friends": public_friends(room)})
                 return
             if member_id is not None:
                 room.members.pop(member_id, None)
@@ -487,13 +540,101 @@ class RoomHub:
             await self.rename(ws, msg)
         elif op == "leave":
             await self.leave(ws)
+        elif op == "ping":
+            # The browser checks the line is still alive (a sleeping tab may not notice a drop).
+            await self._send(ws, {"op": "pong", "in_room": self._room_of(ws) is not None})
         else:
             await self._send(ws, {"op": "error", "message": MSG_BAD})
+
+
+    def snapshot(self) -> dict[str, Any]:
+        """Rooms as JSON. Times are ages, because the clock is monotonic and restarts."""
+        now = self.now()
+        rooms = []
+        for room in self.rooms.values():
+            members = []
+            for member in room.members.values():
+                away = 0.0 if member.away_since is None else now - member.away_since
+                members.append(
+                    {
+                        "id": member.member_id,
+                        "slot": member.slot,
+                        "name": member.name,
+                        "lng": member.lng,
+                        "lat": member.lat,
+                        "placed": member.placed,
+                        "resume": member.resume,
+                        "away_s": away,
+                    }
+                )
+            rooms.append(
+                {"code": room.code, "password": room.password, "idle_s": now - room.touched, "members": members}
+            )
+        return {"version": 1, "rooms": rooms}
+
+    def restore(self, data: object) -> None:
+        """Load a snapshot. Every seat starts away: its browser rejoins with its token."""
+        if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("rooms"), list):
+            return
+        now = self.now()
+        for item in data["rooms"]:
+            try:
+                code = clean_code(item["code"])
+                password = clean_password(item["password"])
+                if code is None or password is None or code in self.rooms:
+                    continue
+                room = Room(code=code, password=password, touched=now - float(item["idle_s"]))
+                for raw in item["members"][:MAX_FRIENDS]:
+                    slot = int(raw["slot"])
+                    resume = str(raw["resume"])
+                    if not 0 <= slot < MAX_FRIENDS or not resume:
+                        continue
+                    member = Member(
+                        member_id=str(raw["id"]),
+                        slot=slot,
+                        name=clean_name(raw["name"], f"朋友{LETTERS[slot]}"),
+                        color=FRIEND_COLORS[slot],
+                        lng=float(raw["lng"]),
+                        lat=float(raw["lat"]),
+                        placed=bool(raw["placed"]),
+                        ws=None,
+                        resume=resume,
+                        away_since=now - float(raw.get("away_s", 0.0)),
+                    )
+                    room.members[member.member_id] = member
+                if room.members:
+                    self.rooms[code] = room
+            except (KeyError, TypeError, ValueError):
+                continue
+
+
+def _load_state(hub: RoomHub, path: str | None) -> None:
+    if not path:
+        return
+    try:
+        with open(path, encoding="utf-8") as handle:
+            hub.restore(json.load(handle))
+    except (OSError, ValueError):
+        return
+
+
+def _save_state(hub: RoomHub, path: str | None) -> None:
+    if not path:
+        return
+    tmp = f"{path}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as handle:
+            json.dump(hub.snapshot(), handle, ensure_ascii=False)
+        os.replace(tmp, path)
+    except OSError:
+        return
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     hub = RoomHub()
+    state_path = os.environ.get(STATE_ENV) or None
+    _load_state(hub, state_path)
     app.state.hub = hub
 
     async def reap_forever() -> None:
@@ -508,6 +649,7 @@ async def lifespan(app: FastAPI):
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
+        _save_state(hub, state_path)
         app.state.hub = None
 
 

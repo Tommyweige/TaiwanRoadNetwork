@@ -530,12 +530,11 @@ button.outline.solve-cancel {
   color: var(--error);
 }
 
+/* Wraps to a second row: every category stays visible, no hidden scroll. */
 .shop-categories {
   display: flex;
-  flex-wrap: nowrap;
-  gap: 6px;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
+  flex-wrap: wrap;
+  gap: 8px 6px;
 }
 .shop-categories button {
   flex: 0 0 auto;
@@ -855,4 +854,17 @@ button.outline.solve-cancel {
 .algo-details summary {
   cursor: pointer;
   padding: 6px 0;
+}
+
+/* A room friend whose browser dropped: still in the room, waiting to come back. */
+.offline-tag {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--field, rgba(120, 120, 128, 0.16));
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+.friend-list li.is-offline .name {
+  color: var(--muted);
 }

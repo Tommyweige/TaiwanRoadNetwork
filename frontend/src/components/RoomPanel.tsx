@@ -40,7 +40,8 @@ export default function RoomPanel({ room }: { room: RoomPanelModel }) {
   const [code, setCode] = useState(() => room.pathCode ?? "");
   const busy = room.phase === "connecting";
   const inRoom = room.selfId !== null && room.code !== null;
-  const banner = room.linkError ?? (room.needsHomeLink ? room.error : null);
+  // A dead room or a bad link has the callout at the top of the panel instead.
+  const banner = room.linkError !== null || room.roomExpired ? null : room.needsHomeLink ? room.error : null;
 
   const sectionRef = useRef<HTMLElement>(null);
   const errorRef = useRef<HTMLParagraphElement>(null);
@@ -100,7 +101,7 @@ export default function RoomPanel({ room }: { room: RoomPanelModel }) {
         {room.reconnectMessage && <p className="room-connecting">{room.reconnectMessage}</p>}
         {inRoom ? (
           <>
-            <p className="hint">你只能移動自己的朋友。其他人的位置會即時更新。找集合點仍在這台電腦計算。</p>
+            <p className="hint">你只能移動自己的朋友。其他人的位置會即時更新。找集合點在你這台裝置上計算。</p>
             <div className="room-actions">
               <button
                 type="button"

@@ -30,6 +30,12 @@ export default function DesktopChrome({
         )}
         <ModeSegments model={model} />
         <SearchBlock model={model} />
+        {/* The panel is folded away: its warning or error still has to be readable. */}
+        {!open && (model.summaryLine || model.error) && (
+          <p className="warn chrome-collapsed-alert" role="alert">
+            {model.summaryLine ?? model.error}
+          </p>
+        )}
       </div>
       {open ? (
         <aside id="desktop-inspector" className="chrome-inspector chrome-glass chrome-glass--readable" aria-label="控制面板">

@@ -16,6 +16,8 @@ export interface RoomHandlers {
   onError: (message: string) => void;
   onLeft: () => void;
   onClose: () => void;
+  /** Any message from the server, pongs included. Feeds the liveness check. */
+  onAlive?: () => void;
 }
 
 type Timer = ReturnType<typeof setTimeout>;
@@ -83,6 +85,11 @@ export class RoomConnection {
     this.send({ op: "leave" });
   }
 
+  /** Ask the server for a pong; only sent while open (a queued ping proves nothing). */
+  ping(): void {
+    if (this.socket.readyState === OPEN) this.socket.send(JSON.stringify({ op: "ping" }));
+  }
+
   close(): void {
     if (this.timer !== null) this.cancel(this.timer);
     this.timer = null;
@@ -119,6 +126,8 @@ export class RoomConnection {
     }
     const message = parseServerMessage(value);
     if (message === null) return;
+    this.handlers.onAlive?.();
+    if (message.op === "pong") return;
     if (message.op === "room") this.handlers.onRoom(message);
     else if (message.op === "friends") this.handlers.onFriends(message);
     else if (message.op === "error") this.handlers.onError(message.message);

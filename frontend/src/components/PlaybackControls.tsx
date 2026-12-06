@@ -57,7 +57,7 @@ export default function PlaybackControls({
     return () => window.removeEventListener("keydown", onKey);
   }, [player, mode]);
 
-  const stepLabel = `第 ${player.timelineStep().toLocaleString()}／${player.timelineSteps().toLocaleString()} 步`;
+  const stepLabel = `走過 ${player.timelineStep().toLocaleString()}／${player.timelineSteps().toLocaleString()} 個路口`;
   return (
     <div className="playback">
       <div className="buttons playback__primary">
@@ -85,9 +85,9 @@ export default function PlaybackControls({
           看結果
         </button>
       </div>
-      <div className="toggle" role="radiogroup" aria-label="步長">
+      <div className="toggle" role="radiogroup" aria-label="上一步／下一步一次走多少">
         <button type="button" role="radio" aria-checked={mode === "node"} className={mode === "node" ? "on" : ""} onClick={() => setMode("node")}>
-          逐路口
+          一個路口
         </button>
         <button
           type="button"
@@ -96,7 +96,7 @@ export default function PlaybackControls({
           className={mode === "segment" ? "on" : ""}
           onClick={() => setMode("segment")}
         >
-          一段
+          一小段
         </button>
       </div>
       <p className="step-count">{stepLabel}</p>

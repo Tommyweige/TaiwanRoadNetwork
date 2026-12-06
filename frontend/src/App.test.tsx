@@ -114,6 +114,7 @@ vi.mock("./api/client", async (importOriginal) => {
 });
 
 import { OFF_ISLAND_MESSAGE } from "./map/island";
+import { resetGraphicsTier } from "./map/graphicsTier";
 import App from "./App";
 
 const GRAPH: GraphStatus = {
@@ -753,7 +754,7 @@ describe("App", () => {
 
   it("pads a fitted run clear of the toolbar and the inspector", () => {
     render(<App />);
-    expect(mapState.props?.fitPadding).toEqual({ top: 140, bottom: 60, left: 60, right: 360 });
+    expect(mapState.props?.fitPadding).toEqual({ top: 140, bottom: 60, left: 60, right: 424 });
   });
 
   it("collapses the desktop panel so it no longer covers the map, then expands it", async () => {
@@ -782,7 +783,7 @@ describe("App", () => {
     expect(screen.getByRole("complementary", { name: "控制面板" }).contains(screen.getByRole("heading", { name: /^朋友（/ }))).toBe(
       true,
     );
-    expect(mapState.props?.fitPadding).toEqual({ top: 140, bottom: 60, left: 60, right: 360 });
+    expect(mapState.props?.fitPadding).toEqual({ top: 140, bottom: 60, left: 60, right: 424 });
   });
 
   it("puts the shared-map room at the bottom of the inspector and keeps it collapsed until opened", async () => {
@@ -1163,8 +1164,8 @@ describe("App", () => {
     expect(legend.textContent).toContain("各自從自己的位置跑一次");
 
     await user.click(screen.getByText("演算法細節"));
-    expect(screen.getAllByText(/已確定路口（settled）/)).toHaveLength(2);
-    expect(screen.getAllByText(/待確認路口（frontier）/)).toHaveLength(2);
+    expect(screen.getAllByText(/已確定路口 /)).toHaveLength(2);
+    expect(screen.getAllByText(/待確認路口 /)).toHaveLength(2);
     expect(screen.getAllByText(/已檢查道路（relaxation）/)).toHaveLength(2);
     expect(screen.getByText(/每人的已確定路口數一樣/)).toBeTruthy();
 
@@ -1180,22 +1181,22 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: "找集合點" }));
 
     expect(await screen.findByRole("button", { name: "暫停" })).toBeTruthy();
-    expect(screen.getByText("第 0／1 步")).toBeTruthy();
+    expect(screen.getByText("走過 0／1 個路口")).toBeTruthy();
     expect((screen.getByRole("button", { name: "看結果" }) as HTMLButtonElement).disabled).toBe(false);
     await user.click(screen.getByRole("button", { name: "重播" }));
-    expect(screen.getByText("第 0／1 步")).toBeTruthy();
-    expect(screen.getByRole("radio", { name: "逐路口", checked: true })).toBeTruthy();
+    expect(screen.getByText("走過 0／1 個路口")).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "一個路口", checked: true })).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "下一步" }));
-    expect(screen.getByText("第 1／1 步")).toBeTruthy();
+    expect(screen.getByText("走過 1／1 個路口")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "上一步" }));
-    expect(screen.getByText("第 0／1 步")).toBeTruthy();
+    expect(screen.getByText("走過 0／1 個路口")).toBeTruthy();
 
     fireEvent.change(screen.getByRole("slider", { name: "播放進度" }), { target: { value: "1000" } });
-    expect(screen.getByText("第 1／1 步")).toBeTruthy();
+    expect(screen.getByText("走過 1／1 個路口")).toBeTruthy();
     expect((screen.getByRole("button", { name: "看結果" }) as HTMLButtonElement).disabled).toBe(true);
 
-    await user.click(screen.getByText("第 1／1 步"));
+    await user.click(screen.getByText("走過 1／1 個路口"));
     await user.keyboard(" ");
     expect(screen.getByRole("button", { name: "暫停" })).toBeTruthy();
 
@@ -1209,9 +1210,9 @@ describe("App", () => {
     await user.keyboard("{ArrowLeft}");
     expect(screen.getByRole("button", { name: "繼續" })).toBeTruthy();
     await user.keyboard("{ArrowRight}");
-    expect(screen.getByText("第 1／1 步")).toBeTruthy();
-    await user.click(screen.getByRole("radio", { name: "一段" }));
-    expect(screen.getByRole("radio", { name: "一段", checked: true })).toBeTruthy();
+    expect(screen.getByText("走過 1／1 個路口")).toBeTruthy();
+    await user.click(screen.getByRole("radio", { name: "一小段" }));
+    expect(screen.getByRole("radio", { name: "一小段", checked: true })).toBeTruthy();
   });
 
   it("closes the suggestion list on Escape", async () => {
@@ -1294,7 +1295,7 @@ describe("App", () => {
     render(<App />);
     await addTwoFriends(user);
 
-    expect(screen.getByText("選類別可以找附近的店")).toBeTruthy();
+    expect(screen.getByText("選類別可以找附近的店（可以複選）")).toBeTruthy();
     expect((screen.getByRole("button", { name: "找集合點" }) as HTMLButtonElement).disabled).toBe(false);
     await user.click(screen.getByRole("button", { name: "找集合點" }));
     await waitFor(() =>
@@ -1307,6 +1308,28 @@ describe("App", () => {
     expect(screen.getByRole("heading", { name: /^集合點：/ })).toBeTruthy();
     expect(screen.queryByRole("list", { name: "最公平的店" })).toBeNull();
     expect(screen.getAllByText("選類別可以找附近的店").length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("without a GPU shows the result at once and plays the search only on request", async () => {
+    resetGraphicsTier(true);
+    try {
+      const user = userEvent.setup();
+      render(<App />);
+      await addTwoFriends(user);
+      fakeApi.roads.mockClear();
+      fakeApi.playback.mockClear();
+      await user.click(screen.getByRole("button", { name: "找集合點" }));
+      expect(await screen.findByRole("heading", { name: /^集合點：/ })).toBeTruthy();
+      expect(fakeApi.roads).not.toHaveBeenCalled();
+      expect(fakeApi.playback).not.toHaveBeenCalled();
+      expect(screen.queryByRole("button", { name: "看結果" })).toBeNull();
+      await user.click(screen.getByRole("button", { name: "播放搜尋動畫（可能很慢）" }));
+      await waitFor(() => expect(fakeApi.playback).toHaveBeenCalled());
+      await user.click(await screen.findByRole("button", { name: "看結果" }));
+      expect(screen.getByRole("heading", { name: /^集合點：/ })).toBeTruthy();
+    } finally {
+      resetGraphicsTier(null);
+    }
   });
 
   it("returns to meeting-point mode after all categories are deselected", async () => {

@@ -9,7 +9,18 @@ import {
   roomShareUrl,
   type RoomPathCode,
 } from "./roomLink";
-import { clearRoomTab, loadRoomTab, saveRoomTab, type RoomTabState } from "./roomSession";
+import {
+  answerSeatQuestions,
+  clearRoomTab,
+  forgetSeat,
+  loadRoomTab,
+  newSeatToken,
+  rememberSeat,
+  saveRoomTab,
+  seatHeldElsewhere,
+  storedSeat,
+  type RoomTabState,
+} from "./roomSession";
 import { onTaiwanIsland } from "../map/island";
 import {
   ROOM_CODE_MESSAGE,
@@ -56,10 +67,21 @@ export interface RoomApi {
   renameIfSelf: (id: string, name: string) => void;
 }
 
-/** Waits before each rejoin after an unexpected drop: about 30 s in total. */
+/** Waits before each rejoin after an unexpected drop. The last delay repeats. */
 export const ROOM_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 8000, 8000] as const;
+/**
+ * How long to keep rejoining before giving up. A little under the room program's
+ * RESUME_GRACE_S (10 min), so a busy or sleeping tab still finds its seat.
+ */
+export const ROOM_RETRY_WINDOW_MS = 9 * 60_000;
 /** A rejoin that has not answered by then counts as failed. */
 export const ROOM_ATTEMPT_TIMEOUT_MS = 8000;
+/** How often an idle room socket checks that the server still answers. */
+export const ROOM_PING_MS = 20_000;
+/** No message for this long (while this tab's timers ran on time) means the line is dead. */
+export const ROOM_SILENT_MS = 65_000;
+/** A timer that fires this late means the tab was busy or asleep: do not judge the line on it. */
+const LATE_TIMER_MS = 3000;
 
 /**
  * Opens the room socket only when someone creates or joins.
@@ -92,6 +114,10 @@ export function useRoom<R>(
   const retryIndex = useRef<number | null>(null);
   const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const attemptTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Wall clock of the first drop in the current reconnect, or null. */
+  const dropStartedAt = useRef<number | null>(null);
+  /** Wall clock of the last message from the room program. */
+  const lastAlive = useRef(0);
 
   const clearTimers = useCallback(() => {
     if (retryTimer.current !== null) clearTimeout(retryTimer.current);
@@ -103,6 +129,7 @@ export function useRoom<R>(
   const stopRetrying = useCallback(() => {
     clearTimers();
     retryIndex.current = null;
+    dropStartedAt.current = null;
     setReconnecting(false);
   }, [clearTimers]);
 
@@ -144,6 +171,11 @@ export function useRoom<R>(
       autoJoinDone.current = false;
     };
   }, [clearTimers]);
+
+  // A broken `/r/...` link: the callout explains it, and the address goes back home.
+  useEffect(() => {
+    if (pathFromUrl === "invalid") pushHomePath();
+  }, [pathFromUrl]);
 
   const onGoHome = useCallback(() => {
     setLinkError(null);
@@ -203,6 +235,9 @@ export function useRoom<R>(
     let leftOnPurpose = false;
     let answered = false;
     const conn = new RoomConnection(socket, {
+      onAlive: () => {
+        if (current === generation.current) lastAlive.current = Date.now();
+      },
       onRoom: (message) => {
         if (current !== generation.current) return;
         answered = true;
@@ -211,6 +246,7 @@ export function useRoom<R>(
         const sameSeat = selfIdRef.current === message.selfId;
         selfIdRef.current = message.selfId;
         retryIndex.current = null;
+        dropStartedAt.current = null;
         setReconnecting(false);
         setConnecting(false);
         setError(null);
@@ -225,11 +261,17 @@ export function useRoom<R>(
           ...(self !== undefined && self.placed !== false ? { lng: self.lng, lat: self.lat } : prior?.lng !== undefined ? { lng: prior.lng, lat: prior.lat } : {}),
           ...(message.resume !== undefined ? { resume: message.resume } : {}),
         });
+        if (message.resume !== undefined) rememberSeat(message.code, message.resume);
         pendingCreds.current = null;
         pushRoomPath(message.code);
         if (resuming && sameSeat) {
           // Same seat back: keep the meeting run and this browser's pin.
           dispatchRef.current({ type: "roomFriends", friends: message.friends });
+          return;
+        }
+        if (resuming) {
+          // The old seat had expired: a new one, but the friends, name and results stay.
+          dispatchRef.current({ type: "roomReseated", selfId: message.selfId, friends: message.friends });
           return;
         }
         dispatchRef.current({
@@ -292,10 +334,19 @@ export function useRoom<R>(
     });
     connRef.current = conn;
     if (resuming) {
-      attemptTimer.current = setTimeout(() => {
-        attemptTimer.current = null;
-        if (current === generation.current && !answered) conn.close();
-      }, ROOM_ATTEMPT_TIMEOUT_MS);
+      // A busy tab runs this timer late, maybe before the queued reply: wait once more then.
+      const arm = (due: number) => {
+        attemptTimer.current = setTimeout(() => {
+          attemptTimer.current = null;
+          if (current !== generation.current || answered) return;
+          if (Date.now() - due > LATE_TIMER_MS) {
+            arm(Date.now() + 1000);
+            return;
+          }
+          conn.close();
+        }, Math.max(0, due - Date.now()));
+      };
+      arm(Date.now() + ROOM_ATTEMPT_TIMEOUT_MS);
     }
     hello(conn);
   }, [clearTimers, giveUp, rememberSelfPoint]);
@@ -314,7 +365,8 @@ export function useRoom<R>(
   useEffect(() => {
     scheduleRetryRef.current = () => {
       const index = retryIndex.current ?? 0;
-      if (index >= ROOM_RETRY_DELAYS_MS.length) {
+      dropStartedAt.current ??= Date.now();
+      if (Date.now() - dropStartedAt.current > ROOM_RETRY_WINDOW_MS) {
         giveUp(ROOM_DISCONNECTED);
         return;
       }
@@ -323,7 +375,8 @@ export function useRoom<R>(
       setReconnecting(true);
       setConnecting(false);
       clearTimers();
-      retryTimer.current = setTimeout(attemptResume, ROOM_RETRY_DELAYS_MS[index]);
+      const delay = ROOM_RETRY_DELAYS_MS[Math.min(index, ROOM_RETRY_DELAYS_MS.length - 1)];
+      retryTimer.current = setTimeout(attemptResume, delay);
     };
   }, [attemptResume, clearTimers, giveUp]);
 
@@ -345,7 +398,8 @@ export function useRoom<R>(
   const onCreate = useCallback(
     (name: string, password: string) => {
       pendingCreds.current = { password, name };
-      begin((conn) => conn.create({ name, password }));
+      const resume = newSeatToken();
+      begin((conn) => conn.create({ name, password, resume }));
     },
     [begin],
   );
@@ -359,23 +413,47 @@ export function useRoom<R>(
       }
       pendingCreds.current = { password, name };
       const prior = loadRoomTab();
-      saveRoomTab({
-        ...tabFromCreds(normalized, { password, name }),
-        ...(prior?.code === normalized && prior.lng !== undefined && prior.lat !== undefined
-          ? { lng: prior.lng, lat: prior.lat }
-          : {}),
-        ...(prior?.code === normalized && prior.resume !== undefined ? { resume: prior.resume } : {}),
-      });
-      pushRoomPath(normalized);
-      begin((conn) => conn.join(joinHello(normalized, name, password)));
+      const go = (resume: string) => {
+        saveRoomTab({
+          ...tabFromCreds(normalized, { password, name }),
+          ...(prior?.code === normalized && prior.lng !== undefined && prior.lat !== undefined
+            ? { lng: prior.lng, lat: prior.lat }
+            : {}),
+          // This tab's seat token, chosen before the first join so racing rejoins share one seat.
+          resume,
+        });
+        pushRoomPath(normalized);
+        begin((conn) => conn.join(joinHello(normalized, name, password)));
+      };
+      if (prior?.code === normalized && prior.resume !== undefined) {
+        go(prior.resume);
+        return;
+      }
+      // A seat this browser had in the room before (tab closed, link opened again): take it
+      // back, unless a tab that is still open is using it.
+      const earlier = storedSeat(normalized);
+      if (earlier === null) {
+        go(newSeatToken());
+        return;
+      }
+      setConnecting(true);
+      void seatHeldElsewhere(earlier).then((held) => go(held ? newSeatToken() : earlier));
     },
     [begin, joinHello],
+  );
+
+  // Tell a newly opened tab that this tab's seat is taken.
+  useEffect(
+    () => answerSeatQuestions((token) => selfIdRef.current !== null && loadRoomTab()?.resume === token),
+    [],
   );
 
   const onLeave = useCallback(() => {
     const conn = connRef.current;
     const wasReconnecting = retryIndex.current !== null;
     stopRetrying();
+    const left = loadRoomTab();
+    if (left !== null) forgetSeat(left.code);
     clearRoomTab();
     pushHomePath();
     if (conn === null || wasReconnecting) {
@@ -415,8 +493,54 @@ export function useRoom<R>(
 
   const renameIfSelf = useCallback((id: string, name: string) => {
     if (selfIdRef.current === null || id !== selfIdRef.current) return;
+    // A rejoin on a new seat (or after a restart) sends this name, so it must not fall back to 朋友A.
+    const tab = loadRoomTab();
+    if (tab !== null) saveRoomTab({ ...tab, name });
     connRef.current?.rename(name);
   }, []);
+
+  // Liveness: a socket that silently died (sleeping tab, dropped proxy) is closed so the retry
+  // loop takes the seat back. A timer that ran late means this tab was busy, not the line.
+  useEffect(() => {
+    if (selfId === null) return;
+    lastAlive.current = Date.now();
+    let due = Date.now() + ROOM_PING_MS;
+    let probe: ReturnType<typeof setTimeout> | null = null;
+    const check = () => {
+      const conn = connRef.current;
+      if (conn === null) return;
+      if (Date.now() - lastAlive.current > ROOM_SILENT_MS) conn.close();
+      else conn.ping();
+    };
+    const timer = setInterval(() => {
+      const late = Date.now() - due > LATE_TIMER_MS;
+      due = Date.now() + ROOM_PING_MS;
+      if (late) {
+        // Give queued messages a chance before judging.
+        lastAlive.current = Math.max(lastAlive.current, Date.now() - ROOM_PING_MS);
+        connRef.current?.ping();
+        return;
+      }
+      check();
+    }, ROOM_PING_MS);
+    const onVisible = () => {
+      if (document.visibilityState !== "visible" || connRef.current === null) return;
+      const asked = Date.now();
+      connRef.current.ping();
+      if (probe !== null) clearTimeout(probe);
+      probe = setTimeout(() => {
+        probe = null;
+        const late = Date.now() - asked > 8000 + LATE_TIMER_MS;
+        if (!late && lastAlive.current < asked) connRef.current?.close();
+      }, 8000);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      if (probe !== null) clearTimeout(probe);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [selfId]);
 
   useEffect(() => {
     if (pathCode === null || autoJoinDone.current || selfId !== null || connecting) return;

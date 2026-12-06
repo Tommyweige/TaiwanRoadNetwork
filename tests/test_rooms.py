@@ -370,3 +370,95 @@ def test_socket_reconnect_with_resume_keeps_one_friend():
             back = again.receive_json()
             assert back["self_id"] == opened["self_id"]
             assert [friend["name"] for friend in back["friends"]] == ["小明"]
+
+
+def test_racing_rejoins_with_the_browser_token_share_one_seat():
+    """A busy tab fires two rejoins late after its seat expired: one friend, not two."""
+    clock = {"t": 0.0}
+    hub = RoomHub(now=lambda: clock["t"], grace_s=60)
+    host = FakeWS()
+    opened = _create(hub, host)
+    guest = FakeWS()
+    token = "tab-token-0123456789abcdef"
+    run(hub.handle(guest, {"op": "join", "code": opened["code"], "name": "Kevin", "resume": token, "lng": 121.517, "lat": 25.047}))
+    first = guest.sent[-1]
+    assert first["resume"] == token
+    run(hub.disconnect(guest))
+    clock["t"] = 120
+    run(hub.reap())
+    a, b = FakeWS(), FakeWS()
+    hello = {"op": "join", "code": opened["code"], "name": "Kevin", "resume": token, "lng": 121.517, "lat": 25.047}
+    run(hub.handle(a, dict(hello)))
+    run(hub.handle(b, dict(hello)))
+    assert a.sent[-1]["self_id"] == b.sent[-1]["self_id"]
+    names = [friend["name"] for friend in b.sent[-1]["friends"]]
+    assert names.count("Kevin") == 1 and len(names) == 2
+    me = next(friend for friend in b.sent[-1]["friends"] if friend["id"] == b.sent[-1]["self_id"])
+    # Its own last spot, not nudged away.
+    assert (me["lng"], me["lat"]) == (121.517, 25.047)
+
+
+def test_create_keeps_the_browser_token_and_a_bad_token_is_replaced():
+    hub = RoomHub()
+    opened = _create(hub, FakeWS(), resume="my-own-token-abcdef123456")
+    assert opened["resume"] == "my-own-token-abcdef123456"
+    other = _create(hub, FakeWS(), resume="short")
+    assert other["resume"] != "short" and len(other["resume"]) >= 16
+
+
+def test_away_seat_is_shown_offline_and_back_online_on_resume():
+    hub = RoomHub()
+    host = FakeWS()
+    opened = _create(hub, host)
+    guest = FakeWS()
+    run(hub.handle(guest, {"op": "join", "code": opened["code"], "name": "小華"}))
+    assert all(friend["online"] for friend in guest.sent[-1]["friends"])
+    run(hub.disconnect(host))
+    host_row = next(friend for friend in guest.sent[-1]["friends"] if friend["id"] == opened["self_id"])
+    assert host_row["online"] is False
+    run(hub.handle(FakeWS(), {"op": "join", "code": opened["code"], "resume": opened["resume"]}))
+    host_row = next(friend for friend in guest.sent[-1]["friends"] if friend["id"] == opened["self_id"])
+    assert host_row["online"] is True
+
+
+def test_ping_answers_pong():
+    hub = RoomHub()
+    ws = FakeWS()
+    run(hub.handle(ws, {"op": "ping"}))
+    assert ws.sent[-1] == {"op": "pong", "in_room": False}
+    _create(hub, ws)
+    run(hub.handle(ws, {"op": "ping"}))
+    assert ws.sent[-1] == {"op": "pong", "in_room": True}
+
+
+def test_snapshot_round_trip_keeps_seats_for_their_browsers():
+    clock = {"t": 1000.0}
+    hub = RoomHub(now=lambda: clock["t"])
+    host = FakeWS()
+    opened = _create(hub, host, password="pw")
+    run(hub.handle(host, {"op": "rename", "name": "小安"}))
+    data = hub.snapshot()
+    later = RoomHub(now=lambda: 5.0)
+    later.restore(data)
+    room = later.rooms[opened["code"]]
+    seat = room.members[opened["self_id"]]
+    assert seat.name == "小安" and seat.ws is None and seat.away_since is not None
+    back = FakeWS()
+    run(later.handle(back, {"op": "join", "code": opened["code"], "password": "pw", "resume": opened["resume"]}))
+    assert back.sent[-1]["self_id"] == opened["self_id"]
+    later.restore({"version": 1, "rooms": [{"code": "x"}]})
+    later.restore("garbage")
+
+
+def test_state_file_survives_a_restart(tmp_path, monkeypatch):
+    path = tmp_path / "rooms.json"
+    monkeypatch.setenv("TRN_ROOMS_STATE", str(path))
+    with TestClient(app) as client, client.websocket_connect("/rooms/ws") as ws:
+        ws.send_json({"op": "create", "name": "小安", "resume": "restart-token-0123456789"})
+        opened = ws.receive_json()
+    assert path.exists()
+    with TestClient(app) as client, client.websocket_connect("/rooms/ws") as ws:
+        ws.send_json({"op": "join", "code": opened["code"], "resume": "restart-token-0123456789"})
+        back = ws.receive_json()
+    assert back["self_id"] == opened["self_id"]
+    assert back["friends"][0]["name"] == "小安"

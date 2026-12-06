@@ -29,6 +29,8 @@ export interface Friend {
   lat: number;
   /** False in a shared room until the member sets a location. */
   placed?: boolean;
+  /** False in a shared room while that member's browser is reconnecting. */
+  online?: boolean;
 }
 
 export function friendPlaced(friend: Friend): boolean {

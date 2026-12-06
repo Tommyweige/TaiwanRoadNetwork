@@ -3,7 +3,7 @@ import { fitPadding } from "./fitPadding";
 
 describe("fitPadding", () => {
   it("clears the desktop toolbar and the right inspector at every sheet size", () => {
-    const desktop = { top: 140, bottom: 60, left: 60, right: 360 };
+    const desktop = { top: 140, bottom: 60, left: 60, right: 424 };
     expect(fitPadding(false, "collapsed", 800)).toEqual(desktop);
     expect(fitPadding(false, "half", 800)).toEqual(desktop);
     expect(fitPadding(false, "expanded", 640)).toEqual(desktop);
@@ -35,5 +35,12 @@ describe("fitPadding", () => {
       expect(sheetTop).toBeGreaterThan(84);
       expect(sheetHeight).toBeLessThanOrEqual(Math.round(viewport * 0.62));
     }
+  });
+
+  it("leaves room for the room badge on a collapsed phone sheet in a room", () => {
+    const alone = fitPadding(true, "collapsed", 844, true, false, false);
+    const inRoom = fitPadding(true, "collapsed", 844, true, false, true);
+    expect(inRoom.bottom - alone.bottom).toBe(50);
+    expect(fitPadding(true, "half", 844, true, false, true).bottom).toBe(fitPadding(true, "half", 844).bottom);
   });
 });

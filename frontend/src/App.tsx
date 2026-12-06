@@ -32,7 +32,8 @@ import PhoneChrome from "./chrome/PhoneChrome";
 import { fitPadding } from "./chrome/fitPadding";
 import { graphStatusText, type ChromeModel } from "./chrome/model";
 import { prepareRunAsync } from "./map/prepareRunClient";
-import type { PreparedRun } from "./map/prepare";
+import { emptyPreparedRun, type PreparedRun } from "./map/prepare";
+import { lowGraphics, markLowGraphics, type SlowFrames } from "./map/graphicsTier";
 import type { FriendPlayback } from "./types/playback";
 import { placementChecks, placementFromSnap } from "./components/placement";
 import { SOLVE_TIMEOUT_MS, solveProgressLabel, type SolvePhase } from "./components/solveProgress";
@@ -441,9 +442,36 @@ export default function App() {
     return token;
   };
 
+  /** Fetches a run's roads and playback and prepares them for the map. */
+  const loadAnimation = async (
+    api: Api,
+    result: SolveOk,
+    onProgress: (pct: number) => void,
+    isCurrent: () => boolean,
+  ): Promise<{ playback: FriendPlayback[]; prepared: PreparedRun } | null> => {
+    // Phones, and browsers without a GPU that asked for the animation, draw the lighter geometry.
+    const mobile = isPhoneRef.current || lowGraphics();
+    if (api.loadPreparedRun) {
+      const loaded = await api.loadPreparedRun(result.run_id, result.region_bbox, onProgress, { lite: mobile });
+      return isCurrent() ? loaded : null;
+    }
+    const [roads, pb] = await Promise.all([api.roads(result.run_id), api.playback(result.run_id)]);
+    if (!isCurrent()) return null;
+    const prepared = await prepareRunAsync(roads, pb, result.region_bbox, onProgress, { lite: mobile });
+    return isCurrent() ? { playback: pb, prepared } : null;
+  };
+
+  /** The result alone, already finished: routes and pins, no search to draw. */
+  const resultOnlyRun = (result: SolveOk, endLabel?: string): MapRun => {
+    const player = new Player([], durationMsRef.current);
+    player.skipToEnd();
+    return { result, prepared: emptyPreparedRun(), player, endLabel, animated: false };
+  };
+
   /**
-   * Fetches the run's roads and playback, then shows and plays it.
-   * The ref check skips a tab that has moved on; the reducer ignores a stale token either way.
+   * Shows a solved run. With a GPU it fetches the roads and playback and plays the search;
+   * without one (or after frames proved too slow) the result shows at once and the search
+   * animation waits for 播放搜尋動畫.
    */
   const startRun = async (
     api: Api,
@@ -453,41 +481,72 @@ export default function App() {
     endLabel?: string,
   ): Promise<void> => {
     if (sessionRef.current[tab].token !== token) return;
+    if (lowGraphics()) {
+      dispatch({ type: "runSucceeded", tab, token, run: resultOnlyRun(result, endLabel) });
+      return;
+    }
     setSolvePhase("loading");
     setPrepareProgress(null);
-    const mobile = isPhoneRef.current;
-    let playback: FriendPlayback[];
-    let prepared: PreparedRun;
-    if (api.loadPreparedRun) {
-      const loaded = await api.loadPreparedRun(
-        result.run_id,
-        result.region_bbox,
-        (pct) => {
-          if (pct > 2) setSolvePhase("preparing");
-          setPrepareProgress(pct);
-        },
-        { lite: mobile },
-      );
-      if (sessionRef.current[tab].token !== token) return;
-      playback = loaded.playback;
-      prepared = loaded.prepared;
-    } else {
-      const [roads, pb] = await Promise.all([api.roads(result.run_id), api.playback(result.run_id)]);
-      if (sessionRef.current[tab].token !== token) return;
-      setSolvePhase("preparing");
-      prepared = await prepareRunAsync(roads, pb, result.region_bbox, setPrepareProgress, { lite: mobile });
-      if (sessionRef.current[tab].token !== token) return;
-      playback = pb;
-    }
-    const player = new Player(playback, durationMsRef.current);
+    const loaded = await loadAnimation(
+      api,
+      result,
+      (pct) => {
+        if (pct > 2) setSolvePhase("preparing");
+        setPrepareProgress(pct);
+      },
+      () => sessionRef.current[tab].token === token,
+    );
+    if (loaded === null) return;
+    const player = new Player(loaded.playback, durationMsRef.current);
     player.play(performance.now());
     dispatch({
       type: "runSucceeded",
       tab,
       token,
-      run: { result, prepared, player, endLabel },
+      run: { result, prepared: loaded.prepared, player, endLabel },
     });
   };
+
+  const [animationLoading, setAnimationLoading] = useState<number | null>(null);
+  const [slowNote, setSlowNote] = useState(false);
+
+  /** 播放搜尋動畫 on a result-only run: load the search and play it, the result stays meanwhile. */
+  const onLoadAnimation = async () => {
+    const tab = modeRef.current;
+    const from = sessionRef.current[tab].run;
+    if (from === null || from.animated !== false || animationLoading !== null) return;
+    setAnimationLoading(0);
+    try {
+      const api = await getApi();
+      const loaded = await loadAnimation(
+        api,
+        from.result,
+        (pct) => setAnimationLoading(pct),
+        () => sessionRef.current[tab].run === from,
+      );
+      if (loaded === null) return;
+      const player = new Player(loaded.playback, durationMsRef.current);
+      player.play(performance.now());
+      setSlowNote(false);
+      dispatch({ type: "runReplaced", tab, from, run: { ...from, prepared: loaded.prepared, player, animated: true } });
+    } catch (e) {
+      if (!(e instanceof ApiError)) console.error(e);
+    } finally {
+      setAnimationLoading(null);
+    }
+  };
+
+  /** Frames came far too slowly: jump to the result and stop drawing the search. */
+  const onSlowFrames = useCallback((kind: SlowFrames) => {
+    // Steadily slow frames say this device cannot draw it; one stall only stops this run.
+    if (kind === "slow") markLowGraphics();
+    const tab = modeRef.current;
+    const from = sessionRef.current[tab].run;
+    if (from === null || from.animated === false) return;
+    setSlowNote(true);
+    dispatch({ type: "runReplaced", tab, from, run: resultOnlyRun(from.result, from.endLabel) });
+    // resultOnlyRun reads only refs; dispatch is stable.
+  }, []);
 
   /** Latest run started per tab. A failure is hidden only when a newer run replaced it. */
   const latestRun = useRef<Record<Mode, number>>({ meeting: 0, fixed: 0 });
@@ -776,6 +835,11 @@ export default function App() {
     showOneMoreHint: mode === "meeting" && friends.length === 1,
     onSkipToEnd: () => resultRef.current?.scrollIntoView({ block: "start", behavior: scrollBehavior() }),
     drawingRoutes,
+    roomMembers: session.meeting.friends.length,
+    animated: run?.animated !== false,
+    animationLoading,
+    onLoadAnimation: () => void onLoadAnimation(),
+    slowNote,
     waitMessage,
     solvePhase,
     solveWaitSeconds: waitSeconds,
@@ -820,11 +884,12 @@ export default function App() {
         onPlaceMarker={isFixed ? onPlaceFixed : onPlaceFriend}
         lockedFriendIds={isFixed ? undefined : lockedFriendIds}
         onOffIsland={() => showPlacementMessage("off-island")}
-        fitPadding={fitPadding(isPhone, sheetSize, window.innerHeight, inspectorOpen, isFixed)}
+        fitPadding={fitPadding(isPhone, sheetSize, window.innerHeight, inspectorOpen, isFixed, session.room.selfId !== null)}
         controlsHost={isPhone ? controlsHost : null}
         labelResult={shownResult ?? undefined}
         camera={camera}
         searching={solving}
+        onSlowFrames={onSlowFrames}
         onDrawingRoutes={setDrawingRoutes}
         viewboxRef={viewboxRef}
         markerWarnings={warnings}

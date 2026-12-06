@@ -62,6 +62,15 @@ export interface ChromeModel {
   showOneMoreHint: boolean;
   onSkipToEnd: () => void;
   drawingRoutes: boolean;
+  /** Everyone in the shared room, whichever tab is open. */
+  roomMembers: number;
+  /** False when the result is shown without its search animation. */
+  animated: boolean;
+  /** Load progress (0..100) of the search animation after 播放搜尋動畫, or null. */
+  animationLoading: number | null;
+  onLoadAnimation: () => void;
+  /** The animation was stopped because frames came too slowly. */
+  slowNote: boolean;
   /** Shown while a search is still computing. */
   waitMessage: string | null;
   solvePhase: SolvePhase;

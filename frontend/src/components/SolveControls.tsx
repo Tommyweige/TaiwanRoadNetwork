@@ -89,7 +89,7 @@ export default function SolveControls(p: Props) {
       )}
       {/* Chosen before solving: the search looks for these shops around the meeting point. */}
       <ShopCategories categories={p.categories} onToggleCategory={p.onToggleCategory} />
-      {p.categories.length === 0 && <p className="hint">選類別可以找附近的店</p>}
+      <p className="hint">{p.categories.length === 0 ? "選類別可以找附近的店（可以複選）" : "可以複選，再點一次取消"}</p>
       {p.showAction !== false && p.waitMessage && (
         <div className="solve-wait" role="status">
           <p className="hint">{p.waitMessage}</p>

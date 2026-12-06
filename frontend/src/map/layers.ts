@@ -121,7 +121,8 @@ export function buildLayers({
   const layers: Layer[] = [
     new PathLayer({
       id: "roads",
-      data: run.roads,
+      // A result-only run (no animation) has no roads; the id stays so layer order is stable.
+      data: run.roads.length > 0 ? run.roads : [],
       ...placed(run.roads),
       _pathType: "open",
       getWidth: 1,

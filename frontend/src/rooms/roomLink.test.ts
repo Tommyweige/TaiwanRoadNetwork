@@ -20,6 +20,8 @@ describe("roomCodeFromPath", () => {
     expect(roomCodeFromPath("/")).toBeNull();
     expect(roomCodeFromPath("/r/12")).toBe("invalid");
     expect(roomCodeFromPath("/r/ab12")).toBe("invalid");
+    expect(roomCodeFromPath("/r/")).toBe("invalid");
+    expect(roomCodeFromPath("/r")).toBe("invalid");
   });
 });
 

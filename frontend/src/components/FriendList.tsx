@@ -45,7 +45,10 @@ export default function FriendList({
         const warning = warnings?.[f.id];
         const mine = !shared || f.id === ownFriendId;
         return (
-          <li key={f.id} className={warning ? "has-warning" : undefined}>
+          <li
+            key={f.id}
+            className={[warning ? "has-warning" : "", f.online === false ? "is-offline" : ""].join(" ").trim() || undefined}
+          >
             <span className="swatch" style={{ background: f.color }} aria-hidden />
             {mine ? (
               <input aria-label={nameLabel} value={f.name} maxLength={20} onChange={(e) => onRename(f.id, e.target.value)} />
@@ -54,6 +57,8 @@ export default function FriendList({
             )}
             {warning && <RowWarning text={warning} />}
             {shared && mine && <span className="you-tag">你</span>}
+            {/* Their browser dropped; the seat waits for it to come back. */}
+            {shared && !mine && f.online === false && <span className="offline-tag">離線中</span>}
             {!shared && (
               <button
                 type="button"
