@@ -353,6 +353,11 @@ export default function App() {
       ),
     [checkPoints, active.checks, mode, names, session.room.selfId],
   );
+  // The server refuses a solve when any point cannot snap or is on another island, so any warning blocks it.
+  // A ref too, so solves started from a callback (category re-solve) see the current answer.
+  const placementBlocked = Object.keys(warnings).length > 0;
+  const placementBlockedRef = useRef(placementBlocked);
+  placementBlockedRef.current = placementBlocked;
   const summaryLine = warningSummary(
     warnings,
     names,
@@ -499,7 +504,7 @@ export default function App() {
   const onSolve = async (objectiveOverride?: Objective) => {
     const tab = "meeting" as const;
     const meeting = sessionRef.current.meeting;
-    if (meeting.friends.length < 2) return;
+    if (meeting.friends.length < 2 || placementBlockedRef.current) return;
     setShowSolveRetry(false);
     solveCancelledRef.current = false;
     setSolvePhase("computing");
@@ -572,7 +577,7 @@ export default function App() {
   const onFixedSolve = async () => {
     const tab = "fixed" as const;
     const req = toFixedSolveRequest(session.fixed.friends, session.fixed.destination);
-    if (req === null) return;
+    if (req === null || placementBlockedRef.current) return;
     setShowSolveRetry(false);
     solveCancelledRef.current = false;
     setSolvePhase("computing");
@@ -631,8 +636,6 @@ export default function App() {
   };
 
   const tooFew = friends.length < 2;
-  // The server refuses a solve when any point cannot snap or is on another island, so any warning blocks it.
-  const placementBlocked = Object.keys(warnings).length > 0;
   const isFixed = mode === "fixed";
 
   const [shopPick, setShopPick] = useState<{ runId: string; placeId: string } | null>(null);
@@ -690,7 +693,7 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [lastRemoved, mode]);
 
-  const canRecalculate = isFixed ? toFixedSolveRequest(friends, destination) !== null : !tooFew;
+  const canRecalculate = !placementBlocked && (isFixed ? toFixedSolveRequest(friends, destination) !== null : !tooFew);
 
   const onRecalculate = () => {
     if (isFixed) return onFixedSolve();

@@ -245,7 +245,8 @@ export function SolveWait({ model }: { model: ChromeModel }) {
  * and the solve progress, so they stay visible when the sheet is short.
  */
 export function Lead({ model, phone }: { model: ChromeModel; phone: boolean }) {
-  const warning = phone && !model.run ? model.summaryLine : null;
+  // After a run too: a pin moved off the road is why 重新計算 is off.
+  const warning = phone ? model.summaryLine : null;
   // A dead room link: its callout is the whole lead, not stacked on the home prompt.
   const step = model.run || warning || model.room.roomExpired ? null : nextStep(model);
   const ready = phone && !model.run && !warning && !step && !model.solving && !model.error && readyLine(model);

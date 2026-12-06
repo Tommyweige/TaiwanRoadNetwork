@@ -517,6 +517,34 @@ describe("App", () => {
     expect(screen.queryByRole("dialog", { name: "附近地點" })).toBeNull();
   });
 
+  it("on a phone, a pin added off the road after a run shows its warning once and turns 重新計算 off", async () => {
+    phone = true;
+    const user = userEvent.setup();
+    render(<App />);
+    await finishMeeting(user);
+    fakeApi.snapCheck.mockImplementation((points: SnapCheckPoint[]) =>
+      Promise.resolve(
+        points.map((point) => {
+          const off = point.lng === 121.52;
+          return {
+            id: point.id,
+            ok: !off,
+            snap_distance_m: off ? null : 0,
+            snapped_lng: off ? null : point.lng,
+            snapped_lat: off ? null : point.lat,
+            island: off ? null : 0,
+          };
+        }),
+      ),
+    );
+    await clickMap(user, 121.52, 25.05);
+    await user.click(screen.getByRole("button", { name: "在這裡加人" }));
+
+    const card = screen.getByRole("region", { name: "控制面板" });
+    await waitFor(() => expect(within(card).getAllByText(/的位置不在路邊，請重新放置/)).toHaveLength(1), { timeout: 3000 });
+    expect((within(card).getByRole("button", { name: "重新計算" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("puts a removed friend back in the same place", async () => {
     const user = userEvent.setup();
     render(<App />);
