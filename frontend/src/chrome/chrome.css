@@ -348,6 +348,13 @@
   padding: 6px 14px;
 }
 
+.chrome-collapsed-alert {
+  flex: 1 0 100%;
+  margin: 4px 8px 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
 .chrome-toolbar .chrome-panel-toggle {
   flex: 0 0 auto;
   align-self: center;
@@ -461,7 +468,8 @@
 /* Content fades out at the bottom edge instead of being sliced, with or without a main button
    below it. The padding is longer than the fade, so the last line rests fully visible. */
 .chrome-card .chrome-scroll {
-  padding: 0 16px 24px;
+  /* A little room above the first heading so the sheet's top edge does not shave it. */
+  padding: 6px 16px 24px;
   -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent 100%);
   mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent 100%);
 }
@@ -896,25 +904,14 @@
 }
 
 /* Category chips scroll sideways; the last one fades out instead of being cut at the edge. */
-.chrome-card .shop-categories {
-  margin-right: -16px;
-  padding-right: 32px;
-  scrollbar-width: none;
-  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent 100%);
-  mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent 100%);
-}
-
-.chrome-card .shop-categories::-webkit-scrollbar {
-  display: none;
-}
-
 /* 導航 · 分享 under the result summary. Plain tinted text: the card itself stays the main thing. */
 .chrome-result__actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0 16px;
-  margin: 4px 6px 0;
+  /* Buttons pull back 8px; 8px here puts their edge on the card's 24px line. */
+  margin: 4px 8px 0;
 }
 
 .chrome-result__actions .link-button,
@@ -1047,4 +1044,14 @@
 .result-card .ranked li,
 .chrome-summary__who {
   font-variant-numeric: tabular-nums;
+}
+
+/* The summary above already names the place; the expanded card's own title would repeat it. */
+.chrome-result__full .result-card > h2 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }

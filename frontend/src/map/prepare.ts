@@ -232,3 +232,12 @@ export function recolorPreparedRun(prepared: PreparedRun, scheme: ColorScheme): 
 
   return { scheme, roads: nextRoads, friends };
 }
+
+/** A run with nothing to animate: the result's routes and pins are drawn from the result itself. */
+export function emptyPreparedRun(scheme: ColorScheme = "dark"): PreparedRun {
+  return {
+    scheme,
+    roads: { length: 0, startIndices: new Uint32Array([0]), attributes: {} },
+    friends: [],
+  };
+}

@@ -26,4 +26,11 @@ describe("FriendList", () => {
     expect(screen.getByText("你")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /移除/ })).toBeNull();
   });
+
+  it("in a room, a friend whose browser dropped shows 離線中", () => {
+    render(
+      <FriendList friends={[mine, { ...theirs, online: false }]} onRename={vi.fn()} onRemove={vi.fn()} ownFriendId="me" />,
+    );
+    expect(screen.getByText("離線中")).toBeTruthy();
+  });
 });

@@ -11,10 +11,10 @@ export default function FriendStats({ player, result }: { player: Player; result
           <span className="swatch" style={{ background: f.color }} aria-hidden />
           <strong>{f.name}</strong>
           <span title="距離已經定案、不會再變短的路口（settled）">
-            已確定路口（settled） {player.settledCount(f.friend_id).toLocaleString()}
+            已確定路口 {player.settledCount(f.friend_id).toLocaleString()}
           </span>
           <span title="已經發現、距離還可能變短、還在優先佇列裡的路口（frontier）">
-            待確認路口（frontier） {player.frontierCount(f.friend_id).toLocaleString()}
+            待確認路口 {player.frontierCount(f.friend_id).toLocaleString()}
           </span>
           {finished && (
             <span title="沿出路檢查會不會更近的次數（relaxation）">

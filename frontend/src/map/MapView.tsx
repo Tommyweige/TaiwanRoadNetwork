@@ -51,6 +51,7 @@ import { useColorScheme, type ColorScheme } from "../theme";
 import { PaintPacer } from "../animation/paintPacer";
 import { isDismissTap, markDismissTap } from "./dismissGuard";
 import { UI_UPDATE_MS } from "../animation/uiThrottle";
+import { FrameWatch, lowGraphics, type SlowFrames } from "./graphicsTier";
 
 export interface MapRun {
   result: SolveOk;
@@ -58,6 +59,8 @@ export interface MapRun {
   player: Player;
   /** Title on the meeting pin; undefined shows meetingTitle(result). */
   endLabel?: string;
+  /** False for a result without its search animation (no GPU, or frames were too slow). */
+  animated?: boolean;
 }
 
 interface Props {
@@ -94,6 +97,8 @@ interface Props {
   onDrawingRoutes?: (drawing: boolean) => void;
   /** True while the route is still being computed. The search spreads across the view. */
   searching?: boolean;
+  /** Frames of the search animation came too slowly to keep drawing it. */
+  onSlowFrames?: (kind: SlowFrames) => void;
   /** 縣市, 區, and road of the selected point. A click opens Google Maps at its coordinates. */
   pointLabel?: { text: string; href: string; lon: number; lat: number } | null;
   /**
@@ -278,6 +283,7 @@ export default function MapView({
   onDrawingRoutes,
   searching = false,
   pointLabel = null,
+  onSlowFrames,
 }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -311,6 +317,8 @@ export default function MapView({
   cameraRef.current = camera;
   const onDrawingRef = useRef(onDrawingRoutes);
   onDrawingRef.current = onDrawingRoutes;
+  const onSlowRef = useRef(onSlowFrames);
+  onSlowRef.current = onSlowFrames;
   const pointLabelRef = useRef(pointLabel);
   pointLabelRef.current = pointLabel;
   const pointMarkerRef = useRef<maplibregl.Marker | null>(null);
@@ -365,6 +373,11 @@ export default function MapView({
     });
     map.on("load", () => {
       if (alive) setMapLoaded(true);
+    });
+    // The basemap names a few sprites it does not ship (e.g. circle-11): a blank one ends the warning.
+    map.on("styleimagemissing", (event: { id: string }) => {
+      if (map.hasImage(event.id)) return;
+      map.addImage(event.id, { width: 1, height: 1, data: new Uint8Array(4) });
     });
     const syncZoom = () => {
       setZoomStop({ min: map.getZoom() <= map.getMinZoom(), max: map.getZoom() >= map.getMaxZoom() });
@@ -672,9 +685,21 @@ export default function MapView({
     let frame = 0;
     // Repaint the search at ~30 fps; back off towards 4 Hz (the pre-pacer rate) if frames run slow.
     const pacer = new PaintPacer(LAYER_FRAME_MS, UI_UPDATE_MS);
+    // Frames far slower than that (no GPU): stop animating and show the result instead.
+    const watch = new FrameWatch();
+    const watchFrame = (now: number) => {
+      if (run.animated === false) return;
+      const slow = watch.frame(now, document.visibilityState === "hidden");
+      if (slow !== null) onSlowRef.current?.(slow);
+    };
+    // Back from another app or tab: that time away is not a slow frame.
+    const onShow = () => watch.reset();
+    document.addEventListener("visibilitychange", onShow);
+    window.addEventListener("pageshow", onShow);
     const paintLayers = (force = false) => {
       const now = performance.now();
       const playing = player.status === "playing";
+      if (playing) watchFrame(now);
       if (playing && !force && !pacer.frame(now)) return;
       if (force) pacer.painted(now);
       if (player.status === "finished") {
@@ -717,6 +742,7 @@ export default function MapView({
       onDrawingRef.current?.(next);
     };
     const tick = (now: number) => {
+      watchFrame(now);
       revealStart ??= now;
       const ms = motionDuration(REVEAL_MS);
       reveal = ms <= 0 ? 1 : easeOutCubic(Math.min(1, (now - revealStart) / ms));
@@ -795,6 +821,8 @@ export default function MapView({
     const unsubscribe = player.subscribe(draw);
     drawRef.current = draw;
     return () => {
+      document.removeEventListener("visibilitychange", onShow);
+      window.removeEventListener("pageshow", onShow);
       drawRef.current = null;
       unsubscribe();
       cancelReveal();
@@ -810,6 +838,11 @@ export default function MapView({
     const map = mapRef.current;
     if (!overlay || !map || !deck) return;
     if (!searching || run) {
+      overlay.setProps({ layers: [] });
+      return;
+    }
+    // Without a GPU every frame of the full-view glow is slow; the panel's progress says enough.
+    if (lowGraphics()) {
       overlay.setProps({ layers: [] });
       return;
     }

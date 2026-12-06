@@ -6,7 +6,7 @@ import { sessionReducer, initialSession } from "../components/session";
 import type { MapRun } from "../map/MapView";
 import { ROOM_DISCONNECTED, ROOM_RECONNECTING } from "./protocol";
 import { loadRoomTab, saveRoomTab } from "./roomSession";
-import { ROOM_RETRY_DELAYS_MS, useRoom } from "./useRoom";
+import { ROOM_RETRY_DELAYS_MS, ROOM_RETRY_WINDOW_MS, useRoom } from "./useRoom";
 
 class FakeSocket {
   static instances: FakeSocket[] = [];
@@ -67,6 +67,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   sessionStorage.clear();
+  localStorage.clear();
 });
 
 const A = { id: "f1", slot: 0, name: "小明", color: "#00E5FF", lng: 121.5, lat: 25 };
@@ -128,9 +129,10 @@ describe("useRoom reconnect", () => {
     expect(ctx.state.meeting.run).toBe(ctx.run);
   });
 
-  it("backs off 1, 2, 4, 8 s and gives up after about 30 s", async () => {
+  it("backs off 1, 2, 4, 8 s, keeps trying, and gives up only after the retry window", async () => {
     const ctx = await inRoomThenDrop();
-    let total = 0;
+    let clock = Date.now();
+    const now = vi.spyOn(Date, "now").mockImplementation(() => clock);
     for (const [index, delay] of ROOM_RETRY_DELAYS_MS.entries()) {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(delay - 1);
@@ -139,16 +141,60 @@ describe("useRoom reconnect", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1);
       });
-      total += delay;
+      clock += delay;
       expect(FakeSocket.instances.length).toBe(index + 2);
       act(() => FakeSocket.instances[index + 1]!.close());
       ctx.hook.rerender();
     }
-    expect(total).toBeGreaterThanOrEqual(30000);
-    expect(total).toBeLessThanOrEqual(32000);
+    // A busy tab is still within its seat's grace: keep the friends and the result.
+    expect(ctx.hook.result.current.panel.reconnecting).toBe(true);
+    expect(ctx.state.room.selfId).toBe("f1");
+    const sockets = FakeSocket.instances.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(8000);
+    });
+    expect(FakeSocket.instances.length).toBe(sockets + 1);
+    clock += ROOM_RETRY_WINDOW_MS;
+    act(() => FakeSocket.instances[sockets]!.close());
+    ctx.hook.rerender();
     expect(ctx.hook.result.current.panel.reconnecting).toBe(false);
     expect(ctx.hook.result.current.panel.error).toBe(ROOM_DISCONNECTED);
     expect(ctx.state.room.selfId).toBeNull();
+    now.mockRestore();
+  });
+
+  it("a rejoin on a new seat keeps the name, the pin and the result", async () => {
+    const ctx = await inRoomThenDrop();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ROOM_RETRY_DELAYS_MS[0]);
+    });
+    const second = FakeSocket.instances[1]!;
+    const seat = { ...A, id: "f9", slot: 2, color: "#A6FF00", name: "小明" };
+    act(() => {
+      second.serverMessage({ op: "room", code: "1234", self_id: "f9", resume: "seat-token", friends: [B, seat] });
+    });
+    ctx.hook.rerender();
+    expect(ctx.state.room.selfId).toBe("f9");
+    expect(ctx.state.meeting.friends.map((friend) => friend.id)).toEqual(["f2", "f9"]);
+    expect(ctx.state.meeting.run).toBe(ctx.run);
+  });
+
+  it("renaming yourself is remembered for the next rejoin", async () => {
+    const ctx = await inRoomThenDrop();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ROOM_RETRY_DELAYS_MS[0]);
+    });
+    act(() => {
+      FakeSocket.instances[1]!.serverMessage({ op: "room", code: "1234", self_id: "f1", resume: "seat-token", friends: [A, B] });
+    });
+    ctx.hook.rerender();
+    act(() => ctx.hook.result.current.renameIfSelf("f1", "小安"));
+    expect(loadRoomTab()?.name).toBe("小安");
+    act(() => FakeSocket.instances[1]!.close());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ROOM_RETRY_DELAYS_MS[0]);
+    });
+    expect(lastSent(FakeSocket.instances[2]!)).toMatchObject({ op: "join", name: "小安", resume: "seat-token" });
   });
 
   it("a hung attempt times out and moves on to the next one", async () => {
@@ -231,5 +277,59 @@ describe("useRoom", () => {
     const socket = FakeSocket.instances[0]!;
     await vi.waitFor(() => expect(socket.sent.length).toBeGreaterThan(0));
     expect(JSON.parse(socket.sent[0]!)).toMatchObject({ op: "join", code: "1234", password: "sekrit", name: "Tommy", resume: "seat" });
+  });
+});
+describe("useRoom seat token", () => {
+  it("picks its own seat token before the first join and before creating", async () => {
+    let state = initialSession<MapRun>();
+    const dispatch = (action: Parameters<typeof sessionReducer<MapRun>>[1]) => {
+      state = sessionReducer(state, action);
+    };
+    const hook = renderHook(() => useRoom(dispatch, state.room.code, state.room.selfId, () => ({ lng: 121.5, lat: 25 }), null));
+    await act(async () => hook.result.current.panel.onJoin("1234", "", "小明"));
+    const join = lastSent(FakeSocket.instances[0]!);
+    expect(typeof join.resume).toBe("string");
+    expect((join.resume as string).length).toBeGreaterThanOrEqual(16);
+    await act(async () => hook.result.current.panel.onCreate("小明", ""));
+    const create = lastSent(FakeSocket.instances[1]!);
+    expect(create).toMatchObject({ op: "create" });
+    expect((create.resume as string).length).toBeGreaterThanOrEqual(16);
+  });
+});
+
+describe("useRoom seat reuse across tabs", () => {
+  it("a new tab takes back this browser's earlier seat when no open tab holds it", async () => {
+    localStorage.setItem("trn.room-seat.1234", "earlier-seat-token-0123456789");
+    let state = initialSession<MapRun>();
+    const dispatch = (action: Parameters<typeof sessionReducer<MapRun>>[1]) => {
+      state = sessionReducer(state, action);
+    };
+    const hook = renderHook(() => useRoom(dispatch, state.room.code, state.room.selfId, () => ({ lng: 121.5, lat: 25 }), null));
+    await act(async () => {
+      hook.result.current.panel.onJoin("1234", "", "");
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+    expect(lastSent(FakeSocket.instances[0]!)).toMatchObject({ op: "join", code: "1234", resume: "earlier-seat-token-0123456789" });
+  });
+
+  it("takes a fresh seat when an open tab answers that it holds the old one", async () => {
+    localStorage.setItem("trn.room-seat.1234", "held-seat-token-0123456789ab");
+    const other = new BroadcastChannel("trn-room-seat");
+    other.onmessage = (event: MessageEvent<{ ask?: string }>) => {
+      if (event.data?.ask) other.postMessage({ held: event.data.ask });
+    };
+    let state = initialSession<MapRun>();
+    const dispatch = (action: Parameters<typeof sessionReducer<MapRun>>[1]) => {
+      state = sessionReducer(state, action);
+    };
+    const hook = renderHook(() => useRoom(dispatch, state.room.code, state.room.selfId, () => ({ lng: 121.5, lat: 25 }), null));
+    await act(async () => {
+      hook.result.current.panel.onJoin("1234", "", "");
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+    other.close();
+    const join = lastSent(FakeSocket.instances[0]!);
+    expect(join.resume).not.toBe("held-seat-token-0123456789ab");
+    expect((join.resume as string).length).toBeGreaterThanOrEqual(16);
   });
 });

@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { LocateFixed, Search, TriangleAlert, Users } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Copy, LocateFixed, Search, TriangleAlert, Users } from "lucide-react";
 import FriendStats from "../components/FriendStats";
 import FriendList, { RowWarning } from "../components/FriendList";
 import { friendPlaced } from "../components/friends";
@@ -9,7 +9,7 @@ import Pseudocode from "../components/Pseudocode";
 import SearchLegend from "../components/SearchLegend";
 import { sameSearchNote } from "../components/teaching";
 import PlaceSearch from "../components/PlaceSearch";
-import { ROOM_EXPIRED_DETAIL, ROOM_EXPIRED_HEADLINE } from "../rooms/roomLink";
+import { ROOM_EXPIRED_DETAIL, ROOM_EXPIRED_HEADLINE, ROOM_LINK_BAD_DETAIL, ROOM_PATH_INVALID } from "../rooms/roomLink";
 import ResultPanel, { MeetingDetails } from "../components/ResultPanel";
 import ShopList from "../components/ShopList";
 import SolveControls from "../components/SolveControls";
@@ -42,12 +42,14 @@ export function ModeSegments({ model }: { model: ChromeModel }) {
   );
 }
 
+/** A room that is gone, or a link that cannot be a room: one callout, at the top, either way. */
 export function RoomExpiredCallout({ model }: { model: ChromeModel }) {
-  if (!model.room.roomExpired) return null;
+  const badLink = model.room.linkError !== null;
+  if (!model.room.roomExpired && !badLink) return null;
   return (
     <div className="room-expired-callout" role="alert">
-      <p className="room-expired-callout__title">{ROOM_EXPIRED_HEADLINE}</p>
-      <p className="room-expired-callout__body">{ROOM_EXPIRED_DETAIL}</p>
+      <p className="room-expired-callout__title">{badLink ? ROOM_PATH_INVALID.replace("。", "") : ROOM_EXPIRED_HEADLINE}</p>
+      <p className="room-expired-callout__body">{badLink ? ROOM_LINK_BAD_DETAIL : ROOM_EXPIRED_DETAIL}</p>
       <button type="button" className="primary" onClick={model.room.onStartNewRoom}>
         開新房間
       </button>
@@ -245,24 +247,73 @@ export function SolveWait({ model }: { model: ChromeModel }) {
  * Top of the panel: the one thing to read or do now. On a phone it also carries the error
  * and the solve progress, so they stay visible when the sheet is short.
  */
+/** Room code, everyone in it (whichever tab is open), and the link to send. */
+function RoomBadge({ model }: { model: ChromeModel }) {
+  const [copied, setCopied] = useState(false);
+  const url = model.room.shareUrl;
+  return (
+    <div className="room-badge-row">
+      <p className="room-badge">
+        <Users size={16} aria-hidden />
+        房間 {model.room.code} · {model.roomMembers} 人
+      </p>
+      {url !== null && (
+        <button
+          type="button"
+          className="link room-badge__copy"
+          onClick={() => {
+            void model.room.onCopy(url).then((ok) => {
+              if (!ok) return;
+              setCopied(true);
+              window.setTimeout(() => setCopied(false), 2000);
+            });
+          }}
+        >
+          <Copy size={16} aria-hidden />
+          {copied ? "已複製" : "複製連結"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Room friends who have not set a spot yet: the solve leaves them out, so say so. */
+function unplacedNote(model: ChromeModel): string | null {
+  if (model.isFixed || model.room.selfId === null) return null;
+  const waiting = model.friends.filter((friend) => !friendPlaced(friend) && friend.id !== model.room.selfId);
+  if (waiting.length === 0) return null;
+  const names = waiting.map((friend) => friend.name || "朋友").join("、");
+  return `${names} 還沒放位置，這次計算不會算進去。`;
+}
+
 export function Lead({ model, phone }: { model: ChromeModel; phone: boolean }) {
   // After a run too: a pin moved off the road is why 重新計算 is off.
   const warning = phone ? model.summaryLine : null;
+  const root = useRef<HTMLDivElement>(null);
+  // An alert at the top of the panel must be seen: scroll the panel back up when one appears.
+  const alertKey = [model.error, model.room.roomExpired ? "expired" : null, model.room.error, warning].join("|");
+  useEffect(() => {
+    if (alertKey.replace(/\|/g, "") === "") return;
+    const scroller = root.current?.closest(".chrome-scroll");
+    if (scroller instanceof HTMLElement) scroller.scrollTop = 0;
+  }, [alertKey]);
+  const selfUnplaced = !model.isFixed && selfFriend(model)?.placed === false;
+  const waitingNote = unplacedNote(model);
   // A dead room link: its callout is the whole lead, not stacked on the home prompt.
-  const step = model.run || warning || model.room.roomExpired ? null : nextStep(model);
+  const step = model.run || warning || model.room.roomExpired || model.room.linkError ? null : nextStep(model);
   const ready = phone && !model.run && !warning && !step && !model.solving && !model.error && readyLine(model);
   const inRoom = model.room.selfId !== null;
   const emptyMeeting = !model.isFixed && model.friends.length === 0;
-  const canUseLocation = emptyMeeting || (model.isFixed && model.destination !== null && model.friends.length === 0);
+  const canUseLocation =
+    emptyMeeting || selfUnplaced || (model.isFixed && model.destination !== null && model.friends.length === 0);
   return (
-    <div className="sheet-lead">
+    <div className="sheet-lead" ref={root}>
       <RoomExpiredCallout model={model} />
-      {phone && model.room.code !== null && model.room.selfId !== null && (
-        <p className="room-badge">
-          <Users size={16} aria-hidden />
-          房間 {model.room.code} · {model.friends.length} 人
-        </p>
+      {model.room.code !== null && model.room.selfId !== null && <RoomBadge model={model} />}
+      {model.isFixed && model.room.selfId !== null && (
+        <p className="hint">房間的朋友在「找集合點」，這裡的出發的人只有你看得到。</p>
       )}
+      {waitingNote && <p className="hint room-waiting">{waitingNote}</p>}
       {!model.isFixed && <RenamePrompt model={model} />}
       {phone && model.error && (
         <p className="error" role="alert">
@@ -357,7 +408,11 @@ export function ResultBlock({ model, attachRef = true }: { model: ChromeModel; a
         )
       ) : (
         <p className="hint">
-          {model.isFixed ? "動畫播完後會畫出每個人到目的地的路線。" : "搜尋動畫播完後會列出最公平的店，點一家就畫出路線。"}
+          {model.isFixed
+            ? "動畫播完後會畫出每個人到目的地的路線。"
+            : model.categories.length > 0
+              ? "搜尋動畫播完後會列出最公平的店，點一家就畫出路線。"
+              : "搜尋動畫播完後會標出集合點和每個人的路線。"}
         </p>
       )}
     </div>
@@ -367,7 +422,8 @@ export function ResultBlock({ model, attachRef = true }: { model: ChromeModel; a
 export function AlgoBlock({ model }: { model: ChromeModel }) {
   const run = model.run;
   const shown = model.shownResult;
-  if (!run || !shown) return null;
+  // A result without its animation has no search to count.
+  if (!run || !shown || !model.animated) return null;
   const sameCount = sameSearchNote(
     model.mode,
     shown.friends.map((friend) => run.player.settledCount(friend.friend_id)),
@@ -385,6 +441,21 @@ export function AlgoBlock({ model }: { model: ChromeModel }) {
 
 export function PlaybackBlock({ model }: { model: ChromeModel }) {
   if (!model.run || !model.shownResult) return null;
+  if (!model.animated) {
+    const loading = model.animationLoading;
+    return (
+      <div className="playback playback--off">
+        <p className="hint">
+          {model.slowNote
+            ? "這台裝置畫搜尋動畫太慢，已直接顯示結果。"
+            : "這台裝置沒有顯示卡加速，先直接顯示結果。"}
+        </p>
+        <button type="button" onClick={model.onLoadAnimation} disabled={loading !== null}>
+          {loading === null ? "播放搜尋動畫（可能很慢）" : `正在準備動畫… ${Math.round(loading)}%`}
+        </button>
+      </div>
+    );
+  }
   return (
     <>
       <SearchLegend />

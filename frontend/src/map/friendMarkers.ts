@@ -216,6 +216,7 @@ export class FriendMarkers {
       el.classList.toggle("friend-marker--warn", Boolean(warning));
       el.classList.toggle("friend-marker--locked", isLocked);
       el.classList.toggle("friend-marker--destination", isDestination);
+      el.classList.toggle("friend-marker--offline", f.online === false);
       // In a room, the one pin this browser may move is its own: ring it and keep it on top.
       el.classList.toggle("friend-marker--self", locked.size > 0 && !isLocked);
       el.style.setProperty("--friend-color", f.color);

@@ -86,6 +86,8 @@ export type SessionAction<R> =
   | { type: "cancelPending" }
   | { type: "runStarted"; tab: Mode; token: number }
   | { type: "runSucceeded"; tab: Mode; token: number; run: R }
+  /** Swap the shown run for another view of the same result (animation loaded, or dropped). */
+  | { type: "runReplaced"; tab: Mode; from: R; run: R }
   | { type: "runFailed"; tab: Mode; token: number; error: string }
   | { type: "runSettled"; tab: Mode; token: number }
   | { type: "checkStarted"; tab: Mode; token: number }
@@ -93,6 +95,8 @@ export type SessionAction<R> =
   | { type: "patchChecks"; tab: Mode; checks: Checks }
   | { type: "roomEntered"; code: string; selfId: string; friends: Friend[] }
   | { type: "roomFriends"; friends: Friend[] }
+  /** A reconnect landed on a new seat (the old one had expired). Results stay. */
+  | { type: "roomReseated"; selfId: string; friends: Friend[] }
   | { type: "roomLeft" }
   | { type: "toggleSolveExclude"; id: string };
 
@@ -153,6 +157,19 @@ function sameFriends(left: Friend[], right: Friend[]): boolean {
       friend.lat === other.lat
     );
   });
+}
+
+function sameOnline(left: Friend[], right: Friend[]): boolean {
+  return left.every((friend, index) => (friend.online ?? true) === (right[index]?.online ?? true));
+}
+
+function renameKey<T>(record: Record<string, T>, from: string, to: string): Record<string, T> {
+  const value = record[from];
+  if (value === undefined) return record;
+  const next = { ...record };
+  delete next[from];
+  next[to] = value;
+  return next;
 }
 
 /** Drop the meeting run when the set of friends is replaced by a room, or restored after leaving. */
@@ -411,6 +428,10 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
       if (s[a.tab].token !== a.token) return s;
       return patch(s, a.tab, { run: a.run, error: null });
 
+    case "runReplaced":
+      if (s[a.tab].run !== a.from) return s;
+      return patch(s, a.tab, { run: a.run });
+
     case "runFailed":
       // An edit while solving resets the token to 0. The failure must still be shown;
       // only a newer run (a different non-zero token) hides it.
@@ -443,8 +464,30 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
         };
       }
       const friends = applyRoomFriends(s.meeting.friends, a.friends, s.room.selfId);
-      if (sameFriends(friends, s.meeting.friends)) return s;
+      if (sameFriends(friends, s.meeting.friends)) {
+        // Only who is online changed: show it, keep the result fresh.
+        if (sameOnline(friends, s.meeting.friends)) return s;
+        return { ...s, meeting: { ...s.meeting, friends } };
+      }
       return { ...s, meeting: editMeeting(s.meeting, { friends, lastRemoved: null }) };
+    }
+
+    case "roomReseated": {
+      if (s.room.selfId === null) return s;
+      const oldSelf = s.meeting.friends.find((friend) => friend.id === s.room.selfId);
+      const friends = a.friends.map((friend) =>
+        friend.id === a.selfId && oldSelf !== undefined
+          ? { ...friend, name: oldSelf.name, lng: oldSelf.lng, lat: oldSelf.lat }
+          : friend,
+      );
+      const moved = (() => {
+        const self = friends.find((friend) => friend.id === a.selfId);
+        return oldSelf === undefined || self === undefined || self.lng !== oldSelf.lng || self.lat !== oldSelf.lat;
+      })();
+      const meeting = moved
+        ? editMeeting(s.meeting, { friends, lastRemoved: null })
+        : { ...s.meeting, friends, checks: renameKey(s.meeting.checks, s.room.selfId, a.selfId) };
+      return { ...s, room: { ...s.room, selfId: a.selfId }, meeting };
     }
 
     case "roomLeft": {
@@ -452,7 +495,8 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
       return {
         ...s,
         room: EMPTY_ROOM,
-        meeting: { ...swapMeetingFriends(s.meeting, s.room.soloFriends ?? []), lastRemoved: null },
+        // The room's categories were the room's choice; playing alone starts clean.
+        meeting: { ...swapMeetingFriends(s.meeting, s.room.soloFriends ?? []), lastRemoved: null, categories: [] },
         fixed: { ...s.fixed, lastRemoved: null },
       };
     }
