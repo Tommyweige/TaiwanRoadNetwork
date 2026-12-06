@@ -60,6 +60,12 @@ const SLOW_FRAMES = 3;
 const WINDOW = 8;
 /** One gap this long stops the run's animation. */
 const STALL_MS = 3000;
+/**
+ * Frames in the first second are not judged: a real GPU compiles deck.gl's shaders and uploads
+ * the run's buffers then, and a few slow frames there say nothing about the steady rate
+ * (PaintPacer ignores the same kind of gap).
+ */
+export const WARMUP_MS = 1000;
 
 /** What a too-slow animation looks like: steadily slow frames, or one long stall. */
 export type SlowFrames = "slow" | "stall";
@@ -72,11 +78,13 @@ export type SlowFrames = "slow" | "stall";
  */
 export class FrameWatch {
   private last: number | null = null;
+  private start: number | null = null;
   private recent: boolean[] = [];
   private fired = false;
 
   reset(): void {
     this.last = null;
+    this.start = null;
     this.recent = [];
   }
 
@@ -88,7 +96,8 @@ export class FrameWatch {
     }
     const gap = this.last === null ? 0 : nowMs - this.last;
     this.last = nowMs;
-    if (gap <= 0) return null;
+    this.start ??= nowMs;
+    if (gap <= 0 || nowMs - this.start < WARMUP_MS) return null;
     this.recent.push(gap > SLOW_FRAME_MS);
     if (this.recent.length > WINDOW) this.recent.shift();
     const slow = this.recent.filter(Boolean).length;
