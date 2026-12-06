@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { LocateFixed, Search, TriangleAlert, Users } from "lucide-react";
 import FriendStats from "../components/FriendStats";
 import FriendList, { RowWarning } from "../components/FriendList";
+import { friendPlaced } from "../components/friends";
 import RoomPanel from "../components/RoomPanel";
 import PlaybackControls from "../components/PlaybackControls";
 import Pseudocode from "../components/Pseudocode";
@@ -129,7 +130,7 @@ function nextStep(model: ChromeModel): string | null {
 /** Collapsed-sheet status once the main button can run. */
 function readyLine(model: ChromeModel): string | null {
   if (model.isFixed) return model.canFixed ? `${model.friends.length} 人出發 · 可以計算了` : null;
-  return model.canSolve ? `${model.friends.length} 位朋友 · 可以計算了` : null;
+  return model.canSolve ? `${model.friends.filter(friendPlaced).length} 位朋友 · 可以計算了` : null;
 }
 
 /**

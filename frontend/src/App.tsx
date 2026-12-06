@@ -19,7 +19,7 @@ import {
   toFixedSolveRequest,
 } from "./components/destination";
 import { DEFAULT_SPEED, formatKm, speedDurationMs, type Speed } from "./components/format";
-import { toFriendInputs, withFriendNames } from "./components/friends";
+import { friendPlaced, toFriendInputs, withFriendNames } from "./components/friends";
 import { defaultTarget, suggestionCenter, type SearchTarget } from "./components/search";
 import { roomCodeFromPath } from "./rooms/roomLink";
 import { useRoom } from "./rooms/useRoom";
@@ -504,7 +504,7 @@ export default function App() {
   const onSolve = async (objectiveOverride?: Objective) => {
     const tab = "meeting" as const;
     const meeting = sessionRef.current.meeting;
-    if (meeting.friends.length < 2 || placementBlockedRef.current) return;
+    if (meeting.friends.filter(friendPlaced).length < 2 || placementBlockedRef.current) return;
     setShowSolveRetry(false);
     solveCancelledRef.current = false;
     setSolvePhase("computing");
@@ -635,7 +635,8 @@ export default function App() {
     else void onSolve();
   };
 
-  const tooFew = friends.length < 2;
+  // Room seats that have not been placed yet are left out of the solve, so they do not count.
+  const tooFew = friends.filter(friendPlaced).length < 2;
   const isFixed = mode === "fixed";
 
   const [shopPick, setShopPick] = useState<{ runId: string; placeId: string } | null>(null);
