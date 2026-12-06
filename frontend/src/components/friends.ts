@@ -5,18 +5,18 @@ export const MAX_FRIENDS_MESSAGE = "最多 10 位朋友";
 
 const LETTERS = "ABCDEFGHIJ";
 
-/** One fixed colour per slot (slot = letter index). */
+/** One fixed Apple system colour per slot (slot = letter index). */
 export const FRIEND_COLORS: readonly string[] = [
-  "#00E5FF",
-  "#FF2BD6",
-  "#A6FF00",
-  "#FF9F1C",
-  "#9D4EDD",
-  "#FFE600",
-  "#FF4D6D",
-  "#3DDC97",
-  "#4D96FF",
-  "#FF7AC6",
+  "#00C3D0",
+  "#FF8D28",
+  "#6155F5",
+  "#34C759",
+  "#FF2D55",
+  "#B02FC2",
+  "#AC7F5E",
+  "#00C0E8",
+  "#00C8B3",
+  "#0088FF",
 ];
 
 export interface Friend {

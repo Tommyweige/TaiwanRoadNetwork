@@ -1,4 +1,5 @@
 import { maplibregl } from "./maplibreSetup";
+import { DESTINATION_ID } from "../components/destination";
 import type { Friend } from "../components/friends";
 import { onTaiwanIsland } from "./island";
 
@@ -61,6 +62,31 @@ function markerElement(): HTMLDivElement {
   // Clicking a marker must not also add a friend on the map underneath.
   el.addEventListener("click", (e) => e.stopPropagation());
   return el;
+}
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function destinationFlagIcon(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", "18");
+  svg.setAttribute("height", "18");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2.25");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  const flag = document.createElementNS(SVG_NS, "path");
+  flag.setAttribute("d", "M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z");
+  flag.setAttribute("fill", "currentColor");
+  const pole = document.createElementNS(SVG_NS, "line");
+  pole.setAttribute("x1", "4");
+  pole.setAttribute("y1", "22");
+  pole.setAttribute("x2", "4");
+  pole.setAttribute("y2", "15");
+  svg.append(flag, pole);
+  return svg;
 }
 
 const NONE_LOCKED: ReadonlySet<string> = new Set();
@@ -186,15 +212,23 @@ export class FriendMarkers {
       }
       const el = marker.getElement();
       const warning = warnings[f.id];
+      const isDestination = f.id === DESTINATION_ID;
       el.classList.toggle("friend-marker--warn", Boolean(warning));
       el.classList.toggle("friend-marker--locked", isLocked);
+      el.classList.toggle("friend-marker--destination", isDestination);
       // In a room, the one pin this browser may move is its own: ring it and keep it on top.
       el.classList.toggle("friend-marker--self", locked.size > 0 && !isLocked);
       el.style.setProperty("--friend-color", f.color);
-      const text = markerTextColor(f.color);
-      el.style.color = text.color;
-      el.style.textShadow = text.shadow;
-      el.textContent = avatarInitial(f.name);
+      if (isDestination) {
+        el.style.color = WHITE_TEXT;
+        el.style.textShadow = "none";
+        if (!el.firstElementChild) el.replaceChildren(destinationFlagIcon());
+      } else {
+        const text = markerTextColor(f.color);
+        el.style.color = text.color;
+        el.style.textShadow = text.shadow;
+        el.textContent = avatarInitial(f.name);
+      }
       el.title = markerTitle(f.name, warning, isLocked);
     }
     for (const [id, marker] of this.markers) {

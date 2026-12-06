@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Friend } from "../components/friends";
 import type { MetroRoute } from "../types/api";
@@ -32,6 +32,7 @@ const mapCalls = vi.hoisted(() => ({
   layout: [] as { id: string; name: string; value: unknown }[],
   options: null as null | { maxBounds?: [[number, number], [number, number]] },
   minZoom: 0,
+  styles: [] as string[],
 }));
 
 vi.mock("@deck.gl/maplibre", () => ({
@@ -54,9 +55,14 @@ vi.mock("./maplibreSetup", () => {
     container: HTMLElement;
     zoom = 7;
     minZoom = 0;
-    constructor(options: { container: HTMLElement; maxBounds?: [[number, number], [number, number]] }) {
+    constructor(options: { container: HTMLElement; style?: string; maxBounds?: [[number, number], [number, number]] }) {
       this.container = options.container;
       mapCalls.options = options;
+      if (options.style) mapCalls.styles.push(options.style);
+    }
+    setStyle(style: string) {
+      mapCalls.styles.push(style);
+      return this;
     }
     on(event: string, cb: () => void) {
       (mapCalls.handlers[event] ??= []).push(cb);
@@ -288,6 +294,7 @@ describe("map capsule", () => {
     mapCalls.minZoom = 0;
     mapCalls.added.length = 0;
     mapCalls.layout.length = 0;
+    mapCalls.styles.length = 0;
     for (const key of Object.keys(mapCalls.sources)) delete mapCalls.sources[key];
     cameraCalls.easeTo.length = 0;
     cameraCalls.fitBounds.length = 0;
@@ -464,6 +471,45 @@ describe("map capsule", () => {
     expect((screen.getByRole("button", { name: "縮小" }) as HTMLButtonElement).disabled).toBe(false);
     expect((screen.getByRole("button", { name: "放大" }) as HTMLButtonElement).disabled).toBe(false);
   });
+
+  it("switches basemap style live when prefers-color-scheme changes without remounting the map", () => {
+    let light = false;
+    const listeners = new Set<() => void>();
+    window.matchMedia = ((query: string) => ({
+      get matches() {
+        return query.includes("light") ? light : false;
+      },
+      media: query,
+      onchange: null,
+      addEventListener: (_: string, fn: () => void) => listeners.add(fn),
+      removeEventListener: (_: string, fn: () => void) => listeners.delete(fn),
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    })) as unknown as typeof window.matchMedia;
+
+    renderMap();
+    expect(mapCalls.styles).toEqual(["https://tiles.openfreemap.org/styles/dark"]);
+
+    act(() => {
+      light = true;
+      for (const fn of listeners) fn();
+    });
+    expect(mapCalls.styles).toEqual([
+      "https://tiles.openfreemap.org/styles/dark",
+      "https://tiles.openfreemap.org/styles/positron",
+    ]);
+
+    act(() => {
+      light = false;
+      for (const fn of listeners) fn();
+    });
+    expect(mapCalls.styles).toEqual([
+      "https://tiles.openfreemap.org/styles/dark",
+      "https://tiles.openfreemap.org/styles/positron",
+      "https://tiles.openfreemap.org/styles/dark",
+    ]);
+  });
 });
 
 const wenhu: MetroRoute = {
@@ -493,6 +539,7 @@ describe("捷運 layer", () => {
     mapCalls.minZoom = 0;
     mapCalls.added.length = 0;
     mapCalls.layout.length = 0;
+    mapCalls.styles.length = 0;
     for (const key of Object.keys(mapCalls.sources)) delete mapCalls.sources[key];
   });
 

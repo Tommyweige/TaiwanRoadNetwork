@@ -5,13 +5,13 @@
 }
 
 /* Design tokens. Semantic names, light and dark values (light-dark()), iOS 26 system colours.
-   The base map stays dark in both schemes; the chrome follows the system appearance.
+   Basemap and chrome follow prefers-color-scheme together.
    Contrast measured with the apple-design skill's contrast.py against the composited panel colour. */
 :root {
   color-scheme: light dark;
   --font: system-ui, -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", "Segoe UI",
     Roboto, sans-serif;
-  --bg: #07090f;
+  --bg: light-dark(#f2f3f0, #07090f);
   /* Text */
   --text: light-dark(#000000, #ffffff);
   --muted: light-dark(rgba(60, 60, 67, 0.86), rgba(235, 235, 245, 0.72));
@@ -21,13 +21,17 @@
   --line: light-dark(rgba(60, 60, 67, 0.22), rgba(235, 235, 245, 0.18));
   --line-soft: light-dark(rgba(60, 60, 67, 0.12), rgba(235, 235, 245, 0.1));
   --surface: light-dark(#ffffff, #1c1c1e);
-  --grouped: light-dark(#ffffff, rgba(118, 118, 128, 0.2));
-  /* Glass: only the floating functional layer (search capsule, sheet, menus). */
-  --glass-bg: light-dark(rgba(248, 248, 250, 0.9), rgba(36, 36, 38, 0.78));
-  --sheet-bg: light-dark(rgba(242, 242, 247, 0.94), rgba(28, 28, 30, 0.9));
-  --glass-rim: light-dark(rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.14));
-  --glass-shadow: 0 10px 30px rgba(0, 0, 0, 0.35), 0 1px 3px rgba(0, 0, 0, 0.25);
-  --glass-blur: blur(24px) saturate(180%);
+  --grouped: light-dark(#ffffff, rgba(44, 44, 46, 0.92));
+  /* Glass: only the floating functional layer (search capsule, map controls, sheet, menus). */
+  --glass-bg: light-dark(rgba(255, 255, 255, 0.74), rgba(36, 36, 38, 0.72));
+  --sheet-bg: light-dark(rgba(242, 242, 247, 0.82), rgba(28, 28, 30, 0.82));
+  --sheet-bg-solid: light-dark(#f2f2f7, #1c1c1e);
+  --popover-bg: light-dark(rgba(255, 255, 255, 0.9), rgba(44, 44, 46, 0.9));
+  --glass-rim: light-dark(rgba(255, 255, 255, 0.78), rgba(255, 255, 255, 0.16));
+  --glass-shadow-sm: light-dark(rgba(0, 0, 0, 0.08), rgba(0, 0, 0, 0.28));
+  --glass-shadow-lg: light-dark(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.42));
+  --glass-shadow: 0 8px 26px var(--glass-shadow-lg), 0 1px 3px var(--glass-shadow-sm);
+  --glass-blur: blur(22px) saturate(180%);
   /* Tint: marks use --accent, text uses --tint-text, filled buttons --tint-fill + white. */
   --accent: light-dark(#0088ff, #0091ff);
   --tint-text: light-dark(#0b55c4, #3aa5ff);
@@ -400,7 +404,7 @@ input::placeholder {
   width: 18px;
   height: 3px;
   border-radius: 2px;
-  background: #5ac8fa;
+  background: var(--tint-text);
 }
 .legend__dot {
   width: 8px;
@@ -408,13 +412,12 @@ input::placeholder {
   margin: 0 5px;
   border-radius: 50%;
   background: var(--text);
-  box-shadow: 0 0 6px var(--text);
 }
 .legend__faint {
   width: 18px;
   height: 2px;
   border-radius: 2px;
-  background: rgba(140, 160, 190, 0.85);
+  background: light-dark(rgba(71, 85, 105, 0.55), rgba(140, 160, 190, 0.78));
 }
 .pseudocode {
   margin-top: 8px;
@@ -439,6 +442,10 @@ input::placeholder {
   gap: 6px;
 }
 .playback .buttons button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   flex: 1 1 auto;
   min-width: 0;
   padding: 6px 8px;
@@ -448,7 +455,6 @@ input::placeholder {
   flex: 0 0 auto;
   min-width: 44px;
   padding: 6px 4px;
-  font-size: 1.125rem;
   line-height: 1;
 }
 .playback .toggle {
@@ -591,7 +597,7 @@ button.outline.solve-cancel {
   margin-top: 8px;
 }
 
-/* MapLibre controls, attribution and popups on the dark map. */
+/* MapLibre controls, attribution and popups adapt to the active scheme. */
 .maplibregl-ctrl-group {
   background: var(--glass-bg);
   border: none;
@@ -615,19 +621,19 @@ button.outline.solve-cancel {
   }
 }
 .maplibregl-ctrl.maplibregl-ctrl-attrib {
-  background: rgba(7, 9, 15, 0.7);
-  color: #d1d1d6;
+  background: transparent;
+  color: var(--text);
   font-size: 0.8125rem;
 }
 .maplibregl-ctrl-attrib a {
-  color: #c8ccda;
+  color: var(--tint-text);
 }
 .maplibregl-popup-content {
   background: var(--surface);
   color: var(--text);
   border: none;
   border-radius: var(--radius-md);
-  box-shadow: var(--glass-shadow);
+  box-shadow: inset 0 0 0 0.5px var(--line-soft), var(--glass-shadow);
   box-sizing: border-box;
   min-height: 44px;
   padding: 12px 44px 12px 12px;
@@ -663,8 +669,8 @@ button.outline.solve-cancel {
 .friend-marker {
   --friend-color: #333;
   box-sizing: border-box;
-  width: 36px;
-  height: 36px;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
   display: flex;
   align-items: center;
@@ -676,13 +682,18 @@ button.outline.solve-cancel {
   line-height: 1;
   white-space: nowrap;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
-  border: 2px solid #fff;
-  box-shadow: 0 0 12px 2px var(--friend-color);
+  border: 2px solid #ffffff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35), 0 0 0 0.5px rgba(0, 0, 0, 0.14);
   cursor: grab;
   user-select: none;
 }
+.friend-marker--destination {
+  width: 36px;
+  height: 36px;
+}
 .friend-marker--dragging {
   cursor: grabbing;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4), 0 0 0 0.5px rgba(0, 0, 0, 0.18);
 }
 .friend-marker--locked {
   cursor: default;
@@ -774,26 +785,27 @@ button.outline.solve-cancel {
 }
 .maplibregl-marker.friend-marker.friend-marker--self {
   z-index: 4;
-  box-shadow: 0 0 0 3px var(--accent), 0 0 14px 3px var(--friend-color);
+  box-shadow: 0 0 0 3px var(--accent), 0 3px 8px rgba(0, 0, 0, 0.35);
 }
 
 /* Warning markers and the panel bits that explain a point that cannot be used. */
 .friend-marker--warn {
-  box-shadow: 0 0 0 3px var(--warn), 0 0 12px 2px var(--friend-color);
+  box-shadow: 0 0 0 3px var(--warn), 0 2px 6px rgba(0, 0, 0, 0.35);
 }
 .friend-marker--warn::after {
   content: "!";
   position: absolute;
   top: -4px;
   right: -4px;
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
+  border: 1.5px solid light-dark(#ffffff, #111318);
   background: #ffd60a;
   color: #000000;
   font-size: 11px;
   font-weight: 700;
-  line-height: 14px;
+  line-height: 13px;
   text-align: center;
   text-shadow: none;
 }

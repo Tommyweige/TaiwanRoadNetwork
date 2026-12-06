@@ -1,0 +1,136 @@
+import { useEffect, useState } from "react";
+
+export type ColorScheme = "light" | "dark";
+
+const LIGHT_QUERY = "(prefers-color-scheme: light)";
+
+/** Current system color scheme. Defaults to dark when media queries are unavailable (e.g. jsdom). */
+export function currentColorScheme(): ColorScheme {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return "dark";
+  return window.matchMedia(LIGHT_QUERY).matches ? "light" : "dark";
+}
+
+/** Subscribes to live prefers-color-scheme changes without reloading the page. */
+export function useColorScheme(): ColorScheme {
+  const [scheme, setScheme] = useState<ColorScheme>(currentColorScheme);
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mql = window.matchMedia(LIGHT_QUERY);
+    const update = (e?: MediaQueryListEvent) => setScheme((e ? e.matches : mql.matches) ? "light" : "dark");
+    update();
+    if (typeof mql.addEventListener === "function") {
+      mql.addEventListener("change", update);
+      return () => mql.removeEventListener("change", update);
+    }
+    mql.addListener?.(update);
+    return () => mql.removeListener?.(update);
+  }, []);
+  return scheme;
+}
+
+export type RGB = [number, number, number];
+export type RGBA = [number, number, number, number];
+
+interface SchemeColorEntry {
+  light: RGB;
+  dark: RGB;
+}
+
+/**
+ * Per-scheme map/route/label colors keyed by canonical friend slot hex (lowercase).
+ * Light entries pass >= 4.5:1 against white label chips and >= 4.08:1 on #F2F3F0 Positron canvas.
+ * Dark entries pass >= 5.36:1 against #1C1C1E chips and #0B0D12 dark canvas.
+ */
+const FRIEND_SCHEME_RGB: Record<string, SchemeColorEntry> = {
+  "#00c3d0": { light: [0, 122, 140], dark: [0, 210, 224] },     // Teal
+  "#ff8d28": { light: [197, 83, 0], dark: [255, 159, 67] },     // Orange
+  "#6155f5": { light: [86, 74, 222], dark: [138, 150, 255] },   // Indigo
+  "#34c759": { light: [0, 137, 50], dark: [48, 209, 88] },      // Green
+  "#ff2d55": { light: [217, 18, 40], dark: [255, 79, 114] },    // Pink
+  "#b02fc2": { light: [176, 47, 194], dark: [224, 102, 255] },  // Purple
+  "#ac7f5e": { light: [138, 95, 64], dark: [208, 158, 122] },   // Brown
+  "#00c0e8": { light: [0, 126, 174], dark: [60, 211, 254] },    // Cyan
+  "#00c8b3": { light: [0, 133, 117], dark: [0, 218, 195] },    // Mint
+  "#0088ff": { light: [10, 111, 224], dark: [58, 165, 255] },   // Blue
+};
+
+export function parseHexRgb(hex: string): RGB {
+  const clean = hex.trim().replace(/^#/, "");
+  const n = Number.parseInt(clean.slice(0, 6), 16);
+  if (!Number.isFinite(n) || clean.length < 6) return [10, 111, 224];
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function darken(rgb: RGB, amount: number): RGB {
+  const factor = 1 - amount;
+  return [Math.round(rgb[0] * factor), Math.round(rgb[1] * factor), Math.round(rgb[2] * factor)];
+}
+
+function lightenRgb(rgb: RGB, amount: number): RGB {
+  return [
+    Math.round(rgb[0] + (255 - rgb[0]) * amount),
+    Math.round(rgb[1] + (255 - rgb[1]) * amount),
+    Math.round(rgb[2] + (255 - rgb[2]) * amount),
+  ];
+}
+
+/** High-contrast RGB for route lines, exploration trees, and route label text in `scheme`. */
+export function schemeRouteColor(hex: string, scheme: ColorScheme): RGB {
+  const key = hex.trim().toLowerCase();
+  const entry = FRIEND_SCHEME_RGB[key];
+  if (entry) return entry[scheme];
+  const raw = parseHexRgb(hex);
+  if (scheme === "dark") return raw;
+  // For custom/test hexes in light mode, darken slightly if bright so it reads on Positron.
+  const lum = (0.2126 * raw[0] + 0.7152 * raw[1] + 0.0722 * raw[2]) / 255;
+  return lum > 0.35 ? darken(raw, 0.35) : raw;
+}
+
+/** Frontier dot RGB: bright glowing core on dark, deep saturated dot on light. */
+export function schemeFrontierColor(hex: string, scheme: ColorScheme): RGB {
+  const base = schemeRouteColor(hex, scheme);
+  return scheme === "dark" ? lightenRgb(base, 0.45) : darken(base, 0.15);
+}
+
+export interface MapThemeTokens {
+  roadsRgb: RGB;
+  roadsAlpha: number;
+  routeCasing: RGBA;
+  chipBg: RGBA;
+  meetingLabelText: RGBA;
+  meetingFill: RGBA;
+  meetingStroke: RGBA;
+  meetingGlow: RGBA;
+  metroStationText: string;
+  metroStationHalo: string;
+}
+
+const LIGHT_MAP_TOKENS: MapThemeTokens = {
+  roadsRgb: [71, 85, 105],
+  roadsAlpha: 60,
+  routeCasing: [255, 255, 255, 240],
+  chipBg: [255, 255, 255, 242],
+  meetingLabelText: [17, 19, 24, 255],
+  meetingFill: [255, 204, 0, 255],
+  meetingStroke: [17, 19, 24, 235],
+  meetingGlow: [0, 0, 0, 42],
+  metroStationText: "#1c1c1e",
+  metroStationHalo: "#ffffff",
+};
+
+const DARK_MAP_TOKENS: MapThemeTokens = {
+  roadsRgb: [90, 110, 140],
+  roadsAlpha: 40,
+  routeCasing: [12, 14, 20, 225],
+  chipBg: [28, 28, 30, 235],
+  meetingLabelText: [255, 255, 255, 255],
+  meetingFill: [255, 214, 0, 255],
+  meetingStroke: [17, 19, 24, 235],
+  meetingGlow: [255, 214, 0, 56],
+  metroStationText: "#f4f6fb",
+  metroStationHalo: "#0c0e14",
+};
+
+export function mapThemeTokens(scheme: ColorScheme): MapThemeTokens {
+  return scheme === "light" ? LIGHT_MAP_TOKENS : DARK_MAP_TOKENS;
+}

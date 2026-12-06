@@ -1,4 +1,5 @@
 import type { Feature, FeatureCollection, MultiLineString, Point } from "geojson";
+import { mapThemeTokens, type ColorScheme } from "../theme";
 import type { MetroRoute, MetroStation } from "../types/api";
 
 /** MapLibre layer id. baseLayers groups this id under the 捷運 toggle. */
@@ -74,7 +75,8 @@ export function metroStationGeoJSON(routes: MetroRoute[]): FeatureCollection<Poi
   return { type: "FeatureCollection", features };
 }
 
-export function metroStationLayerSpec(visibility: "visible" | "none") {
+export function metroStationLayerSpec(visibility: "visible" | "none", scheme: ColorScheme = "dark") {
+  const tokens = mapThemeTokens(scheme);
   return {
     id: METRO_STATION_LAYER_ID,
     type: "symbol" as const,
@@ -95,8 +97,8 @@ export function metroStationLayerSpec(visibility: "visible" | "none") {
       "text-max-width": 8,
     },
     paint: {
-      "text-color": "#f4f6fb",
-      "text-halo-color": "#0c0e14",
+      "text-color": tokens.metroStationText,
+      "text-halo-color": tokens.metroStationHalo,
       "text-halo-width": 1.25,
       "text-halo-blur": 0.2,
     },

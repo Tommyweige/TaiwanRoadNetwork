@@ -1,6 +1,6 @@
 import { METRO_LAYER_ID, METRO_STATION_LAYER_ID } from "./metro";
 
-/** Base-map layer groups the user can switch on/off, keyed by OpenFreeMap dark layer ids.
+/** Base-map layer groups the user can switch on/off, keyed by OpenFreeMap dark and positron layer ids.
  *  `metro` is this app's 捷運 overlay, not a style layer from the basemap. */
 
 export type BaseGroup =
@@ -44,26 +44,42 @@ const EXACT: Record<string, BaseGroup> = {
   water: "water",
   waterway: "water",
   water_name: "water",
+  waterway_line_label: "water",
+  water_name_point_label: "water",
+  water_name_line_label: "water",
   road_area_pier: "roads",
   road_pier: "roads",
+  airport: "roads",
   place_city: "cities",
   place_city_large: "cities",
   place_town: "cities",
   place_state: "cities",
+  label_city: "cities",
+  label_city_capital: "cities",
+  label_town: "cities",
+  label_state: "cities",
   place_village: "villages",
   place_suburb: "villages",
   place_other: "villages",
+  label_village: "villages",
+  label_other: "villages",
+  park: "green",
   building: "buildings",
   [METRO_LAYER_ID]: "metro",
 };
 
-/** Checked in order: highway_name_ must win over highway_. */
+/** Checked in order: highway_name_ / highway-name- must win over highway_. */
 const PREFIXES: [string, BaseGroup][] = [
   ["highway_name_", "roadNames"],
+  ["highway-name-", "roadNames"],
+  ["highway-shield-", "roadNames"],
+  ["road_shield_", "roadNames"],
   ["road_oneway", "roadNames"],
   ["highway_", "roads"],
+  ["tunnel_", "roads"],
   ["aeroway", "roads"],
   ["place_country", "cities"],
+  ["label_country_", "cities"],
   ["landcover_", "green"],
   ["landuse_", "green"],
   ["railway", "rail"],

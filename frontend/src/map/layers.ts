@@ -1,7 +1,7 @@
 import type { Layer } from "@deck.gl/core";
 import { DataFilterExtension, PathStyleExtension } from "@deck.gl/extensions";
 import { PathLayer, ScatterplotLayer, TextLayer } from "@deck.gl/layers";
-import { lighten } from "../components/format";
+import { mapThemeTokens, schemeRouteColor, type ColorScheme, type RGB } from "../theme";
 import type { FriendResult, SolveOk } from "../types/api";
 import { frontierFilterRange, treeFilterRange } from "./binary";
 import { labelBox, placeLabels, type LabelCandidate, type LabelSpec } from "./labelPlacement";
@@ -10,9 +10,7 @@ import { friendOffsets } from "./searchStyle";
 
 import type { PreparedRun } from "./prepare";
 
-type RGB = [number, number, number];
-
-export { prepareRun, type PreparedFriend, type PreparedRun } from "./prepare";
+export { prepareRun, recolorPreparedRun, type PreparedFriend, type PreparedRun } from "./prepare";
 
 // Shared extension instances so layers are not re-initialised every frame.
 const filter1 = new DataFilterExtension({ filterSize: 1 });
@@ -35,7 +33,7 @@ const MEETING_LABEL = { size: 17, padding: [8, 4] as [number, number], offsetY: 
 const FONT = '"Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif';
 
 /**
- * Additive blending, so overlapping glows brighten instead of covering each other.
+ * Additive blending on dark maps, so overlapping glows brighten instead of covering each other.
  * The source is weighted by its alpha (never ONE), so colour alpha and layer opacity still apply.
  */
 const ADDITIVE = {
@@ -49,8 +47,17 @@ const ADDITIVE = {
   depthCompare: "always",
 } as const;
 
-/** Dark translucent chip behind labels on the dark map. */
-const CHIP: [number, number, number, number] = [8, 10, 18, 235];
+/** Standard alpha blending on light maps (additive blending clamps to white on light backgrounds). */
+const ALPHA_BLEND = {
+  blend: true,
+  blendColorOperation: "add",
+  blendColorSrcFactor: "src-alpha",
+  blendColorDstFactor: "one-minus-src-alpha",
+  blendAlphaOperation: "add",
+  blendAlphaSrcFactor: "one",
+  blendAlphaDstFactor: "one-minus-src-alpha",
+  depthCompare: "always",
+} as const;
 
 export interface SceneInput {
   run: PreparedRun;
@@ -65,6 +72,8 @@ export interface SceneInput {
   endLabel?: string;
   /** Lon/lat to screen px. When given, labels that would cover a higher-priority label are left out. */
   project?: (p: LonLat) => [number, number];
+  /** Current appearance scheme; defaults to dark. */
+  scheme?: ColorScheme;
 }
 
 /** Settled-tree opacity while the search plays. */
@@ -76,10 +85,12 @@ export const TREE_OPACITY_SETTLED = 0.15;
  * Tree opacity while playing, or after results once ``exploreFade`` reaches 1 (0..1 over ~400ms).
  * Finished runs keep trees at ``TREE_OPACITY_SETTLED``, not full strength.
  */
-export function treeOpacity(finished: boolean, exploreFade: number): number {
-  if (!finished) return TREE_OPACITY_PLAYING;
+export function treeOpacity(finished: boolean, exploreFade: number, scheme: ColorScheme = "dark"): number {
+  const playing = scheme === "light" ? 0.55 : TREE_OPACITY_PLAYING;
+  const settled = scheme === "light" ? 0.18 : TREE_OPACITY_SETTLED;
+  if (!finished) return playing;
   const t = Math.min(1, Math.max(0, exploreFade));
-  return TREE_OPACITY_PLAYING + (TREE_OPACITY_SETTLED - TREE_OPACITY_PLAYING) * t;
+  return playing + (settled - playing) * t;
 }
 
 /** Called every frame while playing or revealing; pure. */
@@ -92,7 +103,9 @@ export function buildLayers({
   exploreFade = finished ? 1 : 0,
   endLabel,
   project,
+  scheme = "dark",
 }: SceneInput): Layer[] {
+  const searchBlend = scheme === "light" ? ALPHA_BLEND : ADDITIVE;
   const layers: Layer[] = [
     new PathLayer({
       id: "roads",
@@ -107,8 +120,8 @@ export function buildLayers({
   ];
 
   // All trees under all frontiers, so no friend's search buries another's frontier.
-  // Additive blend plus a sideways offset: a later friend brightens the overlap instead of painting over it.
   const treeOffsets = friendOffsets(run.friends.length);
+  const currentTreeOpacity = treeOpacity(finished, exploreFade, scheme);
   run.friends.forEach((f, index) => {
     layers.push(
       new PathLayer({
@@ -117,12 +130,12 @@ export function buildLayers({
         _pathType: "open",
         getWidth: 1.5,
         widthUnits: "pixels",
-        parameters: ADDITIVE,
+        parameters: searchBlend,
         extensions: [filter1, pathOffset],
         getOffset: treeOffsets[index] ?? 0,
         filterRange: treeFilterRange(stepOf(f.friendId)),
-        opacity: treeOpacity(finished, exploreFade),
-        visible: treeOpacity(finished, exploreFade) > 0,
+        opacity: currentTreeOpacity,
+        visible: currentTreeOpacity > 0,
       }),
     );
   });
@@ -131,9 +144,9 @@ export function buildLayers({
       new ScatterplotLayer({
         id: `frontier-${f.friendId}`,
         data: f.frontier,
-        getRadius: 2.5,
+        getRadius: scheme === "light" ? 3 : 2.5,
         radiusUnits: "pixels",
-        parameters: ADDITIVE,
+        parameters: searchBlend,
         extensions: [filter2],
         filterRange: frontierFilterRange(stepOf(f.friendId)),
         // Hidden once finished so nothing glows over the result; the id stays so layer order is stable.
@@ -149,12 +162,12 @@ export function buildLayers({
   const pinTitle = endLabel ?? meetingTitle(result);
   const routes = revealed ? routeLabels(result, 1) : [];
   const shown = project ? visibleLabels(project, result, pinTitle, revealed, routes) : undefined;
-  layers.push(...routeLayers(result, reveal));
+  layers.push(...routeLayers(result, reveal, scheme));
   if (revealed) {
     layers.push(
-      ...meetingPinLayers(result),
-      routeLabelLayer(shown ? routes.filter((d) => shown.has(`route-${d.friendId}`)) : routes),
-      meetingLabelLayer(result, shown && !shown.has("meeting") ? "" : pinTitle),
+      ...meetingPinLayers(result, scheme),
+      routeLabelLayer(shown ? routes.filter((d) => shown.has(`route-${d.friendId}`)) : routes, scheme),
+      meetingLabelLayer(result, shown && !shown.has("meeting") ? "" : pinTitle, scheme),
     );
   }
   return layers;
@@ -195,17 +208,30 @@ interface DrawnRoute {
   offset: number;
 }
 
-function routeLayers(result: SolveOk, reveal: number): Layer[] {
+function routeLayers(result: SolveOk, reveal: number, scheme: ColorScheme): Layer[] {
+  const tokens = mapThemeTokens(scheme);
   const offsets = friendOffsets(result.friends.length);
   const drawn: DrawnRoute[] = result.friends.map((f: FriendResult, index) => ({
     friendId: f.friend_id,
-    color: lighten(f.color, 0),
+    color: schemeRouteColor(f.color, scheme),
     path: trimPath(f.path, reveal),
     offset: offsets[index] ?? 0,
   }));
-  // One opaque line in ordinary compositing. A wider additive underlay reads as a coloured bloom
-  // and, with destination factor "one", lightens the basemap.
+  // Contrasting casing under a solid 4 px core so routes stay legible on both light and dark basemaps.
   return [
+    new PathLayer<DrawnRoute>({
+      id: "route-casing",
+      data: drawn,
+      getPath: (d) => d.path,
+      getColor: tokens.routeCasing,
+      getWidth: 7,
+      widthUnits: "pixels",
+      capRounded: true,
+      jointRounded: true,
+      updateTriggers: { getPath: reveal, getColor: scheme },
+      extensions: [pathOffset],
+      ...({ getOffset: (d: DrawnRoute) => d.offset } as object),
+    }),
     new PathLayer<DrawnRoute>({
       id: "route-core",
       data: drawn,
@@ -215,7 +241,7 @@ function routeLayers(result: SolveOk, reveal: number): Layer[] {
       widthUnits: "pixels",
       capRounded: true,
       jointRounded: true,
-      updateTriggers: { getPath: reveal },
+      updateTriggers: { getPath: reveal, getColor: scheme },
       extensions: [pathOffset],
       // PathStyleExtension reads getOffset; PathLayer's props type does not list it.
       ...({ getOffset: (d: DrawnRoute) => d.offset } as object),
@@ -223,7 +249,8 @@ function routeLayers(result: SolveOk, reveal: number): Layer[] {
   ];
 }
 
-function meetingPinLayers(result: SolveOk): Layer[] {
+function meetingPinLayers(result: SolveOk, scheme: ColorScheme): Layer[] {
+  const tokens = mapThemeTokens(scheme);
   const m = result.meeting;
   const at = (d: typeof m): LonLat => [d.lon, d.lat];
   return [
@@ -231,32 +258,35 @@ function meetingPinLayers(result: SolveOk): Layer[] {
       id: "meeting-glow",
       data: [m],
       getPosition: at,
-      getFillColor: [255, 255, 255, 48],
+      getFillColor: tokens.meetingGlow,
       getRadius: 18,
       radiusUnits: "pixels",
+      updateTriggers: { getFillColor: scheme },
     }),
     new ScatterplotLayer({
       id: "meeting",
       data: [m],
       getPosition: at,
-      getFillColor: [255, 255, 255, 255],
-      getLineColor: [255, 255, 255, 140],
+      getFillColor: tokens.meetingFill,
+      getLineColor: tokens.meetingStroke,
       stroked: true,
-      getRadius: 7,
+      getRadius: 8,
       radiusUnits: "pixels",
       lineWidthUnits: "pixels",
-      getLineWidth: 3,
+      getLineWidth: 2.5,
+      updateTriggers: { getFillColor: scheme, getLineColor: scheme },
     }),
   ];
 }
 
-function routeLabelLayer(labels: RouteLabel[]): Layer {
+function routeLabelLayer(labels: RouteLabel[], scheme: ColorScheme): Layer {
+  const tokens = mapThemeTokens(scheme);
   return new TextLayer<RouteLabel>({
     id: "route-labels",
     data: labels,
     getPosition: (d) => d.position,
     getText: (d) => d.text,
-    getColor: (d) => [...lighten(d.color, 0), 255],
+    getColor: (d) => [...schemeRouteColor(d.color, scheme), 255],
     characterSet: "auto",
     fontFamily: FONT,
     fontWeight: "bold",
@@ -264,13 +294,15 @@ function routeLabelLayer(labels: RouteLabel[]): Layer {
     getAlignmentBaseline: ROUTE_LABEL.baseline,
     getPixelOffset: [0, ROUTE_LABEL.offsetY],
     background: true,
-    getBackgroundColor: CHIP,
+    getBackgroundColor: tokens.chipBg,
     backgroundPadding: ROUTE_LABEL.padding,
+    updateTriggers: { getColor: scheme, getBackgroundColor: scheme },
   });
 }
 
 /** An empty title draws no label (the layer id stays, so layer order is stable). */
-function meetingLabelLayer(result: SolveOk, title: string): Layer {
+function meetingLabelLayer(result: SolveOk, title: string, scheme: ColorScheme): Layer {
+  const tokens = mapThemeTokens(scheme);
   const m = result.meeting;
   return new TextLayer<typeof m>({
     id: "meeting-label",
@@ -282,9 +314,10 @@ function meetingLabelLayer(result: SolveOk, title: string): Layer {
     fontWeight: "bold",
     getSize: MEETING_LABEL.size,
     getPixelOffset: [0, MEETING_LABEL.offsetY],
-    getColor: [255, 255, 255, 255],
+    getColor: tokens.meetingLabelText,
     background: true,
-    getBackgroundColor: CHIP,
+    getBackgroundColor: tokens.chipBg,
     backgroundPadding: MEETING_LABEL.padding,
+    updateTriggers: { getColor: scheme, getBackgroundColor: scheme },
   });
 }
