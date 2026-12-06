@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
+import { ChevronLeft, ChevronRight, Pause, Play } from "lucide-react";
 import type { Player } from "../animation/player";
 
-const TOGGLE_LABEL = { idle: "▶ 播放", playing: "❚❚ 暫停", paused: "▶ 繼續", finished: "▶ 播放" } as const;
+const TOGGLE_LABEL = { idle: "播放", playing: "暫停", paused: "繼續", finished: "播放" } as const;
 
 type StepMode = "node" | "segment";
 
@@ -61,13 +62,14 @@ export default function PlaybackControls({
     <div className="playback">
       <div className="buttons playback__primary">
         <button type="button" className="primary" onClick={toggle}>
+          {player.status === "playing" ? <Pause size={16} aria-hidden /> : <Play size={16} aria-hidden />}
           {TOGGLE_LABEL[player.status]}
         </button>
         <button type="button" className="icon" aria-label="上一步" title="上一步" onClick={() => moveStep(player, mode, -1)}>
-          ‹
+          <ChevronLeft size={18} aria-hidden />
         </button>
         <button type="button" className="icon" aria-label="下一步" title="下一步" onClick={() => moveStep(player, mode, 1)}>
-          ›
+          <ChevronRight size={18} aria-hidden />
         </button>
         <button type="button" onClick={() => player.restart(performance.now())}>
           重播

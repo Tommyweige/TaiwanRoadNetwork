@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { SolveOk } from "../types/api";
 import type { FriendPlayback } from "../types/playback";
 import type { Roads } from "../types/roads";
-import { buildLayers, prepareRun, TREE_OPACITY_PLAYING, TREE_OPACITY_SETTLED } from "./layers";
+import { buildLayers, prepareRun, recolorPreparedRun, TREE_OPACITY_PLAYING, TREE_OPACITY_SETTLED } from "./layers";
 import { meetingTitle, trimPath } from "./routeGeometry";
 
 // 3 nodes, 2 edges: e0 = 0->1, e1 = 1->2
@@ -63,15 +63,22 @@ const result: SolveOk = {
 type Props = Record<string, unknown>;
 type Layers = ReturnType<typeof buildLayers>;
 
-function layers(finished: boolean, reveal = 1, endLabel?: string, exploreFade?: number): Layers {
+function layers(
+  finished: boolean,
+  reveal = 1,
+  endLabel?: string,
+  exploreFade?: number,
+  scheme: "light" | "dark" = "dark",
+): Layers {
   return buildLayers({
-    run,
+    run: recolorPreparedRun(run, scheme),
     result,
     stepOf: () => 1,
     finished,
     reveal,
     exploreFade: exploreFade ?? (finished ? 1 : 0),
     endLabel,
+    scheme,
   });
 }
 
@@ -99,9 +106,10 @@ describe("buildLayers order", () => {
     expect(layers(false, 0.5).map((l) => l.id)).toEqual(SEARCH);
   });
 
-  it("stacks the route line, the meeting pin, then labels once fully revealed", () => {
+  it("stacks the route casing and core, the meeting pin, then labels once fully revealed", () => {
     expect(layers(true, 1).map((l) => l.id)).toEqual([
       ...SEARCH,
+      "route-casing",
       "route-core",
       "meeting-glow",
       "meeting",
@@ -111,7 +119,7 @@ describe("buildLayers order", () => {
   });
 
   it("shows nothing at the meeting point and no route labels while still revealing", () => {
-    expect(layers(true, 0.5).map((l) => l.id)).toEqual([...SEARCH, "route-core"]);
+    expect(layers(true, 0.5).map((l) => l.id)).toEqual([...SEARCH, "route-casing", "route-core"]);
   });
 
   it("does not draw nearby places on the map", () => {
@@ -153,6 +161,14 @@ describe("buildLayers route draw-on", () => {
     const colors = mapData<number[]>(all, "route-core", "getColor");
     expect(colors[0]?.slice(0, 3)).toEqual([255, 0, 0]);
     for (const c of colors) expect(c[3]).toBe(255);
+  });
+  it("uses alpha blending instead of additive blending on the light basemap and contrasting chips", () => {
+    const light = layers(true, 1, undefined, 1, "light");
+    const tree = props(light, "tree-a");
+    expect((tree.parameters as { blendColorDstFactor?: string }).blendColorDstFactor).toBe("one-minus-src-alpha");
+    expect(props(light, "meeting-label").getBackgroundColor).toEqual([255, 255, 255, 242]);
+    expect(props(light, "meeting-label").getColor).toEqual([17, 19, 24, 255]);
+    expect(props(light, "route-casing").getColor).toEqual([255, 255, 255, 240]);
   });
 });
 

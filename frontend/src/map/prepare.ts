@@ -2,13 +2,11 @@
  * Per-run deck.gl binary attributes (plain typed arrays). No deck.gl import here, so the
  * prepareRun worker stays small; ``layers.ts`` turns these into layers.
  */
-import { lighten } from "../components/format";
+import { mapThemeTokens, schemeFrontierColor, schemeRouteColor, type ColorScheme, type RGB } from "../theme";
 import type { FriendPlayback } from "../types/playback";
 import type { Roads } from "../types/roads";
 import { buildFrontierPoints, buildRoadPaths, buildTreePaths } from "./binary";
 import { featherPoints, featherVertexColors, type BBox } from "./searchStyle";
-
-type RGB = [number, number, number];
 
 /** deck.gl binary data objects, built once per run; their identity must stay stable. */
 export interface BinaryPathData {
@@ -23,6 +21,7 @@ export interface BinaryPointData {
 
 export interface PreparedFriend {
   friendId: string;
+  sourceColor: string;
   color: RGB;
   light: RGB;
   tree: BinaryPathData;
@@ -30,6 +29,7 @@ export interface PreparedFriend {
 }
 
 export interface PreparedRun {
+  scheme: ColorScheme;
   roads: BinaryPathData;
   friends: PreparedFriend[];
 }
@@ -39,14 +39,16 @@ export function prepareRun(
   playback: FriendPlayback[],
   bbox?: BBox,
   onProgress?: (pct: number) => void,
+  scheme: ColorScheme = "dark",
 ): PreparedRun {
   onProgress?.(5);
+  const tokens = mapThemeTokens(scheme);
   const r = buildRoadPaths(roads);
-  const roadColors = featherVertexColors(r.positions, r.startIndices, bbox, [90, 110, 140], 40);
+  const roadColors = featherVertexColors(r.positions, r.startIndices, bbox, tokens.roadsRgb, tokens.roadsAlpha);
   onProgress?.(15);
   const friends = playback.map((f, index) => {
-    const color = lighten(f.color, 0);
-    const light = lighten(f.color, 0.45);
+    const color = schemeRouteColor(f.color, scheme);
+    const light = schemeFrontierColor(f.color, scheme);
     const tree = buildTreePaths(roads, f);
     const frontier = buildFrontierPoints(roads, f);
     const treeColors = featherVertexColors(tree.positions, tree.startIndices, bbox, color, 255);
@@ -56,6 +58,7 @@ export function prepareRun(
     }
     return {
       friendId: f.friendId,
+      sourceColor: f.color,
       color,
       light,
       tree: {
@@ -79,6 +82,7 @@ export function prepareRun(
   });
   onProgress?.(100);
   return {
+    scheme,
     roads: {
       length: r.length,
       startIndices: r.startIndices,
@@ -89,4 +93,72 @@ export function prepareRun(
     },
     friends,
   };
+}
+
+function replaceRgb(source: Uint8Array, rgb: RGB, alphaScale = 1): Uint8Array {
+  const out = new Uint8Array(source.length);
+  for (let i = 0; i < source.length; i += 4) {
+    out[i] = rgb[0];
+    out[i + 1] = rgb[1];
+    out[i + 2] = rgb[2];
+    const a = source[i + 3] ?? 0;
+    out[i + 3] = alphaScale === 1 ? a : Math.min(255, Math.round(a * alphaScale));
+  }
+  return out;
+}
+
+/**
+ * Re-tints an already prepared run for `scheme` without rebuilding path geometry or re-running the worker.
+ * Preserves each vertex's feathered edge alpha and creates new typed arrays so deck.gl uploads them.
+ */
+export function recolorPreparedRun(prepared: PreparedRun, scheme: ColorScheme): PreparedRun {
+  if (prepared.scheme === scheme) return prepared;
+  const prevTokens = mapThemeTokens(prepared.scheme);
+  const nextTokens = mapThemeTokens(scheme);
+  const roadScale = prevTokens.roadsAlpha > 0 ? nextTokens.roadsAlpha / prevTokens.roadsAlpha : 1;
+  const oldRoadColor = prepared.roads.attributes.getColor?.value;
+  const nextRoads: BinaryPathData =
+    oldRoadColor instanceof Uint8Array
+      ? {
+          ...prepared.roads,
+          attributes: {
+            ...prepared.roads.attributes,
+            getColor: { value: replaceRgb(oldRoadColor, nextTokens.roadsRgb, roadScale), size: 4 },
+          },
+        }
+      : prepared.roads;
+
+  const friends = prepared.friends.map((f) => {
+    const color = schemeRouteColor(f.sourceColor, scheme);
+    const light = schemeFrontierColor(f.sourceColor, scheme);
+    const oldTreeColor = f.tree.attributes.getColor?.value;
+    const oldFrontierColor = f.frontier.attributes.getFillColor?.value;
+    return {
+      ...f,
+      color,
+      light,
+      tree:
+        oldTreeColor instanceof Uint8Array
+          ? {
+              ...f.tree,
+              attributes: {
+                ...f.tree.attributes,
+                getColor: { value: replaceRgb(oldTreeColor, color), size: 4 },
+              },
+            }
+          : f.tree,
+      frontier:
+        oldFrontierColor instanceof Uint8Array
+          ? {
+              ...f.frontier,
+              attributes: {
+                ...f.frontier.attributes,
+                getFillColor: { value: replaceRgb(oldFrontierColor, light), size: 4 },
+              },
+            }
+          : f.frontier,
+    };
+  });
+
+  return { scheme, roads: nextRoads, friends };
 }

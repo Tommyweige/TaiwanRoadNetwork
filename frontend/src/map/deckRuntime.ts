@@ -5,6 +5,7 @@
 import { MapLibreOverlay } from "@deck.gl/maplibre";
 import { IconLayer } from "@deck.gl/layers";
 import type { Friend } from "../components/friends";
+import { schemeRouteColor, type ColorScheme } from "../theme";
 import type { Bounds } from "./camera";
 import { buildLayers } from "./layers";
 import {
@@ -17,11 +18,10 @@ import {
 
 export { MapLibreOverlay, buildLayers };
 
-function pulseColor(hex: string, opacity: number): [number, number, number, number] {
-  const n = Number.parseInt(hex.replace("#", ""), 16);
+function pulseColor(hex: string, opacity: number, scheme: ColorScheme): [number, number, number, number] {
+  const [r, g, b] = schemeRouteColor(hex, scheme);
   const alpha = Math.round(255 * opacity);
-  if (!Number.isFinite(n)) return [10, 132, 255, alpha];
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255, alpha];
+  return [r, g, b, alpha];
 }
 
 /**
@@ -53,7 +53,7 @@ function softDiskIcon(): { url: string; width: number; height: number } | null {
 }
 
 /** A soft ring from each point. The diameter reaches the farther edge of the view; the inside stays clear. */
-export function spreadLayers(markers: Friend[], elapsedMs: number, view: Bounds) {
+export function spreadLayers(markers: Friend[], elapsedMs: number, view: Bounds, scheme: ColorScheme = "dark") {
   const icon = softDiskIcon();
   if (!icon) return [];
   const opacity = spreadOpacity(elapsedMs);
@@ -63,7 +63,7 @@ export function spreadLayers(markers: Friend[], elapsedMs: number, view: Bounds)
       data: markers,
       getPosition: (marker) => [marker.lng, marker.lat],
       getIcon: () => icon,
-      getColor: (marker) => pulseColor(marker.color, opacity),
+      getColor: (marker) => pulseColor(marker.color, opacity, scheme),
       getSize: (marker) => 2 * spreadRadiusM(elapsedMs, coverRadiusM([marker.lng, marker.lat], view)),
       sizeUnits: "meters",
       alphaCutoff: 0,
@@ -71,7 +71,7 @@ export function spreadLayers(markers: Friend[], elapsedMs: number, view: Bounds)
       parameters: SPREAD_BLEND,
       updateTriggers: {
         getSize: elapsedMs,
-        getColor: opacity,
+        getColor: [opacity, scheme],
       },
     }),
   ];

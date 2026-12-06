@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { Info } from "lucide-react";
 import type { Objective } from "../types/api";
 import { OBJECTIVE_HELP } from "./objective";
 
@@ -90,7 +91,7 @@ export function ObjectiveModeHelp({ objective }: { objective: Objective }) {
         onClick={toggle}
         onTouchEnd={toggle}
       >
-        ⓘ
+        <Info size={16} aria-hidden />
       </button>
       <div id={popoverId} role="tooltip" className="objective-help__popover">
         <p className="objective-help__text">{OBJECTIVE_HELP[objective]}</p>

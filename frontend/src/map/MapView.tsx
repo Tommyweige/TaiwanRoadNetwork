@@ -1,8 +1,8 @@
 import type { MapLibreOverlay } from "@deck.gl/maplibre";
-import { Layers, Locate, Minus, Plus } from "lucide-react";
+import { Info, Layers, Locate, Minus, Plus } from "lucide-react";
 import { maplibregl } from "./maplibreSetup";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { createPortal } from "react-dom";
 import type { Player } from "../animation/player";
 import type { Friend } from "../components/friends";
@@ -45,7 +45,9 @@ import {
 } from "./metro";
 import "./mapLayers.css";
 import { TAIWAN_ISLAND } from "./island";
-import { BASE_STYLE_URL, TAIWAN_CENTER, TAIWAN_ZOOM } from "./style";
+import { baseStyleUrl, TAIWAN_CENTER, TAIWAN_ZOOM } from "./style";
+import { recolorPreparedRun } from "./prepare";
+import { useColorScheme, type ColorScheme } from "../theme";
 import { shouldEmitUiUpdate } from "../animation/uiThrottle";
 
 export interface MapRun {
@@ -192,10 +194,10 @@ function currentViewbox(map: maplibregl.Map | null): ViewBox | null {
 /** Label expression: the local (Chinese) name only, Latin name as a fallback. */
 const LOCAL_NAME: maplibregl.ExpressionSpecification = ["coalesce", ["get", "name"], ["get", "name:latin"]];
 
-/** Show local names on every text label of the freshly loaded style. */
+/** Show local names on every text label of the freshly loaded style, keeping highway route shields intact. */
 function applyLocalNames(map: maplibregl.Map): void {
   for (const layer of map.getStyle().layers) {
-    if (layer.type === "symbol" && layer.layout?.["text-field"] !== undefined) {
+    if (layer.type === "symbol" && layer.layout?.["text-field"] !== undefined && !layer.id.includes("shield")) {
       map.setLayoutProperty(layer.id, "text-field", LOCAL_NAME);
     }
   }
@@ -226,14 +228,14 @@ function upsertGeoJSON(
 }
 
 /** Add or refresh the 捷運 lines and their station names. */
-function syncMetro(map: maplibregl.Map, choice: BaseLayerChoice, routes: MetroRoute[]): void {
+function syncMetro(map: maplibregl.Map, choice: BaseLayerChoice, routes: MetroRoute[], scheme: ColorScheme): void {
   const lineVisibility = choice.metro ? "visible" : "none";
   const nameVisibility = choice.metro && choice.metroStationNames ? "visible" : "none";
   upsertGeoJSON(map, METRO_SOURCE_ID, metroGeoJSON(routes), () => {
     map.addLayer(metroLayerSpec(lineVisibility), metroBeforeId(map.getStyle().layers));
   });
   upsertGeoJSON(map, METRO_STATION_SOURCE_ID, metroStationGeoJSON(routes), () => {
-    map.addLayer(metroStationLayerSpec(nameVisibility));
+    map.addLayer(metroStationLayerSpec(nameVisibility, scheme));
   });
 }
 
@@ -303,10 +305,18 @@ export default function MapView({
   labelResultRef.current = labelResult;
   /** Redraws the current run's frame; null when there is no run. */
   const drawRef = useRef<(() => void) | null>(null);
+  const scheme = useColorScheme();
+  const schemeRef = useRef<ColorScheme>(scheme);
+  schemeRef.current = scheme;
+  const appliedSchemeRef = useRef<ColorScheme>(scheme);
+  const themedPrepared = useMemo(() => (run ? recolorPreparedRun(run.prepared, scheme) : null), [run, scheme]);
+  const themedPreparedRef = useRef(themedPrepared);
+  themedPreparedRef.current = themedPrepared;
   const [choice, setChoice] = useState<BaseLayerChoice>(() => loadChoice());
   const [mapLoaded, setMapLoaded] = useState(false);
   const [attribOpen, setAttribOpen] = useState(false);
   const [zoomStop, setZoomStop] = useState({ min: false, max: false });
+  const attribRootRef = useRef<HTMLDivElement>(null);
   const attribBodyRef = useRef<HTMLDivElement>(null);
   const attribNodeRef = useRef<HTMLElement | null>(null);
   const choiceRef = useRef(choice);
@@ -321,9 +331,11 @@ export default function MapView({
     if (!container.current) return;
     ignoreCloseRef.current = false;
     let alive = true;
+    const initialScheme = schemeRef.current;
+    appliedSchemeRef.current = initialScheme;
     const map = new maplibregl.Map({
       container: container.current,
-      style: BASE_STYLE_URL,
+      style: baseStyleUrl(initialScheme),
       center: TAIWAN_CENTER,
       zoom: TAIWAN_ZOOM,
       attributionControl: false,
@@ -332,7 +344,7 @@ export default function MapView({
       styleReadyRef.current = true;
       applyLocalNames(map);
       applyChoice(map, choiceRef.current);
-      syncMetro(map, choiceRef.current, metroRef.current);
+      syncMetro(map, choiceRef.current, metroRef.current, schemeRef.current);
     });
     map.on("load", () => {
       if (alive) setMapLoaded(true);
@@ -542,13 +554,39 @@ export default function MapView({
     };
   }, [paddingNow]);
 
+  // Switch basemap live on prefers-color-scheme change without destroying deck.gl overlay or markers.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || appliedSchemeRef.current === scheme) return;
+    appliedSchemeRef.current = scheme;
+    styleReadyRef.current = false;
+    map.setStyle?.(baseStyleUrl(scheme), { diff: false });
+  }, [scheme]);
+
+  // Close attribution popover on outside tap or Escape.
+  useEffect(() => {
+    if (!attribOpen) return;
+    const onDown = (event: globalThis.PointerEvent) => {
+      if (!attribRootRef.current?.contains(event.target as Node)) setAttribOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setAttribOpen(false);
+    };
+    document.addEventListener("pointerdown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [attribOpen]);
+
   // Remember the base-layer choice and apply it (style.load applies it on first load).
   useEffect(() => {
     saveChoice(choice);
     const map = mapRef.current;
     if (map && styleReadyRef.current) {
       applyChoice(map, choice);
-      syncMetro(map, choice, metroRef.current);
+      syncMetro(map, choice, metroRef.current, schemeRef.current);
     }
   }, [choice]);
 
@@ -557,7 +595,7 @@ export default function MapView({
     const map = mapRef.current;
     if (!map || !styleReadyRef.current) return;
     applyChoice(map, choiceRef.current);
-    syncMetro(map, choiceRef.current, metroRef.current);
+    syncMetro(map, choiceRef.current, metroRef.current, schemeRef.current);
     map.resize?.();
   }, [run]);
 
@@ -580,7 +618,7 @@ export default function MapView({
   // Routes often arrive after the style. Draw them without waiting for another toggle.
   useEffect(() => {
     const map = mapRef.current;
-    if (map && styleReadyRef.current) syncMetro(map, choiceRef.current, metroRoutes);
+    if (map && styleReadyRef.current) syncMetro(map, choiceRef.current, metroRoutes, schemeRef.current);
   }, [metroRoutes]);
 
   useEffect(() => {
@@ -628,7 +666,7 @@ export default function MapView({
       }
       overlay.setProps({
         layers: deck.buildLayers({
-          run: prepared,
+          run: themedPreparedRef.current ?? prepared,
           result: labelResultRef.current ?? result,
           stepOf: (id) => player.currentStep(id),
           finished: player.status === "finished",
@@ -636,6 +674,7 @@ export default function MapView({
           exploreFade,
           endLabel: pointLabelRef.current ? "" : run.endLabel,
           project: projectToScreen,
+          scheme: schemeRef.current,
         }),
       });
     };
@@ -755,12 +794,12 @@ export default function MapView({
     const paint = (elapsedMs: number) => {
       const bounds = map.getBounds();
       overlay.setProps({
-        layers: deck.spreadLayers(markersDataRef.current, elapsedMs, [
-          bounds.getWest(),
-          bounds.getSouth(),
-          bounds.getEast(),
-          bounds.getNorth(),
-        ]),
+        layers: deck.spreadLayers(
+          markersDataRef.current,
+          elapsedMs,
+          [bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()],
+          schemeRef.current,
+        ),
       });
     };
     if (motionDuration(SPREAD_MS) <= 0) {
@@ -778,10 +817,10 @@ export default function MapView({
     };
   }, [searching, run, deck]);
 
-  // New labels: redraw the current frame (no refit, reveal keeps going).
+  // New labels or theme change: redraw the current frame without refitting or resetting reveal.
   useEffect(() => {
     drawRef.current?.();
-  }, [labelResult]);
+  }, [labelResult, scheme, themedPrepared]);
 
   // The phone menu portals the capsule into another node, so park the attribution there again.
   useLayoutEffect(() => {
@@ -831,7 +870,7 @@ export default function MapView({
         <button type="button" aria-label="對準標記" title="對準標記" disabled={markers.length === 0} onClick={locate}>
           <Locate aria-hidden />
         </button>
-        <div className="map-attrib">
+        <div className="map-attrib" ref={attribRootRef}>
           <button
             type="button"
             className="map-capsule__info"
@@ -840,7 +879,9 @@ export default function MapView({
             aria-expanded={attribOpen}
             aria-controls="map-attribution"
             onClick={() => setAttribOpen((open) => !open)}
-          />
+          >
+            <Info aria-hidden />
+          </button>
           <div id="map-attribution" className="map-attrib__body" hidden={!attribOpen} ref={attribBodyRef} />
         </div>
       </div>

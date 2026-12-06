@@ -1116,7 +1116,7 @@ describe("App", () => {
     await chooseRestaurant(user);
     await user.click(screen.getByRole("button", { name: "找集合點" }));
 
-    expect(await screen.findByRole("button", { name: "❚❚ 暫停" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "暫停" })).toBeTruthy();
     expect(screen.getByText("第 0／1 步")).toBeTruthy();
     expect((screen.getByRole("button", { name: "看結果" }) as HTMLButtonElement).disabled).toBe(false);
     await user.click(screen.getByRole("button", { name: "重播" }));
@@ -1134,17 +1134,17 @@ describe("App", () => {
 
     await user.click(screen.getByText("第 1／1 步"));
     await user.keyboard(" ");
-    expect(screen.getByRole("button", { name: "❚❚ 暫停" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "暫停" })).toBeTruthy();
 
     const box = screen.getByRole("searchbox", { name: "搜尋地點或地址" });
     await user.click(box);
     await user.keyboard(" ");
     expect(box).toHaveProperty("value", " ");
-    expect(screen.getByRole("button", { name: "❚❚ 暫停" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "暫停" })).toBeTruthy();
 
     box.blur();
     await user.keyboard("{ArrowLeft}");
-    expect(screen.getByRole("button", { name: "▶ 繼續" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "繼續" })).toBeTruthy();
     await user.keyboard("{ArrowRight}");
     expect(screen.getByText("第 1／1 步")).toBeTruthy();
     await user.click(screen.getByRole("radio", { name: "一段" }));
