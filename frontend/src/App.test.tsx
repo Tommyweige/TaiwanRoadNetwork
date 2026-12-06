@@ -894,7 +894,7 @@ describe("App", () => {
 
     const card = screen.getByRole("region", { name: "控制面板" });
     expect(within(card).queryByRole("button", { name: "找集合點" })).toBeNull();
-    expect(within(card).getByText("搜尋地點或在地圖上點一下，加入第一位朋友。")).toBeTruthy();
+    expect(within(card).getByText("點地圖或搜尋，加入第一位朋友。")).toBeTruthy();
     expect(within(card).getByRole("button", { name: "用我的位置" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "送出" })).toBeNull();
 
@@ -1129,8 +1129,8 @@ describe("App", () => {
     await finishMeeting(user);
 
     const legend = screen.getByRole("figure", { name: "動畫圖例" });
-    expect(legend.textContent).toContain("已確定（settled）");
-    expect(legend.textContent).toContain("待確認（frontier）");
+    expect(legend.textContent).toContain("已經找到最短路");
+    expect(legend.textContent).toContain("正在往外探索的路口");
     expect(legend.textContent).toContain("尚未探索");
     expect(legend.textContent).toContain("各自從自己的位置跑一次");
 

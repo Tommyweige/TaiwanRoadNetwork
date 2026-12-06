@@ -8,7 +8,7 @@ import Pseudocode from "../components/Pseudocode";
 import SearchLegend from "../components/SearchLegend";
 import { sameSearchNote } from "../components/teaching";
 import PlaceSearch from "../components/PlaceSearch";
-import { ROOM_EXPIRED_HEADLINE } from "../rooms/roomLink";
+import { ROOM_EXPIRED_DETAIL, ROOM_EXPIRED_HEADLINE } from "../rooms/roomLink";
 import ResultPanel, { MeetingDetails } from "../components/ResultPanel";
 import ShopList from "../components/ShopList";
 import SolveControls from "../components/SolveControls";
@@ -46,8 +46,12 @@ export function RoomExpiredCallout({ model }: { model: ChromeModel }) {
   return (
     <div className="room-expired-callout" role="alert">
       <p className="room-expired-callout__title">{ROOM_EXPIRED_HEADLINE}</p>
+      <p className="room-expired-callout__body">{ROOM_EXPIRED_DETAIL}</p>
       <button type="button" className="primary" onClick={model.room.onStartNewRoom}>
         開新房間
+      </button>
+      <button type="button" className="link" onClick={model.room.onGoHome}>
+        自己先用
       </button>
     </div>
   );
@@ -116,7 +120,7 @@ function nextStep(model: ChromeModel): string | null {
     return null;
   }
   if (model.friends.length === 0) {
-    return inRoom ? "等朋友加入，或在地圖上點一下放自己的位置。" : "搜尋地點或在地圖上點一下，加入第一位朋友。";
+    return inRoom ? "等朋友加入，或在地圖上點一下放自己的位置。" : "點地圖或搜尋，加入第一位朋友。";
   }
   if (model.friends.length === 1) return inRoom ? "等另一位朋友加入後就能找集合點。" : "再加一位朋友就能找集合點。";
   return null;
@@ -242,7 +246,8 @@ export function SolveWait({ model }: { model: ChromeModel }) {
  */
 export function Lead({ model, phone }: { model: ChromeModel; phone: boolean }) {
   const warning = phone && !model.run ? model.summaryLine : null;
-  const step = model.run || warning ? null : nextStep(model);
+  // A dead room link: its callout is the whole lead, not stacked on the home prompt.
+  const step = model.run || warning || model.room.roomExpired ? null : nextStep(model);
   const ready = phone && !model.run && !warning && !step && !model.solving && !model.error && readyLine(model);
   const inRoom = model.room.selfId !== null;
   const emptyMeeting = !model.isFixed && model.friends.length === 0;
@@ -250,6 +255,12 @@ export function Lead({ model, phone }: { model: ChromeModel; phone: boolean }) {
   return (
     <div className="sheet-lead">
       <RoomExpiredCallout model={model} />
+      {phone && model.room.code !== null && model.room.selfId !== null && (
+        <p className="room-badge">
+          <Users size={16} aria-hidden />
+          房間 {model.room.code} · {model.friends.length} 人
+        </p>
+      )}
       {!model.isFixed && <RenamePrompt model={model} />}
       {phone && model.error && (
         <p className="error" role="alert">
