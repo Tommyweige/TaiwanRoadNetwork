@@ -17,6 +17,9 @@ import type {
 } from "../types/api";
 import type { FriendPlayback } from "../types/playback";
 import type { Roads } from "../types/roads";
+import type { PrepareOptions, PreparedRun } from "../map/prepare";
+import type { BBox } from "../map/searchStyle";
+import { prepareBundlesAsync } from "../map/prepareRunClient";
 import { playbackFromBundle, roadsFromBundle } from "./bundle";
 import { ApiError, NETWORK_MESSAGE, httpErrorMessage } from "./errors";
 
@@ -30,6 +33,13 @@ export interface Api {
   route(req: RouteRequest): Promise<RouteResponse>;
   roads(runId: string): Promise<Roads>;
   playback(runId: string): Promise<FriendPlayback[]>;
+  /** Both bundles decoded and prepared in the worker, off the main thread. Optional: test fakes use roads() and playback(). */
+  loadPreparedRun?(
+    runId: string,
+    bbox?: BBox,
+    onProgress?: (pct: number) => void,
+    options?: PrepareOptions,
+  ): Promise<{ playback: FriendPlayback[]; prepared: PreparedRun }>;
   graphStatus(): Promise<GraphStatus>;
   /** Place name / address search (0–5 results). `viewbox` biases toward the visible map. Errors are ApiError with the backend's message. */
   geocode(q: string, viewbox?: ViewBox | null): Promise<GeocodeResult[]>;
@@ -153,6 +163,13 @@ export const httpApi: Api = {
       roadsBytes(runId),
     ]);
     return playbackFromBundle(buf, roads);
+  },
+  loadPreparedRun: async (runId, bbox, onProgress, options) => {
+    const [roadsBuf, playbackBuf] = await Promise.all([
+      roadsBytes(runId),
+      requestBinary(runUrl(runId, "playback.bin")),
+    ]);
+    return prepareBundlesAsync(roadsBuf, playbackBuf, bbox, onProgress, options);
   },
   graphStatus: () => request<GraphStatus>("/api/graph/status"),
   geocode: async (q, viewbox) => (await request<GeocodeResponse>(geocodeUrl(q, viewbox))).results,

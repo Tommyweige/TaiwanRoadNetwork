@@ -19,41 +19,57 @@ function segmentLength(a: LonLat, b: LonLat): number {
   return Math.hypot(dx, dy);
 }
 
+const cumulativeCache = new WeakMap<LonLat[], Float64Array>();
+
+/** Cumulative planar distances along `path` (length === path.length), cached per path identity. */
+function cumulativeDistances(path: LonLat[]): Float64Array {
+  let cum = cumulativeCache.get(path);
+  if (cum) return cum;
+  cum = new Float64Array(path.length);
+  for (let i = 1; i < path.length; i++) {
+    cum[i] = (cum[i - 1] as number) + segmentLength(path[i - 1] as LonLat, path[i] as LonLat);
+  }
+  cumulativeCache.set(path, cum);
+  return cum;
+}
+
 /**
  * Prefix of `path` covering `fraction` (clamped to 0..1, NaN as 0) of its total length;
  * the last point is interpolated inside the segment.
  */
 export function trimPath(path: LonLat[], fraction: number): LonLat[] {
-  const [first, ...rest] = path;
+  const first = path[0];
   if (first === undefined) return [];
   const f = Number.isNaN(fraction) ? 0 : Math.min(1, Math.max(0, fraction));
   const start: LonLat = [first[0], first[1]];
-  if (rest.length === 0 || f === 0) return [start];
+  if (path.length === 1 || f === 0) return [start];
   if (f === 1) return path.map((p): LonLat => [p[0], p[1]]);
 
-  const segments: { a: LonLat; b: LonLat; len: number }[] = [];
-  let total = 0;
-  let prev = first;
-  for (const next of rest) {
-    const len = segmentLength(prev, next);
-    segments.push({ a: prev, b: next, len });
-    total += len;
-    prev = next;
-  }
+  const cum = cumulativeDistances(path);
+  const total = cum[path.length - 1] as number;
   if (total === 0) return [start];
 
   const target = total * f;
-  const out: LonLat[] = [start];
-  let covered = 0;
-  for (const { a, b, len } of segments) {
-    if (covered + len >= target) {
-      const t = len === 0 ? 1 : (target - covered) / len;
-      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
-      return out;
-    }
-    covered += len;
-    out.push([b[0], b[1]]);
+  // Binary search for the first vertex whose cumulative distance >= target.
+  let lo = 1;
+  let hi = path.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if ((cum[mid] as number) < target) lo = mid + 1;
+    else hi = mid;
   }
+
+  const out: LonLat[] = new Array(lo + 1);
+  for (let i = 0; i < lo; i++) {
+    const p = path[i] as LonLat;
+    out[i] = [p[0], p[1]];
+  }
+  const a = path[lo - 1] as LonLat;
+  const b = path[lo] as LonLat;
+  const prevDist = cum[lo - 1] as number;
+  const segLen = (cum[lo] as number) - prevDist;
+  const t = segLen === 0 ? 1 : (target - prevDist) / segLen;
+  out[lo] = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
   return out;
 }
 

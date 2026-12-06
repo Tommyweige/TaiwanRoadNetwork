@@ -59,7 +59,14 @@ class FriendIndex {
         throw new Error(`settleStep must be non-decreasing for ${f.friendId}`);
       }
     }
-    this.discoverStepSorted = Int32Array.from(f.discoverStep).sort();
+    let discoverSorted = true;
+    for (let i = 1; i < f.discoverStep.length; i++) {
+      if ((f.discoverStep[i] as number) < (f.discoverStep[i - 1] as number)) {
+        discoverSorted = false;
+        break;
+      }
+    }
+    this.discoverStepSorted = discoverSorted ? f.discoverStep : Int32Array.from(f.discoverStep).sort();
 
     let size = 0;
     for (const n of f.settleNode) if (n + 1 > size) size = n + 1;

@@ -33,6 +33,8 @@ import PhoneChrome from "./chrome/PhoneChrome";
 import { fitPadding } from "./chrome/fitPadding";
 import { graphStatusText, type ChromeModel } from "./chrome/model";
 import { prepareRunAsync } from "./map/prepareRunClient";
+import type { PreparedRun } from "./map/prepare";
+import type { FriendPlayback } from "./types/playback";
 import { placementChecks, placementFromSnap } from "./components/placement";
 import { SOLVE_TIMEOUT_MS, solveProgressLabel, type SolvePhase } from "./components/solveProgress";
 import MapView, { type CameraRequest, type MapRun } from "./map/MapView";
@@ -67,6 +69,8 @@ function useIsPhone(): boolean {
 
 export default function App() {
   const isPhone = useIsPhone();
+  const isPhoneRef = useRef(isPhone);
+  isPhoneRef.current = isPhone;
   const [sheetSize, dispatchSheet] = useReducer(sheetReducer, "collapsed");
   const [controlsHost, setControlsHost] = useState<HTMLElement | null>(null);
   const [session, dispatch] = useReducer(sessionReducer<MapRun>, undefined, initialSession);
@@ -446,12 +450,31 @@ export default function App() {
   ): Promise<void> => {
     if (sessionRef.current[tab].token !== token) return;
     setSolvePhase("loading");
-  setPrepareProgress(null);
-    const [roads, playback] = await Promise.all([api.roads(result.run_id), api.playback(result.run_id)]);
-    if (sessionRef.current[tab].token !== token) return;
-    setSolvePhase("preparing");
-    const prepared = await prepareRunAsync(roads, playback, result.region_bbox, setPrepareProgress);
-    if (sessionRef.current[tab].token !== token) return;
+    setPrepareProgress(null);
+    const mobile = isPhoneRef.current;
+    let playback: FriendPlayback[];
+    let prepared: PreparedRun;
+    if (api.loadPreparedRun) {
+      const loaded = await api.loadPreparedRun(
+        result.run_id,
+        result.region_bbox,
+        (pct) => {
+          if (pct > 2) setSolvePhase("preparing");
+          setPrepareProgress(pct);
+        },
+        { lite: mobile },
+      );
+      if (sessionRef.current[tab].token !== token) return;
+      playback = loaded.playback;
+      prepared = loaded.prepared;
+    } else {
+      const [roads, pb] = await Promise.all([api.roads(result.run_id), api.playback(result.run_id)]);
+      if (sessionRef.current[tab].token !== token) return;
+      setSolvePhase("preparing");
+      prepared = await prepareRunAsync(roads, pb, result.region_bbox, setPrepareProgress, { lite: mobile });
+      if (sessionRef.current[tab].token !== token) return;
+      playback = pb;
+    }
     const player = new Player(playback, durationMsRef.current);
     player.play(performance.now());
     dispatch({
@@ -781,11 +804,14 @@ export default function App() {
   };
 
 
+  const isAnimating = isPhone && (solving || drawingRoutes || run?.player.status === "playing");
+
   return (
-    <div className="app">
+    <div className={isAnimating ? "app is-animating" : "app"}>
       <MapView
         markers={isFixed ? fixedMarkers : friends}
         run={run}
+        mobile={isPhone}
         onMapClick={onMapClick}
         onMoveMarker={isFixed ? onFixedMove : onMoveFriend}
         onPlaceMarker={isFixed ? onPlaceFixed : onPlaceFriend}
