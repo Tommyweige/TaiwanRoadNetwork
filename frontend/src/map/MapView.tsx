@@ -49,6 +49,7 @@ import { baseStyleUrl, TAIWAN_CENTER, TAIWAN_ZOOM } from "./style";
 import { recolorPreparedRun } from "./prepare";
 import { useColorScheme, type ColorScheme } from "../theme";
 import { PaintPacer } from "../animation/paintPacer";
+import { isDismissTap, markDismissTap } from "./dismissGuard";
 import { UI_UPDATE_MS } from "../animation/uiThrottle";
 
 export interface MapRun {
@@ -402,6 +403,7 @@ export default function MapView({
         cancelRef.current?.();
         return;
       }
+      if (isDismissTap()) return;
       clickRef.current(e.lngLat.lng, e.lngLat.lat);
     });
     // Programmatic moves have no originalEvent, so only a person's pan or zoom counts.
@@ -583,7 +585,9 @@ export default function MapView({
   useEffect(() => {
     if (!attribOpen) return;
     const onDown = (event: globalThis.PointerEvent) => {
-      if (!attribRootRef.current?.contains(event.target as Node)) setAttribOpen(false);
+      if (attribRootRef.current?.contains(event.target as Node)) return;
+      markDismissTap();
+      setAttribOpen(false);
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") setAttribOpen(false);

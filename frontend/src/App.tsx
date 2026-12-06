@@ -816,7 +816,7 @@ export default function App() {
         onPlaceMarker={isFixed ? onPlaceFixed : onPlaceFriend}
         lockedFriendIds={isFixed ? undefined : lockedFriendIds}
         onOffIsland={() => showPlacementMessage("off-island")}
-        fitPadding={fitPadding(isPhone, sheetSize, window.innerHeight, inspectorOpen)}
+        fitPadding={fitPadding(isPhone, sheetSize, window.innerHeight, inspectorOpen, isFixed)}
         controlsHost={isPhone ? controlsHost : null}
         labelResult={shownResult ?? undefined}
         camera={camera}

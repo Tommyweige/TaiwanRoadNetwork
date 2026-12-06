@@ -30,12 +30,17 @@ export function roadsOpacity(finished: boolean, reveal: number): number {
   return 1 - Math.min(1, Math.max(0, reveal));
 }
 /** Higher wins when labels overlap. */
+/** Markers are never covered: friend pins and the meeting pin outrank every label. */
+const MARKER_PRIORITY = 3;
 const MEETING_LABEL_PRIORITY = 2;
 const ROUTE_LABEL_PRIORITY = 1;
+/** Screen size of a friend marker (34px + ring) and of the meeting pin, for label placement. */
+const FRIEND_MARKER_BOX_PX = 36;
+const MEETING_PIN_RADIUS_PX = 14;
 
 /** Label looks; labelPlacement estimates their screen boxes from the same numbers. */
 const ROUTE_LABEL = { size: 15, padding: [7, 4] as [number, number], offsetY: 20, baseline: "top" as const };
-const MEETING_LABEL = { size: 17, padding: [8, 4] as [number, number], offsetY: -24, baseline: "center" as const };
+const MEETING_LABEL = { size: 17, padding: [8, 4] as [number, number], offsetY: -32, baseline: "center" as const };
 
 const FONT = '"Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif';
 
@@ -197,6 +202,12 @@ function visibleLabels(
     ...labelBox(project(at), spec),
   });
   const all: LabelCandidate[] = [];
+  const marker = (key: string, at: LonLat, size: number) => {
+    const [x, y] = project(at);
+    all.push({ key, priority: MARKER_PRIORITY, x0: x - size / 2, y0: y - size / 2, x1: x + size / 2, y1: y + size / 2 });
+  };
+  marker("pin-meeting", [result.meeting.lon, result.meeting.lat], MEETING_PIN_RADIUS_PX * 2 + 4);
+  for (const f of result.friends) marker(`pin-${f.friend_id}`, [f.snapped_lon, f.snapped_lat], FRIEND_MARKER_BOX_PX);
   if (revealed) {
     all.push(
       candidate("meeting", MEETING_LABEL_PRIORITY, [result.meeting.lon, result.meeting.lat], {
@@ -269,7 +280,7 @@ function meetingPinLayers(result: SolveOk, scheme: ColorScheme): Layer[] {
       data: [m],
       getPosition: at,
       getFillColor: tokens.meetingGlow,
-      getRadius: 18,
+      getRadius: MEETING_PIN_RADIUS_PX + 6,
       radiusUnits: "pixels",
       updateTriggers: { getFillColor: scheme },
     }),
@@ -280,11 +291,23 @@ function meetingPinLayers(result: SolveOk, scheme: ColorScheme): Layer[] {
       getFillColor: tokens.meetingFill,
       getLineColor: tokens.meetingStroke,
       stroked: true,
-      getRadius: 8,
+      getRadius: MEETING_PIN_RADIUS_PX,
       radiusUnits: "pixels",
       lineWidthUnits: "pixels",
-      getLineWidth: 2.5,
+      getLineWidth: 2,
       updateTriggers: { getFillColor: scheme, getLineColor: scheme },
+    }),
+    // ★ on the pin: it reads as the meeting point, above the basemap's own place names.
+    new TextLayer({
+      id: "meeting-star",
+      data: [m],
+      getPosition: at,
+      getText: () => "★",
+      characterSet: ["★"],
+      fontFamily: FONT,
+      getSize: 16,
+      getColor: tokens.meetingGlyph,
+      updateTriggers: { getColor: scheme },
     }),
   ];
 }

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import { ChevronDown, Ellipsis, Navigation, Share } from "lucide-react";
 import { destinationName } from "../components/destination";
+import { markDismissTap } from "../map/dismissGuard";
 import { selectedPointLabel } from "../map/pointLabel";
 import type { SheetAction, SheetSize } from "../components/sheet";
 import { resultSummary } from "./resultSummary";
@@ -16,6 +17,7 @@ import {
   ResultBlock,
   RoomBlock,
   SearchBlock,
+  StatusRail,
 } from "./sections";
 import "./chrome.css";
 
@@ -181,7 +183,9 @@ function MapMenu({ onHost }: { onHost: (el: HTMLElement | null) => void }) {
   useEffect(() => {
     if (!open) return;
     const onDown = (event: Event) => {
-      if (!root.current?.contains(event.target as Node)) setOpen(false);
+      if (root.current?.contains(event.target as Node)) return;
+      markDismissTap();
+      setOpen(false);
     };
     document.addEventListener("pointerdown", onDown);
     return () => document.removeEventListener("pointerdown", onDown);
@@ -217,8 +221,9 @@ export default function PhoneChrome({
   return (
     <>
       <div className="chrome-capsule chrome-glass" role="group" aria-label="搜尋">
-        <SearchBlock model={model} />
+        <SearchBlock model={model} status={false} />
         <MapMenu onHost={onControlsHost} />
+        <StatusRail model={model} className="status-toast" />
       </div>
       <section className="chrome-card chrome-glass chrome-glass--readable" data-size={model.sheetSize} aria-label="控制面板">
         <Grabber size={model.sheetSize} onSheet={model.onSheet} />

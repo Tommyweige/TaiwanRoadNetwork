@@ -62,9 +62,27 @@ export function RoomReconnecting({ model }: { model: ChromeModel }) {
   );
 }
 
-/** The search field and what it reports back (off the island, moved to a road, reconnecting). */
-export function SearchBlock({ model }: { model: ChromeModel }) {
+/** What the search and placement report back: off the island, moved to a road, reconnecting. */
+export function StatusRail({ model, className = "status-rail" }: { model: ChromeModel; className?: string }) {
   const status = model.room.reconnectMessage || model.offIsland || model.searchNote;
+  return (
+    <div className={status ? className : `${className} is-empty`} aria-live="polite">
+      <RoomReconnecting model={model} />
+      {model.offIsland && (
+        <p className="warn" role="alert">
+          {OFF_ISLAND_MESSAGE}
+        </p>
+      )}
+      {model.searchNote && <p className="hint">{model.searchNote}</p>}
+    </div>
+  );
+}
+
+/**
+ * The search field. The desktop toolbar keeps its status line under the field; the phone
+ * capsule stays one row tall and shows the status as a floating toast below it instead.
+ */
+export function SearchBlock({ model, status = true }: { model: ChromeModel; status?: boolean }) {
   return (
     <div className="chrome-search">
       <Search className="chrome-search__glyph" size={20} strokeWidth={2} aria-hidden />
@@ -75,15 +93,7 @@ export function SearchBlock({ model }: { model: ChromeModel }) {
         onOffIsland={model.onOffIsland}
         getViewbox={model.getViewbox}
       />
-      <div className={status ? "status-rail" : "status-rail is-empty"} aria-live="polite">
-        <RoomReconnecting model={model} />
-        {model.offIsland && (
-          <p className="warn" role="alert">
-            {OFF_ISLAND_MESSAGE}
-          </p>
-        )}
-        {model.searchNote && <p className="hint">{model.searchNote}</p>}
-      </div>
+      {status && <StatusRail model={model} />}
     </div>
   );
 }

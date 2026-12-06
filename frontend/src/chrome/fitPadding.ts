@@ -3,6 +3,8 @@ import type { FitPadding } from "../map/MapView";
 
 /** Search capsule clearance (8px inset + 56px capsule + a gap). */
 const PHONE_TOP_PX = 84;
+/** The 到指定地點 capsule has a second row (放到 目的地 ⇆) under the field. */
+const PHONE_TOP_TWO_ROW_PX = 134;
 const DESKTOP_TOP_PX = 140;
 const DESKTOP_BOTTOM_PX = 60;
 const DESKTOP_SIDE_PX = 60;
@@ -43,6 +45,7 @@ export function fitPadding(
   sheet: SheetSize,
   viewportHeight: number,
   inspectorOpen = true,
+  twoRowCapsule = false,
 ): FitPadding {
   if (!isPhone) {
     return {
@@ -53,7 +56,7 @@ export function fitPadding(
     };
   }
   return {
-    top: PHONE_TOP_PX,
+    top: twoRowCapsule ? PHONE_TOP_TWO_ROW_PX : PHONE_TOP_PX,
     bottom: phoneCardHeight(sheet, viewportHeight) + PHONE_SHEET_INSET_PX + PHONE_FIT_GAP_PX,
     left: 24,
     right: 24,
