@@ -48,6 +48,7 @@ import { TAIWAN_ISLAND } from "./island";
 import { baseStyleUrl, TAIWAN_CENTER, TAIWAN_ZOOM } from "./style";
 import { recolorPreparedRun } from "./prepare";
 import { useColorScheme, type ColorScheme } from "../theme";
+import { PaintPacer } from "../animation/paintPacer";
 import { UI_UPDATE_MS } from "../animation/uiThrottle";
 
 export interface MapRun {
@@ -165,7 +166,7 @@ function paddingKey(padding: FitPadding | undefined): string {
 }
 
 /** Duration of the route draw-on once the search finishes. */
-/** Phone search repaint interval while playing (about 30 fps; phone runs are prepared lighter). */
+/** Phone search repaint interval while playing, before any back-off (about 30 fps; phone runs are prepared lighter). */
 const PHONE_LAYER_FRAME_MS = 1000 / 30 - 2;
 
 /**
@@ -667,13 +668,13 @@ export default function MapView({
     let exploreFade = 0;
     let exploreStart: number | null = null;
     let frame = 0;
-    let lastLayerMs = 0;
-    const layerFrameMs = mobileRef.current ? PHONE_LAYER_FRAME_MS : UI_UPDATE_MS;
+    // Phones repaint the search at ~30 fps and back off towards the desktop rate if frames run slow.
+    const pacer = new PaintPacer(mobileRef.current ? PHONE_LAYER_FRAME_MS : UI_UPDATE_MS, UI_UPDATE_MS);
     const paintLayers = (force = false) => {
       const now = performance.now();
       const playing = player.status === "playing";
-      if (playing && !force && now - lastLayerMs < layerFrameMs) return;
-      lastLayerMs = now;
+      if (playing && !force && !pacer.frame(now)) return;
+      if (force) pacer.painted(now);
       if (player.status === "finished") {
         exploreStart ??= now;
         const fadeMs = motionDuration(EXPLORE_FADE_MS);
@@ -702,7 +703,8 @@ export default function MapView({
     const onMove = () => {
       moveFrame ||= requestAnimationFrame(() => {
         moveFrame = 0;
-        render();
+        // While playing there are no labels to re-place, and the player's own frames feed the pacer.
+        if (player.status !== "playing") render();
       });
     };
     mapRef.current?.on("move", onMove);
