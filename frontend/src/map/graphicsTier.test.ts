@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FrameWatch, isSoftwareRenderer } from "./graphicsTier";
+import { FrameWatch, WARMUP_MS, isSoftwareRenderer } from "./graphicsTier";
 
 describe("isSoftwareRenderer", () => {
   it("flags software rasterisers only", () => {
@@ -23,6 +23,9 @@ describe("FrameWatch", () => {
     const watch = new FrameWatch();
     let t = 0;
     watch.frame(t);
+    watch.frame(WARMUP_MS - 10);
+    t = WARMUP_MS + 6;
+    watch.frame(t);
     expect(watch.frame((t += 500))).toBeNull();
     expect(watch.frame((t += 500))).toBeNull();
     expect(watch.frame((t += 500))).toBe("slow");
@@ -35,7 +38,8 @@ describe("FrameWatch", () => {
     expect(hidden.frame(10_000, true)).toBeNull();
     const stalled = new FrameWatch();
     stalled.frame(0);
-    expect(stalled.frame(5000)).toBe("stall");
+    stalled.frame(WARMUP_MS);
+    expect(stalled.frame(WARMUP_MS + 5000)).toBe("stall");
   });
 
   it("a reset (page shown again) forgets the time away", () => {
@@ -44,6 +48,16 @@ describe("FrameWatch", () => {
     watch.reset();
     expect(watch.frame(60_000)).toBeNull();
     expect(watch.frame(60_016)).toBeNull();
+  });
+
+  it("ignores slow frames while the GPU warms up (shader compile, buffer upload)", () => {
+    const watch = new FrameWatch();
+    let t = 0;
+    watch.frame(t);
+    for (let i = 0; i < 2; i++) expect(watch.frame((t += 450))).toBeNull();
+    // Warm-up over: the same burst now counts.
+    for (let i = 0; i < 2; i++) expect(watch.frame((t += 450))).toBeNull();
+    expect(watch.frame(t + 450)).toBe("slow");
   });
 
   it("one slow frame among fast ones is fine", () => {
