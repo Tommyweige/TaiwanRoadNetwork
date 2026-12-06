@@ -811,7 +811,6 @@ export default function App() {
       <MapView
         markers={isFixed ? fixedMarkers : friends}
         run={run}
-        mobile={isPhone}
         onMapClick={onMapClick}
         onMoveMarker={isFixed ? onFixedMove : onMoveFriend}
         onPlaceMarker={isFixed ? onPlaceFixed : onPlaceFriend}
@@ -840,7 +839,7 @@ export default function App() {
           })();
         }}
         onCancelPending={() => dispatch({ type: "cancelPending" })}
-        pointLabel={pointLabel}
+        pointLabel={isPhone ? null : pointLabel}
       />
       {isPhone ? (
         <PhoneChrome model={model} onControlsHost={setControlsHost} />

@@ -871,7 +871,7 @@ describe("App", () => {
     expect(card.getAttribute("data-size")).toBe("half");
     expect(mapState.props?.fitPadding).toEqual({ top: 84, bottom: 392, left: 24, right: 24 });
 
-    const summary = screen.getByRole("button", { name: /台北101.*朋友A/ });
+    const summary = screen.getByRole("button", { name: /集合點 · 臺北市 信義區.*朋友A/ });
     const distanceRows = () =>
       screen.queryAllByRole("listitem").filter((item) => (item.textContent ?? "").includes("0.50 公里"));
     expect(summary.getAttribute("aria-expanded")).toBe("false");

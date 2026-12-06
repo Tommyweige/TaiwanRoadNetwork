@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
-import { ChevronDown, Ellipsis } from "lucide-react";
+import { ChevronDown, Ellipsis, Navigation, Share } from "lucide-react";
 import { destinationName } from "../components/destination";
+import { selectedPointLabel } from "../map/pointLabel";
 import type { SheetAction, SheetSize } from "../components/sheet";
 import { resultSummary } from "./resultSummary";
 import type { ChromeModel } from "./model";
@@ -75,6 +76,55 @@ function Grabber({ size, onSheet }: { size: SheetSize; onSheet: (action: SheetAc
   );
 }
 
+/** Shares the place with the system sheet, or copies the link where there is none. */
+async function sharePlace(title: string, text: string, url: string): Promise<"shared" | "copied" | "failed"> {
+  try {
+    if (navigator.share) {
+      await navigator.share({ title, text, url });
+      return "shared";
+    }
+    await navigator.clipboard.writeText(`${text}\n${url}`);
+    return "copied";
+  } catch {
+    return "failed";
+  }
+}
+
+/** 導航 and 分享 on the result card, so the place is one tap away without hunting for it on the map. */
+function ResultActions({ title, who, href }: { title: string; who: string; href: string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 2000);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  return (
+    <div className="chrome-result__actions">
+      <a className="link-button" href={href} target="_blank" rel="noopener noreferrer">
+        <Navigation size={18} aria-hidden />
+        導航
+      </a>
+      <button
+        type="button"
+        className="link"
+        onClick={() => {
+          void sharePlace(title, who ? `${title}（${who}）` : title, href).then((outcome) => {
+            if (outcome === "copied") setCopied(true);
+          });
+        }}
+      >
+        <Share size={18} aria-hidden />
+        分享
+      </button>
+      {copied && (
+        <span className="chrome-result__copied" role="status">
+          已複製連結
+        </span>
+      )}
+    </div>
+  );
+}
+
 function ResultSummary({ model }: { model: ChromeModel }) {
   const [open, setOpen] = useState(false);
   const runId = model.run?.result.run_id ?? null;
@@ -99,6 +149,7 @@ function ResultSummary({ model }: { model: ChromeModel }) {
         {parts.time && <span className="chrome-summary__time">{parts.time}</span>}
         <ChevronDown size={18} aria-hidden className="chrome-result__chevron" />
       </button>
+      <ResultActions title={parts.title} who={parts.who} href={selectedPointLabel(model.shownResult.meeting).href} />
       <div
         className="chrome-result__full"
         aria-hidden={open ? undefined : true}

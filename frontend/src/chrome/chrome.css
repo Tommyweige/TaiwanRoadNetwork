@@ -897,3 +897,31 @@
 .chrome-card .shop-categories::-webkit-scrollbar {
   display: none;
 }
+
+/* 導航 · 分享 under the result summary. Plain tinted text: the card itself stays the main thing. */
+.chrome-result__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 16px;
+  margin: 4px 6px 0;
+}
+
+.chrome-result__actions .link-button,
+.chrome-result__actions button.link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--tap);
+  padding: 0 8px;
+  margin: 0 -8px;
+  color: var(--tint-text);
+  font-size: 1rem;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.chrome-result__copied {
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
