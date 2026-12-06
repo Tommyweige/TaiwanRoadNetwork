@@ -114,6 +114,7 @@ describe("buildLayers order", () => {
       "route-core",
       "meeting-glow",
       "meeting",
+      "meeting-star",
       "route-labels",
       "meeting-label",
     ]);
@@ -243,19 +244,29 @@ describe("buildLayers labels", () => {
 
   it("prefers the meeting label over route labels", () => {
     // Meeting far away; both route labels stacked on one spot; the place hangs into the route label's chip.
+    // Friend pins (lon 0 and 2) are far away too, so only the labels compete.
+    const pin = (lon: number, lat: number) => (lon === 0 || lon === 2) && lat === 0;
     const project = ([lon, lat]: [number, number]): [number, number] =>
-      lon === 1 && lat === 0 ? [1e6, 1e6] : lat === 0.001 ? [0, 30] : [0, 0];
+      lon === 1 && lat === 0 ? [1e6, 1e6] : pin(lon, lat) ? [-1e6, -1e6] : lat === 0.001 ? [0, 30] : [0, 0];
     const all = buildLayers({ run, result, stepOf: () => 1, finished: true, reveal: 1, endLabel: "終點", project });
     expect(mapData(all, "meeting-label", "getText")).toEqual(["終點"]);
     expect(mapData(all, "route-labels", "getText")).toHaveLength(1);
     expect(all.some((l) => l.id === "place-labels")).toBe(false);
 
-    // Meeting chip (centred 24px above its pin) reaches down over the route labels' chips.
+    // Meeting chip (centred 32px above its pin) reaches down over the route labels' chips.
     const stacked = ([lon, lat]: [number, number]): [number, number] =>
-      lon === 1 && lat === 0 ? [0, 40] : lat === 0.001 ? [0, 30] : [0, 0];
+      lon === 1 && lat === 0 ? [0, 48] : pin(lon, lat) ? [-1e6, -1e6] : lat === 0.001 ? [0, 30] : [0, 0];
     const all2 = buildLayers({ run, result, stepOf: () => 1, finished: true, reveal: 1, endLabel: "終點", project: stacked });
     expect(mapData(all2, "meeting-label", "getText")).toEqual(["終點"]);
     expect(mapData(all2, "route-labels", "getText")).toEqual([]);
+  });
+
+  it("never draws a route label over a friend's marker", () => {
+    // Everything far apart except friend a's pin, which sits right under the route labels.
+    const project = ([lon, lat]: [number, number]): [number, number] =>
+      lon === 1 && lat === 0 ? [1e6, 1e6] : lon === 2 && lat === 0 ? [-1e6, -1e6] : lon === 0 && lat === 0 ? [0, 30] : [0, 0];
+    const all = buildLayers({ run, result, stepOf: () => 1, finished: true, reveal: 1, endLabel: "終點", project });
+    expect(mapData(all, "route-labels", "getText")).toEqual([]);
   });
 
   it("draws route labels at 15px and the meeting label at 17px", () => {

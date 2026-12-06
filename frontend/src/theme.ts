@@ -101,6 +101,7 @@ export interface MapThemeTokens {
   meetingFill: RGBA;
   meetingStroke: RGBA;
   meetingGlow: RGBA;
+  meetingGlyph: RGBA;
   metroStationText: string;
   metroStationHalo: string;
 }
@@ -112,8 +113,9 @@ const LIGHT_MAP_TOKENS: MapThemeTokens = {
   chipBg: [255, 255, 255, 242],
   meetingLabelText: [17, 19, 24, 255],
   meetingFill: [255, 204, 0, 255],
-  meetingStroke: [17, 19, 24, 235],
-  meetingGlow: [0, 0, 0, 42],
+  meetingStroke: [255, 255, 255, 255],
+  meetingGlow: [0, 0, 0, 46],
+  meetingGlyph: [17, 19, 24, 255],
   metroStationText: "#1c1c1e",
   metroStationHalo: "#ffffff",
 };
@@ -125,8 +127,9 @@ const DARK_MAP_TOKENS: MapThemeTokens = {
   chipBg: [28, 28, 30, 235],
   meetingLabelText: [255, 255, 255, 255],
   meetingFill: [255, 214, 0, 255],
-  meetingStroke: [17, 19, 24, 235],
-  meetingGlow: [255, 214, 0, 56],
+  meetingStroke: [255, 255, 255, 255],
+  meetingGlow: [0, 0, 0, 90],
+  meetingGlyph: [17, 19, 24, 255],
   metroStationText: "#f4f6fb",
   metroStationHalo: "#0c0e14",
 };

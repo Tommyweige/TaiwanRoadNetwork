@@ -6,15 +6,15 @@ export default function SearchLegend() {
       <ul>
         <li>
           <span className="legend__line" aria-hidden />
-          實線：已確定（settled），距離已經定案
+          實線：已經找到最短路的道路
         </li>
         <li>
           <span className="legend__dot" aria-hidden />
-          亮點：待確認（frontier），還在優先佇列裡
+          亮點：正在往外探索的路口
         </li>
         <li>
           <span className="legend__faint" aria-hidden />
-          淡線：尚未探索的道路
+          淡線：還沒走到的道路
         </li>
       </ul>
     </figure>

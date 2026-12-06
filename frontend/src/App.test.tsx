@@ -517,6 +517,34 @@ describe("App", () => {
     expect(screen.queryByRole("dialog", { name: "附近地點" })).toBeNull();
   });
 
+  it("on a phone, a pin added off the road after a run shows its warning once and turns 重新計算 off", async () => {
+    phone = true;
+    const user = userEvent.setup();
+    render(<App />);
+    await finishMeeting(user);
+    fakeApi.snapCheck.mockImplementation((points: SnapCheckPoint[]) =>
+      Promise.resolve(
+        points.map((point) => {
+          const off = point.lng === 121.52;
+          return {
+            id: point.id,
+            ok: !off,
+            snap_distance_m: off ? null : 0,
+            snapped_lng: off ? null : point.lng,
+            snapped_lat: off ? null : point.lat,
+            island: off ? null : 0,
+          };
+        }),
+      ),
+    );
+    await clickMap(user, 121.52, 25.05);
+    await user.click(screen.getByRole("button", { name: "在這裡加人" }));
+
+    const card = screen.getByRole("region", { name: "控制面板" });
+    await waitFor(() => expect(within(card).getAllByText(/的位置不在路邊，請重新放置/)).toHaveLength(1), { timeout: 3000 });
+    expect((within(card).getByRole("button", { name: "重新計算" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("puts a removed friend back in the same place", async () => {
     const user = userEvent.setup();
     render(<App />);
@@ -573,7 +601,7 @@ describe("App", () => {
   });
 
   it("shows a placement warning on the destination row", async () => {
-    const warning = "目的地的位置不在路邊，請他重新放一次";
+    const warning = "目的地附近沒有可開車的路，請換個位置";
     fakeApi.snapCheck.mockImplementation((points: SnapCheckPoint[]) =>
       Promise.resolve(
         points.map((point) =>
@@ -603,11 +631,44 @@ describe("App", () => {
     await user.click(screen.getByRole("tab", { name: "到指定地點" }));
     await clickMap(user, 121.56, 25.05);
 
-    await waitFor(() => expect(screen.getAllByText(warning).length).toBeGreaterThan(0), { timeout: 3000 });
+    await waitFor(() => expect(screen.getAllByText(warning)).toHaveLength(1), { timeout: 3000 });
     const row = screen.getByText("目的地").closest("li");
     expect(row?.classList.contains("has-warning")).toBe(true);
-    expect(row?.textContent ?? "").toContain(warning);
+    // The row is flagged; the sentence itself is shown once, next to the button.
+    expect(row?.textContent ?? "").not.toContain(warning);
+    expect(within(row as HTMLElement).getByRole("img", { name: warning })).toBeTruthy();
     expect(mapState.props?.markerWarnings?.[DESTINATION_ID]).toBe(warning);
+  });
+
+  it("on a phone, an off-road destination shows its warning once in the collapsed sheet and turns 開始計算 off", async () => {
+    phone = true;
+    const warning = "目的地附近沒有可開車的路，請換個位置";
+    fakeApi.snapCheck.mockImplementation((points: SnapCheckPoint[]) =>
+      Promise.resolve(
+        points.map((point) => ({
+          id: point.id,
+          ok: point.id !== DESTINATION_ID,
+          snap_distance_m: point.id === DESTINATION_ID ? null : 0,
+          snapped_lng: point.id === DESTINATION_ID ? null : point.lng,
+          snapped_lat: point.id === DESTINATION_ID ? null : point.lat,
+          island: point.id === DESTINATION_ID ? null : 0,
+        })),
+      ),
+    );
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByRole("tab", { name: "到指定地點" }));
+    await clickMap(user, 121.56, 25.05);
+    await clickMap(user, 121.52, 25.04);
+
+    const card = screen.getByRole("region", { name: "控制面板" });
+    await waitFor(() => expect(within(card).getAllByText(warning)).toHaveLength(1), { timeout: 3000 });
+    expect(card.getAttribute("data-size")).toBe("collapsed");
+    expect((within(card).getByRole("button", { name: "開始計算" }) as HTMLButtonElement).disabled).toBe(true);
+
+    await user.click(within(card).getByRole("button", { name: "重新放目的地" }));
+    expect(within(card).queryByText(warning)).toBeNull();
+    expect(within(card).getByText("搜尋或在地圖上點一下，先放目的地。")).toBeTruthy();
   });
 
   it("does not show the page title or subtitle on desktop", () => {
@@ -801,7 +862,9 @@ describe("App", () => {
     expect(card.getAttribute("data-size")).toBe("collapsed");
     expect(within(card).getByRole("heading", { name: /^朋友（/ })).toBeTruthy();
     expect(within(card).getByRole("radiogroup", { name: "集合點目標" })).toBeTruthy();
-    expect(within(card).getByRole("radiogroup", { name: "動畫速度" })).toBeTruthy();
+    // Animation speed belongs to playback: it is not part of the setup.
+    expect(within(card).queryByRole("radiogroup", { name: "動畫速度" })).toBeNull();
+    expect(within(card).getByText("3 位朋友 · 可以計算了")).toBeTruthy();
     expect(within(card).getByRole("button", { name: "找集合點" })).toBeTruthy();
     expect(within(card).getByRole("button", { name: "一起看地圖" })).toBeTruthy();
     expect(card.contains(screen.getByRole("searchbox", { name: "搜尋地點或地址" }))).toBe(false);
@@ -825,7 +888,7 @@ describe("App", () => {
     await user.click(handle);
     expect(card.getAttribute("data-size")).toBe("collapsed");
     expect(handle.getAttribute("aria-expanded")).toBe("false");
-    expect(mapState.props?.fitPadding).toEqual({ top: 84, bottom: 228, left: 24, right: 24 });
+    expect(mapState.props?.fitPadding).toEqual({ top: 84, bottom: 232, left: 24, right: 24 });
 
     await user.click(handle);
     expect(card.getAttribute("data-size")).toBe("expanded");
@@ -836,7 +899,7 @@ describe("App", () => {
     expect(card.getAttribute("data-size")).toBe("half");
     expect(mapState.props?.fitPadding).toEqual({ top: 84, bottom: 392, left: 24, right: 24 });
 
-    const summary = screen.getByRole("button", { name: /台北101.*朋友A/ });
+    const summary = screen.getByRole("button", { name: /集合點 · 臺北市 信義區.*朋友A/ });
     const distanceRows = () =>
       screen.queryAllByRole("listitem").filter((item) => (item.textContent ?? "").includes("0.50 公里"));
     expect(summary.getAttribute("aria-expanded")).toBe("false");
@@ -859,7 +922,7 @@ describe("App", () => {
 
     const card = screen.getByRole("region", { name: "控制面板" });
     expect(within(card).queryByRole("button", { name: "找集合點" })).toBeNull();
-    expect(within(card).getByText("搜尋地點或在地圖上點一下，加入第一位朋友。")).toBeTruthy();
+    expect(within(card).getByText("點地圖或搜尋，加入第一位朋友。")).toBeTruthy();
     expect(within(card).getByRole("button", { name: "用我的位置" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "送出" })).toBeNull();
 
@@ -1088,15 +1151,15 @@ describe("App", () => {
     expect(screen.queryByRole("listbox", { name: "地點建議" })).toBeNull();
   });
 
-  it("explains the animation with a legend, textbook words, and pseudocode", async () => {
+  it("explains the animation with a plain legend, and keeps the textbook words and pseudocode in the details", async () => {
     const user = userEvent.setup();
     render(<App />);
     await finishMeeting(user);
 
     const legend = screen.getByRole("figure", { name: "動畫圖例" });
-    expect(legend.textContent).toContain("已確定（settled）");
-    expect(legend.textContent).toContain("待確認（frontier）");
-    expect(legend.textContent).toContain("尚未探索");
+    expect(legend.textContent).toContain("已經找到最短路");
+    expect(legend.textContent).toContain("正在往外探索的路口");
+    expect(legend.textContent).toContain("還沒走到");
     expect(legend.textContent).toContain("各自從自己的位置跑一次");
 
     await user.click(screen.getByText("演算法細節"));

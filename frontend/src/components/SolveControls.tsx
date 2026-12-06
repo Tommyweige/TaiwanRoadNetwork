@@ -1,10 +1,8 @@
+import { useId } from "react";
 import type { Objective } from "../types/api";
-import type { Speed } from "./format";
 import { SHOP_CATEGORIES, type ShopCategoryId } from "./shopCategories";
-import SpeedPicker from "./SpeedPicker";
 import { solveProgressPercent, type SolvePhase } from "./solveProgress";
-import { ObjectiveModeHelp } from "./ObjectiveModeHelp";
-import { OBJECTIVE_LABEL, TWO_FRIEND_OBJECTIVE_NOTE, showObjectivePicker } from "./objective";
+import { OBJECTIVE_HELP, OBJECTIVE_LABEL, TWO_FRIEND_OBJECTIVE_NOTE, showObjectivePicker } from "./objective";
 
 interface Props {
   categories: readonly ShopCategoryId[];
@@ -12,8 +10,6 @@ interface Props {
   friendCount: number;
   objective: Objective;
   onObjective: (o: Objective) => void;
-  speed: Speed;
-  onSpeed: (s: Speed) => void;
   canSolve: boolean;
   solving: boolean;
   onSolve: () => void;
@@ -24,8 +20,6 @@ interface Props {
   onCancelSolve?: () => void;
   onRetrySolve?: () => void;
   showRetry?: boolean;
-  /** When false, category chips render elsewhere (phone tab bar). */
-  showCategoryPicker?: boolean;
   /** When false, the wait status and the main button render elsewhere (phone sheet footer). */
   showAction?: boolean;
 }
@@ -40,7 +34,10 @@ const OBJECTIVES: { value: Objective; label: string }[] = [
 export function ShopCategories({
   categories,
   onToggleCategory,
-}: Pick<Props, "categories" | "onToggleCategory">) {
+}: {
+  categories: readonly ShopCategoryId[];
+  onToggleCategory: (id: ShopCategoryId) => void;
+}) {
   return (
     <div className="shop-categories" role="group" aria-label="想去的種類">
       {SHOP_CATEGORIES.map((cat) => {
@@ -62,35 +59,37 @@ export function ShopCategories({
 }
 
 export default function SolveControls(p: Props) {
+  const helpId = useId();
   return (
     <div className="controls">
-      {p.showCategoryPicker !== false && (
-        <>
-          <ShopCategories categories={p.categories} onToggleCategory={p.onToggleCategory} />
-          {p.categories.length === 0 && <p className="hint">選類別可以找附近的店</p>}
-        </>
-      )}
       {showObjectivePicker(p.friendCount) ? (
-        <div className="toggle objective-picker" role="radiogroup" aria-label="集合點目標">
-          {OBJECTIVES.map((o) => (
-            <div key={o.value} className="objective-option">
+        <div className="objective">
+          <div className="toggle objective-picker" role="radiogroup" aria-label="集合點目標">
+            {OBJECTIVES.map((o) => (
               <button
+                key={o.value}
                 type="button"
                 role="radio"
                 aria-checked={p.objective === o.value}
+                aria-describedby={helpId}
                 className={p.objective === o.value ? "on" : ""}
                 onClick={() => p.onObjective(o.value)}
               >
                 {o.label}
               </button>
-              <ObjectiveModeHelp objective={o.value} />
-            </div>
-          ))}
+            ))}
+          </div>
+          {/* What the chosen goal means, always visible: no popover to open or clip. */}
+          <p id={helpId} className="objective-callout">
+            {OBJECTIVE_HELP[p.objective]}
+          </p>
         </div>
       ) : (
         p.friendCount === 2 && <p className="hint">{TWO_FRIEND_OBJECTIVE_NOTE}</p>
       )}
-      <SpeedPicker speed={p.speed} onSpeed={p.onSpeed} />
+      {/* Chosen before solving: the search looks for these shops around the meeting point. */}
+      <ShopCategories categories={p.categories} onToggleCategory={p.onToggleCategory} />
+      {p.categories.length === 0 && <p className="hint">選類別可以找附近的店</p>}
       {p.showAction !== false && p.waitMessage && (
         <div className="solve-wait" role="status">
           <p className="hint">{p.waitMessage}</p>

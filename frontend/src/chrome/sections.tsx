@@ -1,14 +1,15 @@
 import { useEffect, useState } from "react";
-import { LocateFixed, Search, Users } from "lucide-react";
+import { LocateFixed, Search, TriangleAlert, Users } from "lucide-react";
 import FriendStats from "../components/FriendStats";
-import FriendList from "../components/FriendList";
+import FriendList, { RowWarning } from "../components/FriendList";
+import { friendPlaced } from "../components/friends";
 import RoomPanel from "../components/RoomPanel";
 import PlaybackControls from "../components/PlaybackControls";
 import Pseudocode from "../components/Pseudocode";
 import SearchLegend from "../components/SearchLegend";
 import { sameSearchNote } from "../components/teaching";
 import PlaceSearch from "../components/PlaceSearch";
-import { ROOM_EXPIRED_HEADLINE } from "../rooms/roomLink";
+import { ROOM_EXPIRED_DETAIL, ROOM_EXPIRED_HEADLINE } from "../rooms/roomLink";
 import ResultPanel, { MeetingDetails } from "../components/ResultPanel";
 import ShopList from "../components/ShopList";
 import SolveControls from "../components/SolveControls";
@@ -46,8 +47,12 @@ export function RoomExpiredCallout({ model }: { model: ChromeModel }) {
   return (
     <div className="room-expired-callout" role="alert">
       <p className="room-expired-callout__title">{ROOM_EXPIRED_HEADLINE}</p>
+      <p className="room-expired-callout__body">{ROOM_EXPIRED_DETAIL}</p>
       <button type="button" className="primary" onClick={model.room.onStartNewRoom}>
         開新房間
+      </button>
+      <button type="button" className="link" onClick={model.room.onGoHome}>
+        自己先用
       </button>
     </div>
   );
@@ -62,9 +67,27 @@ export function RoomReconnecting({ model }: { model: ChromeModel }) {
   );
 }
 
-/** The search field and what it reports back (off the island, moved to a road, reconnecting). */
-export function SearchBlock({ model }: { model: ChromeModel }) {
+/** What the search and placement report back: off the island, moved to a road, reconnecting. */
+export function StatusRail({ model, className = "status-rail" }: { model: ChromeModel; className?: string }) {
   const status = model.room.reconnectMessage || model.offIsland || model.searchNote;
+  return (
+    <div className={status ? className : `${className} is-empty`} aria-live="polite">
+      <RoomReconnecting model={model} />
+      {model.offIsland && (
+        <p className="warn" role="alert">
+          {OFF_ISLAND_MESSAGE}
+        </p>
+      )}
+      {model.searchNote && <p className="hint">{model.searchNote}</p>}
+    </div>
+  );
+}
+
+/**
+ * The search field. The desktop toolbar keeps its status line under the field; the phone
+ * capsule stays one row tall and shows the status as a floating toast below it instead.
+ */
+export function SearchBlock({ model, status = true }: { model: ChromeModel; status?: boolean }) {
   return (
     <div className="chrome-search">
       <Search className="chrome-search__glyph" size={20} strokeWidth={2} aria-hidden />
@@ -75,15 +98,7 @@ export function SearchBlock({ model }: { model: ChromeModel }) {
         onOffIsland={model.onOffIsland}
         getViewbox={model.getViewbox}
       />
-      <div className={status ? "status-rail" : "status-rail is-empty"} aria-live="polite">
-        <RoomReconnecting model={model} />
-        {model.offIsland && (
-          <p className="warn" role="alert">
-            {OFF_ISLAND_MESSAGE}
-          </p>
-        )}
-        {model.searchNote && <p className="hint">{model.searchNote}</p>}
-      </div>
+      {status && <StatusRail model={model} />}
     </div>
   );
 }
@@ -106,10 +121,35 @@ function nextStep(model: ChromeModel): string | null {
     return null;
   }
   if (model.friends.length === 0) {
-    return inRoom ? "等朋友加入，或在地圖上點一下放自己的位置。" : "搜尋地點或在地圖上點一下，加入第一位朋友。";
+    return inRoom ? "等朋友加入，或在地圖上點一下放自己的位置。" : "點地圖或搜尋，加入第一位朋友。";
   }
   if (model.friends.length === 1) return inRoom ? "等另一位朋友加入後就能找集合點。" : "再加一位朋友就能找集合點。";
   return null;
+}
+
+/** Collapsed-sheet status once the main button can run. */
+function readyLine(model: ChromeModel): string | null {
+  if (model.isFixed) return model.canFixed ? `${model.friends.length} 人出發 · 可以計算了` : null;
+  return model.canSolve ? `${model.friends.filter(friendPlaced).length} 位朋友 · 可以計算了` : null;
+}
+
+/**
+ * Why the main button is off: every point that cannot be used, in one sentence. On a phone it
+ * sits in the lead so the collapsed sheet shows it; the list rows only carry the highlight.
+ */
+function PlacementWarning({ model, text }: { model: ChromeModel; text: string }) {
+  const destination = model.isFixed && model.warnings[DESTINATION_ID] !== undefined;
+  return (
+    <div className="placement-warning" role="alert">
+      <TriangleAlert size={18} aria-hidden className="placement-warning__icon" />
+      <p>{text}</p>
+      {destination && (
+        <button type="button" className="link" onClick={model.onResetDestination}>
+          重新放目的地
+        </button>
+      )}
+    </div>
+  );
 }
 
 /** Default seat names the room hands out: 朋友A … 朋友J. */
@@ -206,13 +246,23 @@ export function SolveWait({ model }: { model: ChromeModel }) {
  * and the solve progress, so they stay visible when the sheet is short.
  */
 export function Lead({ model, phone }: { model: ChromeModel; phone: boolean }) {
-  const step = model.run ? null : nextStep(model);
+  // After a run too: a pin moved off the road is why 重新計算 is off.
+  const warning = phone ? model.summaryLine : null;
+  // A dead room link: its callout is the whole lead, not stacked on the home prompt.
+  const step = model.run || warning || model.room.roomExpired ? null : nextStep(model);
+  const ready = phone && !model.run && !warning && !step && !model.solving && !model.error && readyLine(model);
   const inRoom = model.room.selfId !== null;
   const emptyMeeting = !model.isFixed && model.friends.length === 0;
   const canUseLocation = emptyMeeting || (model.isFixed && model.destination !== null && model.friends.length === 0);
   return (
     <div className="sheet-lead">
       <RoomExpiredCallout model={model} />
+      {phone && model.room.code !== null && model.room.selfId !== null && (
+        <p className="room-badge">
+          <Users size={16} aria-hidden />
+          房間 {model.room.code} · {model.friends.length} 人
+        </p>
+      )}
       {!model.isFixed && <RenamePrompt model={model} />}
       {phone && model.error && (
         <p className="error" role="alert">
@@ -222,19 +272,21 @@ export function Lead({ model, phone }: { model: ChromeModel; phone: boolean }) {
       {phone && <SolveWait model={model} />}
       {/* The phone keeps 重新計算 here so it stays on screen when the sheet is short. */}
       {phone && <StaleBar model={model} />}
+      {warning && <PlacementWarning model={model} text={warning} />}
+      {ready && <p className="sheet-lead__text sheet-lead__ready">{ready}</p>}
       {step && !(phone && (model.error || model.waitMessage)) && (
         <>
           <p className="sheet-lead__text">{step}</p>
           {(canUseLocation || (emptyMeeting && !inRoom)) && (
             <div className="sheet-lead__actions">
               {canUseLocation && (
-                <button type="button" className="bordered" onClick={model.onUseMyLocation}>
+                <button type="button" className="link" onClick={model.onUseMyLocation}>
                   <LocateFixed size={18} aria-hidden />
                   用我的位置
                 </button>
               )}
               {emptyMeeting && !inRoom && (
-                <button type="button" className="bordered" onClick={model.onOpenRoomPanel}>
+                <button type="button" className="link" onClick={model.onOpenRoomPanel}>
                   <Users size={18} aria-hidden />
                   加入或開房間
                 </button>
@@ -249,18 +301,20 @@ export function Lead({ model, phone }: { model: ChromeModel; phone: boolean }) {
 
 /** The phone sheet's main button. Shown until a run exists; after that 重新計算 lives in the stale bar. */
 export function PrimaryAction({ model }: { model: ChromeModel }) {
-  if (model.run && !model.solving) return null;
+  // While solving, the lead's progress and 取消 are the only controls.
+  if (model.run || model.solving) return null;
   const ready = model.isFixed ? model.canFixed : model.canSolve;
-  if (!ready && !model.solving) return null;
+  // A placement warning keeps the button on screen but off, so the reason above it reads as the cause.
+  if (!ready && !model.placementBlocked) return null;
   return (
     <div className="sheet-action">
       <button
         type="button"
         className="primary"
-        disabled={model.solving}
+        disabled={!ready}
         onClick={() => (model.isFixed ? model.onFixedSolve() : model.onSolve())}
       >
-        {model.solving ? "計算中…" : model.isFixed ? "開始計算" : "找集合點"}
+        {model.isFixed ? "開始計算" : "找集合點"}
       </button>
     </div>
   );
@@ -339,6 +393,7 @@ export function PlaybackBlock({ model }: { model: ChromeModel }) {
         onSkipToEnd={model.onSkipToEnd}
         drawingRoutes={model.drawingRoutes}
       />
+      <SpeedPicker speed={model.speed} onSpeed={model.onSpeed} />
     </>
   );
 }
@@ -357,11 +412,7 @@ function UndoToast({ model }: { model: ChromeModel }) {
 
 function SummaryLine({ model }: { model: ChromeModel }) {
   if (!model.summaryLine) return null;
-  return (
-    <p className="warn" role="status">
-      {model.summaryLine}
-    </p>
-  );
+  return <PlacementWarning model={model} text={model.summaryLine} />;
 }
 
 function MeetingBody({ model, phone }: { model: ChromeModel; phone: boolean }) {
@@ -380,15 +431,13 @@ function MeetingBody({ model, phone }: { model: ChromeModel; phone: boolean }) {
         />
         {model.notice && <p className="warn">{model.notice}</p>}
       </section>
-      <SummaryLine model={model} />
+      {!phone && <SummaryLine model={model} />}
       <SolveControls
         categories={model.categories}
         onToggleCategory={model.onToggleCategory}
         friendCount={model.friends.length}
         objective={model.objective}
         onObjective={model.onObjective}
-        speed={model.speed}
-        onSpeed={model.onSpeed}
         canSolve={model.canSolve}
         solving={model.solving}
         onSolve={model.onSolve}
@@ -399,7 +448,6 @@ function MeetingBody({ model, phone }: { model: ChromeModel; phone: boolean }) {
         onCancelSolve={model.onCancelSolve ?? undefined}
         onRetrySolve={model.onRetrySolve ?? undefined}
         showRetry={model.showSolveRetry}
-        showCategoryPicker={model.shopCategoriesInPanel}
         showAction={!phone}
       />
     </>
@@ -419,10 +467,10 @@ function FixedBody({ model, phone }: { model: ChromeModel; phone: boolean }) {
             <li className={destWarning ? "has-warning" : undefined}>
               <span className="swatch" style={{ background: DESTINATION_COLOR }} aria-hidden />
               <span className="name">{destinationName(model.destination)}</span>
+              {destWarning && <RowWarning text={destWarning} />}
               <button type="button" className="link link--danger" onClick={model.onResetDestination}>
                 移除
               </button>
-              {destWarning && <p className="warn small">{destWarning}</p>}
             </li>
           </ul>
         )}
@@ -440,9 +488,8 @@ function FixedBody({ model, phone }: { model: ChromeModel; phone: boolean }) {
         />
         {model.notice && <p className="warn">{model.notice}</p>}
       </section>
-      <SummaryLine model={model} />
+      {!phone && <SummaryLine model={model} />}
       <div className="controls">
-        <SpeedPicker speed={model.speed} onSpeed={model.onSpeed} />
         {!phone && <SolveWait model={model} />}
         {!phone && (
           <button type="button" className="primary" disabled={!model.canFixed || model.solving} onClick={model.onFixedSolve}>

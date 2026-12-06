@@ -3,6 +3,8 @@ import type { FitPadding } from "../map/MapView";
 
 /** Search capsule clearance (8px inset + 56px capsule + a gap). */
 const PHONE_TOP_PX = 84;
+/** The 到指定地點 capsule has a second row (放到 目的地 ⇆) under the field. */
+const PHONE_TOP_TWO_ROW_PX = 134;
 const DESKTOP_TOP_PX = 140;
 const DESKTOP_BOTTOM_PX = 60;
 const DESKTOP_SIDE_PX = 60;
@@ -11,8 +13,8 @@ const DESKTOP_INSPECTOR_PX = 360;
 const PHONE_SHEET_INSET_PX = 8;
 /** So a fitted point does not sit flush on the card. */
 const PHONE_FIT_GAP_PX = 16;
-/** Collapsed sheet: grabber, mode switch, one or two lines and the main button. */
-const PHONE_CARD_COLLAPSED_PX = 204;
+/** Collapsed sheet: grabber, mode switch, one status line and the main button (measured at 390px). */
+const PHONE_CARD_COLLAPSED_PX = 208;
 /** Resting height after a result. Matches chrome.css. */
 const PHONE_HALF_RATIO = 0.46;
 /** Tall detent. A band of map stays between the search capsule and the sheet. Matches chrome.css. */
@@ -43,6 +45,7 @@ export function fitPadding(
   sheet: SheetSize,
   viewportHeight: number,
   inspectorOpen = true,
+  twoRowCapsule = false,
 ): FitPadding {
   if (!isPhone) {
     return {
@@ -53,7 +56,7 @@ export function fitPadding(
     };
   }
   return {
-    top: PHONE_TOP_PX,
+    top: twoRowCapsule ? PHONE_TOP_TWO_ROW_PX : PHONE_TOP_PX,
     bottom: phoneCardHeight(sheet, viewportHeight) + PHONE_SHEET_INSET_PX + PHONE_FIT_GAP_PX,
     left: 24,
     right: 24,

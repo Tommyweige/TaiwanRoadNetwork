@@ -176,12 +176,12 @@ describe("meetingTitle", () => {
     expect(meetingTitle(r)).toBe("紅鍋");
   });
 
-  it("prefers the first nearby place name", () => {
-    expect(meetingTitle(result({ nearby_places: [place] }))).toBe("大安森林公園");
+  it("never names the meeting point after a nearby place", () => {
+    expect(meetingTitle(result({ nearby_places: [place] }))).toBe("臺北市 大安區");
   });
 
   it("falls back to county + district", () => {
-    expect(meetingTitle(result())).toBe("臺北市大安區");
+    expect(meetingTitle(result())).toBe("臺北市 大安區");
   });
 
   it("uses county alone when district is missing", () => {

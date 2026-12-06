@@ -1,3 +1,4 @@
+import { TriangleAlert } from "lucide-react";
 import type { Friend } from "./friends";
 
 interface Props {
@@ -8,10 +9,19 @@ interface Props {
   emptyHint?: string;
   /** aria-label of each name input. */
   nameLabel?: string;
-  /** Warning text keyed by friend id. */
+  /** Warning text keyed by friend id. The row is flagged; the sentence itself is shown once, above. */
   warnings?: Record<string, string>;
   /** In a shared room, only this friend can be renamed, and no row has 移除. */
   ownFriendId?: string | null;
+}
+
+/** A row's warning mark. The text is for screen readers and the hover tip. */
+export function RowWarning({ text }: { text: string }) {
+  return (
+    <span className="row-warning" role="img" aria-label={text} title={text}>
+      <TriangleAlert size={18} aria-hidden />
+    </span>
+  );
 }
 
 const DEFAULT_EMPTY_HINT = "在地圖上點一下，放第一位朋友。至少要 2 位才能找集合點。";
@@ -42,6 +52,7 @@ export default function FriendList({
             ) : (
               <span className="name">{f.name.trim() || "朋友"}</span>
             )}
+            {warning && <RowWarning text={warning} />}
             {shared && mine && <span className="you-tag">你</span>}
             {!shared && (
               <button
@@ -53,7 +64,6 @@ export default function FriendList({
                 移除
               </button>
             )}
-            {warning && <p className="warn small">{warning}</p>}
           </li>
         );
       })}

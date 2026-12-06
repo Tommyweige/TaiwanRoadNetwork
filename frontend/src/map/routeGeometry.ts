@@ -1,5 +1,5 @@
 /** Pure helpers for the route draw-on animation and its labels. */
-import { formatKm } from "../components/format";
+import { formatKm, formatLocation } from "../components/format";
 import type { SolveOk } from "../types/api";
 
 export type LonLat = [number, number];
@@ -92,14 +92,15 @@ export function routeLabels(result: SolveOk, reveal: number): RouteLabel[] {
   });
 }
 
-/** Meeting pin title: the chosen shop, else the nearest place name, else county + district, else 集合點. */
+/**
+ * Meeting pin title: the chosen shop, else county + district, else 集合點. A nearby place is not
+ * the meeting point, so it never names it; the result card's heading uses the same words.
+ */
 export function meetingTitle(result: SolveOk): string {
   const shop = result.meeting.name?.trim();
   if (shop) return shop;
-  const place = result.nearby_places[0];
-  if (place?.name) return place.name;
-  const location = `${result.meeting.county ?? ""}${result.meeting.district ?? ""}`;
-  return location !== "" ? location : "集合點";
+  const { county, district } = result.meeting;
+  return county ? formatLocation(county, district) : "集合點";
 }
 
 /** [minLon, minLat, maxLon, maxLat] around every friend's full route and the meeting point. */

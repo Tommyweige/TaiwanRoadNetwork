@@ -16,6 +16,7 @@ export function resultSummary(input: {
   destinationName: string;
 }): ResultSummaryLine {
   if (!input.result) return { title: "結果", who: "", time: "" };
-  const title = input.kind === "fixed" ? input.destinationName : meetingTitle(input.result);
+  // Same words as the card's heading (集合點：…), so the summary and the open card agree.
+  const title = input.kind === "fixed" ? `到 ${input.destinationName}` : `集合點 · ${meetingTitle(input.result)}`;
   return { title, who: allDriveTimesSummary(input.result), time: "" };
 }

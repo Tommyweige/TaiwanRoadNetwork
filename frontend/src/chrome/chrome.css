@@ -458,14 +458,23 @@
   background: var(--sheet-bg-solid);
 }
 
+/* Content fades out at the bottom edge instead of being sliced, with or without a main button
+   below it. The padding is longer than the fade, so the last line rests fully visible. */
 .chrome-card .chrome-scroll {
-  padding: 0 16px 12px;
+  padding: 0 16px 24px;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent 100%);
 }
 
 .chrome-card .chrome-scroll:has(+ .sheet-action) {
-  padding-bottom: 24px;
-  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent 100%);
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent 100%);
+  padding-bottom: 28px;
+}
+
+/* Collapsed sheet content fits; nothing to fade. */
+.chrome-card[data-size="collapsed"] .chrome-scroll {
+  padding-bottom: 12px;
+  -webkit-mask-image: none;
+  mask-image: none;
 }
 
 .chrome-grabber {
@@ -475,23 +484,15 @@
   align-items: center;
   justify-content: center;
   width: 100%;
-  height: 28px;
-  min-height: 28px;
-  padding: 0;
+  /* The visible handle is small; the button itself is the 44px hit area across the top edge. */
+  height: 44px;
+  min-height: 44px;
+  margin-bottom: -8px;
+  padding: 0 0 8px;
   border-radius: 0;
   background: transparent;
   cursor: grab;
   touch-action: none;
-}
-
-/* The visible handle is small; the 44px hit area spans across the top edge. */
-.chrome-grabber::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 0;
-  height: 44px;
 }
 
 .chrome-grabber:active {
@@ -503,7 +504,13 @@
   width: 36px;
   height: 5px;
   border-radius: 3px;
-  background: var(--line);
+  background: light-dark(rgba(60, 60, 67, 0.3), rgba(235, 235, 245, 0.3));
+}
+
+/* The segmented control sits above the grabber's bottom overlap, so its taps stay its own. */
+.sheet-header {
+  position: relative;
+  z-index: 1;
 }
 
 .sheet-header {
@@ -525,17 +532,73 @@
   color: var(--muted);
   font-size: 1.0625rem;
   line-height: 1.375rem;
+  text-wrap: pretty;
 }
 
+.sheet-lead__ready {
+  font-size: 0.9375rem;
+  line-height: 1.25rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Why the main button is off. Inline, tinted, with the one action that fixes it. */
+.placement-warning {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+.placement-warning p {
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+  font-size: 1rem;
+  line-height: 1.375rem;
+  font-weight: 500;
+  text-wrap: pretty;
+}
+
+.placement-warning__icon {
+  flex: none;
+  align-self: flex-start;
+  margin-top: 2px;
+}
+
+.placement-warning button.link {
+  flex: 1 0 100%;
+  min-height: var(--tap);
+  margin: 0 -8px -6px;
+  padding: 0 8px;
+  font-size: 1rem;
+  font-weight: 600;
+  text-align: left;
+}
+
+.sheet-body > .placement-warning {
+  margin-top: 4px;
+}
+
+/* Quiet secondary actions: the main button stays the only filled one. */
 .sheet-lead__actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 4px;
+  gap: 4px 16px;
+  margin: -6px -8px 4px;
 }
 
-.sheet-lead__actions button {
-  flex: 1 1 auto;
+.sheet-lead__actions button.link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--tap);
+  font-size: 1.0625rem;
+  font-weight: 500;
 }
 
 .sheet-lead .error {
@@ -550,7 +613,7 @@
 .sheet-action .primary {
   width: 100%;
   min-height: 50px;
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   font-size: 1.0625rem;
 }
 
@@ -656,6 +719,14 @@
   min-height: 44px;
 }
 
+.row-warning {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  color: var(--warn);
+}
+
 .friend-list input {
   background: var(--grouped);
 }
@@ -719,200 +790,73 @@
   overflow-wrap: anywhere;
 }
 
-.objective-picker button {
+.room-expired-callout {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  text-align: left;
-}
-
-.objective-picker__label {
-  font-size: 1rem;
-  font-weight: 600;
-}
-
-.objective-picker__subtitle {
-  font-size: 1rem;
-  font-weight: 400;
-  opacity: 0.85;
-}
-
-@media (max-width: 767px) {
-  .objective-picker__subtitle {
-    display: none;
-  }
-}
-
-.room-expired-callout {
+  align-items: stretch;
   margin: 0 0 12px;
-  padding: 16px;
-  border-radius: 12px;
-  background: var(--warn-bg);
+  padding: 16px 16px 8px;
+  border-radius: var(--radius-md);
+  background: var(--grouped);
 }
 
 .room-expired-callout__title {
-  margin: 0 0 12px;
-  font-size: 1.125rem;
+  margin: 0 0 4px;
+  font-size: 1.0625rem;
   font-weight: 600;
-  line-height: 1.4;
+  line-height: 1.5rem;
+}
+
+.room-expired-callout__body {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 0.9375rem;
+  line-height: 1.25rem;
+  text-wrap: pretty;
 }
 
 .room-expired-callout .primary {
   width: 100%;
+  min-height: 50px;
+  border-radius: var(--radius-md);
   font-size: 1.0625rem;
-  padding: 12px 16px;
 }
 
-.objective-option {
-  position: relative;
-  flex: 1 1 0;
+.room-expired-callout button.link {
+  align-self: center;
+  min-height: var(--tap);
+  margin-top: 4px;
+  font-size: 1.0625rem;
 }
 
-.objective-option > button[role="radio"] {
-  width: 100%;
-}
-
-.objective-help {
-  position: absolute;
-  top: 0;
-  right: 0;
-}
-
-.objective-help__trigger {
+/* You are in a room: always visible, even on the collapsed sheet. */
+.room-badge {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  border: none;
-  background: transparent;
+  gap: 6px;
+  margin: 0 0 10px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--tint-soft);
+  color: var(--tint-text);
+  font-size: 0.9375rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.objective {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.objective-callout {
+  margin: 0 4px;
   color: var(--muted);
-  cursor: pointer;
-  line-height: 1;
-  min-width: 44px;
-  min-height: 44px;
-  padding: 0;
-}
-
-.objective-help__popover {
-  display: none;
-  position: absolute;
-  z-index: 5;
-  left: 0;
-  right: 0;
-  top: calc(100% + 6px);
-  padding: 10px;
-  border-radius: 12px;
-  background: var(--popover-bg);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  box-shadow: inset 0 0 0 0.5px var(--glass-rim), var(--glass-shadow);
-  text-align: left;
-}
-
-.objective-help--open .objective-help__popover,
-.objective-picker button:hover .objective-help__popover,
-.objective-picker button:focus-within .objective-help__popover {
-  display: block;
-}
-
-.objective-help__text {
-  margin: 0 0 8px;
-  font-size: 1rem;
-  line-height: 1.4;
-  color: var(--text);
-}
-
-.objective-diagram {
-  display: block;
-  margin: 0 auto;
-  color: var(--accent);
-}
-
-.objective-diagram__friend {
-  fill: currentColor;
-  opacity: 0.85;
-}
-
-.objective-diagram__friend--c {
-  opacity: 0.55;
-}
-
-.objective-diagram__friend--far {
-  opacity: 1;
-}
-
-.objective-diagram__line {
-  stroke: currentColor;
-  stroke-width: 2;
-  opacity: 0.45;
-}
-
-.objective-diagram__pin {
-  color: light-dark(#ff8d28, #ff9f1c);
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .objective-diagram__pin--sum {
-    animation: objective-pin-sum 1.8s ease-in-out infinite;
-  }
-
-  .objective-diagram__pin--fair {
-    animation: objective-pin-fair 1.8s ease-in-out infinite;
-  }
-
-  .objective-diagram__line--fair {
-    animation: objective-line-fair 1.8s ease-in-out infinite;
-  }
-}
-
-.objective-diagram__pin--sum-end {
-  transform: translateX(18px);
-  transform-box: fill-box;
-  transform-origin: center;
-}
-
-.objective-diagram__pin--fair-end {
-  transform: translateX(10px);
-  transform-box: fill-box;
-  transform-origin: center;
-}
-
-.objective-diagram__line--fair-end {
-  stroke-dasharray: 18 80;
-  stroke-dashoffset: 24;
-}
-
-@keyframes objective-pin-sum {
-  0%,
-  100% {
-    transform: translateX(0);
-  }
-  50% {
-    transform: translateX(18px);
-  }
-}
-
-@keyframes objective-pin-fair {
-  0%,
-  100% {
-    transform: translateX(0);
-  }
-  55% {
-    transform: translateX(10px);
-  }
-}
-
-@keyframes objective-line-fair {
-  0%,
-  35% {
-    stroke-dasharray: 52 0;
-    stroke-dashoffset: 0;
-  }
-  70%,
-  100% {
-    stroke-dasharray: 18 80;
-    stroke-dashoffset: 24;
-  }
+  font-size: 0.9375rem;
+  line-height: 1.25rem;
+  text-wrap: pretty;
 }
 
 .room-reconnecting {
@@ -949,4 +893,158 @@
 
 .rename-prompt__row button {
   flex: 0 0 auto;
+}
+
+/* Category chips scroll sideways; the last one fades out instead of being cut at the edge. */
+.chrome-card .shop-categories {
+  margin-right: -16px;
+  padding-right: 32px;
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent 100%);
+}
+
+.chrome-card .shop-categories::-webkit-scrollbar {
+  display: none;
+}
+
+/* 導航 · 分享 under the result summary. Plain tinted text: the card itself stays the main thing. */
+.chrome-result__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 16px;
+  margin: 4px 6px 0;
+}
+
+.chrome-result__actions .link-button,
+.chrome-result__actions button.link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--tap);
+  padding: 0 8px;
+  margin: 0 -8px;
+  color: var(--tint-text);
+  font-size: 1rem;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.chrome-result__copied {
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+
+/* ---------- Phone: status toast ---------- */
+
+/* Placement and connection notes float under the capsule, so the capsule keeps its height and
+   pins under it are not covered. Placement notes clear themselves after a few seconds (App). */
+.chrome-capsule .status-toast {
+  position: absolute;
+  z-index: 0;
+  top: calc(100% + 8px);
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 14px;
+  border-radius: 20px;
+  background: var(--popover-bg);
+  box-shadow: inset 0 0 0 0.5px var(--glass-rim), var(--glass-shadow);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  font-size: 1rem;
+  line-height: 1.375rem;
+}
+
+.chrome-capsule .status-toast.is-empty {
+  display: none;
+}
+
+.chrome-capsule .status-toast p {
+  margin: 0;
+  text-wrap: pretty;
+}
+
+.chrome-capsule .status-toast .hint {
+  color: var(--text);
+}
+
+.chrome-capsule .status-toast .room-reconnecting {
+  margin: 0;
+  padding: 0;
+  background: none;
+}
+
+/* Suggestions span the whole capsule, under the … button too (4px gap + 44px button). */
+.chrome-capsule .chrome-search .search-results {
+  right: -48px;
+}
+
+/* 放到 目的地 ⇆: plain tinted text in the glass, not a pill inside a pill. */
+.chrome-capsule .search-target-line .search-target {
+  padding: 0 6px;
+  background: transparent;
+}
+
+/* ---------- Inset-grouped lists in the sheet and inspector ---------- */
+
+.chrome-card .friend-list,
+.chrome-inspector .friend-list {
+  padding: 0 4px 0 14px;
+  border-radius: var(--radius-md);
+  background: var(--grouped);
+}
+
+.chrome-card .friend-list li,
+.chrome-inspector .friend-list li {
+  position: relative;
+  gap: 10px;
+  min-height: 48px;
+  margin: 0;
+}
+
+/* Hairline divider, inset to the text like iOS lists. */
+.chrome-card .friend-list li + li::before,
+.chrome-inspector .friend-list li + li::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 22px;
+  right: 0;
+  border-top: 0.5px solid var(--line);
+}
+
+/* Names read as text at rest; the field shows only while editing. */
+.chrome-card .friend-list input,
+.chrome-inspector .friend-list input {
+  min-height: 40px;
+  padding: 0 8px;
+  margin-left: -8px;
+  border-radius: 8px;
+  background: transparent;
+}
+
+.chrome-card .friend-list input:focus,
+.chrome-inspector .friend-list input:focus {
+  background: var(--field);
+}
+
+.hint,
+.muted,
+.result-card h2 {
+  text-wrap: pretty;
+}
+
+.result-card h2 {
+  font-size: 1.375rem;
+  line-height: 1.75rem;
+  font-weight: 700;
+}
+
+.result-card .ranked li,
+.chrome-summary__who {
+  font-variant-numeric: tabular-nums;
 }
