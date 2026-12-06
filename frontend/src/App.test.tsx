@@ -1123,7 +1123,7 @@ describe("App", () => {
     expect(screen.queryByRole("listbox", { name: "地點建議" })).toBeNull();
   });
 
-  it("explains the animation with a legend, textbook words, and pseudocode", async () => {
+  it("explains the animation with a plain legend, and keeps the textbook words and pseudocode in the details", async () => {
     const user = userEvent.setup();
     render(<App />);
     await finishMeeting(user);
@@ -1131,7 +1131,7 @@ describe("App", () => {
     const legend = screen.getByRole("figure", { name: "動畫圖例" });
     expect(legend.textContent).toContain("已經找到最短路");
     expect(legend.textContent).toContain("正在往外探索的路口");
-    expect(legend.textContent).toContain("尚未探索");
+    expect(legend.textContent).toContain("還沒走到");
     expect(legend.textContent).toContain("各自從自己的位置跑一次");
 
     await user.click(screen.getByText("演算法細節"));
