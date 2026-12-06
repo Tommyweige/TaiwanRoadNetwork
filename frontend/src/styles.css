@@ -852,13 +852,6 @@ button.outline.solve-cancel {
   background: light-dark(#ffcc00, #ffd60a);
   color: #000000;
 }
-.friend-list li.has-warning {
-  flex-wrap: wrap;
-}
-.friend-list li.has-warning .warn.small {
-  flex-basis: 100%;
-  margin: 2px 0 0;
-}
 .algo-details summary {
   cursor: pointer;
   padding: 6px 0;

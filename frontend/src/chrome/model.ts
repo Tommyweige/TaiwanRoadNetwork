@@ -46,7 +46,10 @@ export interface ChromeModel {
   warnings: Record<string, string>;
   notice: string | null;
   undo: { name: string; onUndo: () => void } | null;
+  /** One sentence for every point that cannot be used; null when all are fine. */
   summaryLine: string | null;
+  /** A solve request exists but a placement warning blocks it. */
+  placementBlocked: boolean;
   error: string | null;
   destination: Destination;
   onResetDestination: () => void;
@@ -67,7 +70,6 @@ export interface ChromeModel {
   onCancelSolve: (() => void) | null;
   onRetrySolve: (() => void) | null;
   showSolveRetry: boolean;
-  shopCategoriesInPanel: boolean;
   summary: string;
   sheetSize: SheetSize;
   onSheet: (action: SheetAction) => void;

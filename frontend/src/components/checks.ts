@@ -15,10 +15,11 @@ export type Checks = Record<string, PointCheck>;
 
 const DIFFERENT_ISLAND = "和其他人不在同一塊路網，車子到不了";
 
-export function offRoadWarning(name: string, self: boolean): string {
-  const trimmed = name.trim() || (self ? "你" : "這位");
+/** A place (the destination) is not asked to move itself; a person's pin is moved by whoever is placing. */
+export function offRoadWarning(name: string, self: boolean, isDestination = false): string {
+  if (isDestination) return "目的地附近沒有可開車的路，請換個位置";
   if (self) return "你的位置不在路邊，請重新放一次";
-  return `${trimmed}的位置不在路邊，請他重新放一次`;
+  return `${name.trim() || "這位"}的位置不在路邊，請重新放置`;
 }
 
 /** Points of a tab to send to /api/snap/check, in display order. Friend ids. */
@@ -107,7 +108,8 @@ export function pointWarnings(
     const { ok, island } = check.result;
     if (!ok) {
       const label = names[point.id] ?? point.id;
-      warnings[point.id] = offRoadWarning(label, selfId !== null && selfId !== undefined && point.id === selfId);
+      const self = selfId !== null && selfId !== undefined && point.id === selfId;
+      warnings[point.id] = offRoadWarning(label, self, point.id === DESTINATION_ID);
       continue;
     }
     if (comparedTo !== null && island !== null && island !== comparedTo) {
@@ -159,17 +161,4 @@ export function invalidPlacementIds(
   return friends
     .filter((friend) => friendPlaced(friend) && !excluded.has(friend.id) && warnings[friend.id] !== undefined)
     .map((friend) => friend.id);
-}
-
-/** True when every listed point has a current check and at least one is off the road network. */
-export function allPointsOffRoad(points: SnapCheckPoint[], checks: Checks): boolean {
-  if (points.length === 0) return false;
-  let checked = 0;
-  for (const point of points) {
-    const check = currentCheck(point, checks);
-    if (check === null) return false;
-    checked += 1;
-    if (check.result.ok) return false;
-  }
-  return checked === points.length;
 }

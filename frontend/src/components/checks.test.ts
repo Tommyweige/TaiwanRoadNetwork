@@ -5,7 +5,6 @@ import type { Friend } from "./friends";
 import type { SnapCheckPoint, SnapCheckResult } from "../types/api";
 import {
   SEARCH_SNAP_MAX_M,
-  allPointsOffRoad,
   fixedCheckPoints,
   meetingCheckPoints,
   pointWarnings,
@@ -14,7 +13,7 @@ import {
   warningSummary,
 } from "./checks";
 
-const OFF_A = "a的位置不在路邊，請他重新放一次";
+const OFF_A = "a的位置不在路邊，請重新放置";
 const OFF_SELF = "你的位置不在路邊，請重新放一次";
 const ISLAND = "和其他人不在同一塊路網，車子到不了";
 
@@ -106,6 +105,16 @@ describe("pointWarnings", () => {
       a: checked(121.5, 25, snap("a", { ok: false, snap_distance_m: null, snapped_lng: null, snapped_lat: null, island: null })),
     };
     expect(pointWarnings([here], checks, undefined, { a: "a" })).toEqual({ a: OFF_A });
+  });
+
+  it("words an off-road destination as a place, not a person", () => {
+    const dest = point(DESTINATION_ID, 121, 23.4);
+    const checks = {
+      [DESTINATION_ID]: checked(121, 23.4, snap(DESTINATION_ID, { ok: false, snap_distance_m: null, snapped_lng: null, snapped_lat: null, island: null })),
+    };
+    expect(pointWarnings([dest], checks, DESTINATION_ID, { [DESTINATION_ID]: "玉山主峰南峰岔路口" })).toEqual({
+      [DESTINATION_ID]: "目的地附近沒有可開車的路，請換個位置",
+    });
   });
 
   it("warns the minority island in a meeting, using the earliest island when the counts tie", () => {
@@ -202,28 +211,6 @@ describe("searchPlacement", () => {
         snap("s", { ok: false, snap_distance_m: null, snapped_lng: null, snapped_lat: null, island: null }),
       ),
     ).toEqual({ lng: 121.5, lat: 25, message: null });
-  });
-});
-
-describe("allPointsOffRoad", () => {
-  it("is true only when every point is checked and none are on the road", () => {
-    const points = [
-      { id: "a", lng: 1, lat: 2 },
-      { id: "b", lng: 3, lat: 4 },
-    ];
-    expect(allPointsOffRoad(points, {})).toBe(false);
-    expect(
-      allPointsOffRoad(points, {
-        a: { lng: 1, lat: 2, result: snap("a", { ok: false, snap_distance_m: 50, snapped_lng: null, snapped_lat: null, island: 1 }) },
-        b: { lng: 3, lat: 4, result: snap("b", { ok: false, snap_distance_m: 50, snapped_lng: null, snapped_lat: null, island: 1 }) },
-      }),
-    ).toBe(true);
-    expect(
-      allPointsOffRoad(points, {
-        a: { lng: 1, lat: 2, result: snap("a", { ok: true, snap_distance_m: 1, snapped_lng: 1, snapped_lat: 2, island: 1 }) },
-        b: { lng: 3, lat: 4, result: snap("b", { ok: false, snap_distance_m: 50, snapped_lng: null, snapped_lat: null, island: 1 }) },
-      }),
-    ).toBe(false);
   });
 });
 

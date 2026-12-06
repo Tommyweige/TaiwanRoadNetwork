@@ -6,7 +6,6 @@ import { ApiError, runErrorMessage, solveFailureMessage } from "./api/errors";
 import {
   fixedCheckPoints,
   meetingCheckPoints,
-  allPointsOffRoad,
   pointWarnings,
   toChecks,
   warningSummary,
@@ -632,7 +631,8 @@ export default function App() {
   };
 
   const tooFew = friends.length < 2;
-  const placementBlocked = allPointsOffRoad(checkPoints, active.checks);
+  // The server refuses a solve when any point cannot snap or is on another island, so any warning blocks it.
+  const placementBlocked = Object.keys(warnings).length > 0;
   const isFixed = mode === "fixed";
 
   const [shopPick, setShopPick] = useState<{ runId: string; placeId: string } | null>(null);
@@ -747,6 +747,7 @@ export default function App() {
         ? { name: lastRemoved.friend.name || "這位", onUndo: () => dispatch({ type: "undoRemove", tab: mode }) }
         : null,
     summaryLine,
+    placementBlocked: placementBlocked && (isFixed ? toFixedSolveRequest(friends, destination) !== null : !tooFew),
     error,
     destination,
     onResetDestination,
@@ -778,7 +779,6 @@ export default function App() {
     onCancelSolve: solving ? onCancelSolve : null,
     onRetrySolve: showSolveRetry ? onRetrySolve : null,
     showSolveRetry,
-    shopCategoriesInPanel: true,
     summary,
     sheetSize,
     onSheet: dispatchSheet,

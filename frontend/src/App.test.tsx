@@ -573,7 +573,7 @@ describe("App", () => {
   });
 
   it("shows a placement warning on the destination row", async () => {
-    const warning = "目的地的位置不在路邊，請他重新放一次";
+    const warning = "目的地附近沒有可開車的路，請換個位置";
     fakeApi.snapCheck.mockImplementation((points: SnapCheckPoint[]) =>
       Promise.resolve(
         points.map((point) =>
@@ -603,11 +603,44 @@ describe("App", () => {
     await user.click(screen.getByRole("tab", { name: "到指定地點" }));
     await clickMap(user, 121.56, 25.05);
 
-    await waitFor(() => expect(screen.getAllByText(warning).length).toBeGreaterThan(0), { timeout: 3000 });
+    await waitFor(() => expect(screen.getAllByText(warning)).toHaveLength(1), { timeout: 3000 });
     const row = screen.getByText("目的地").closest("li");
     expect(row?.classList.contains("has-warning")).toBe(true);
-    expect(row?.textContent ?? "").toContain(warning);
+    // The row is flagged; the sentence itself is shown once, next to the button.
+    expect(row?.textContent ?? "").not.toContain(warning);
+    expect(within(row as HTMLElement).getByRole("img", { name: warning })).toBeTruthy();
     expect(mapState.props?.markerWarnings?.[DESTINATION_ID]).toBe(warning);
+  });
+
+  it("on a phone, an off-road destination shows its warning once in the collapsed sheet and turns 開始計算 off", async () => {
+    phone = true;
+    const warning = "目的地附近沒有可開車的路，請換個位置";
+    fakeApi.snapCheck.mockImplementation((points: SnapCheckPoint[]) =>
+      Promise.resolve(
+        points.map((point) => ({
+          id: point.id,
+          ok: point.id !== DESTINATION_ID,
+          snap_distance_m: point.id === DESTINATION_ID ? null : 0,
+          snapped_lng: point.id === DESTINATION_ID ? null : point.lng,
+          snapped_lat: point.id === DESTINATION_ID ? null : point.lat,
+          island: point.id === DESTINATION_ID ? null : 0,
+        })),
+      ),
+    );
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByRole("tab", { name: "到指定地點" }));
+    await clickMap(user, 121.56, 25.05);
+    await clickMap(user, 121.52, 25.04);
+
+    const card = screen.getByRole("region", { name: "控制面板" });
+    await waitFor(() => expect(within(card).getAllByText(warning)).toHaveLength(1), { timeout: 3000 });
+    expect(card.getAttribute("data-size")).toBe("collapsed");
+    expect((within(card).getByRole("button", { name: "開始計算" }) as HTMLButtonElement).disabled).toBe(true);
+
+    await user.click(within(card).getByRole("button", { name: "重新放目的地" }));
+    expect(within(card).queryByText(warning)).toBeNull();
+    expect(within(card).getByText("搜尋或在地圖上點一下，先放目的地。")).toBeTruthy();
   });
 
   it("does not show the page title or subtitle on desktop", () => {
@@ -801,7 +834,9 @@ describe("App", () => {
     expect(card.getAttribute("data-size")).toBe("collapsed");
     expect(within(card).getByRole("heading", { name: /^朋友（/ })).toBeTruthy();
     expect(within(card).getByRole("radiogroup", { name: "集合點目標" })).toBeTruthy();
-    expect(within(card).getByRole("radiogroup", { name: "動畫速度" })).toBeTruthy();
+    // Animation speed belongs to playback: it is not part of the setup.
+    expect(within(card).queryByRole("radiogroup", { name: "動畫速度" })).toBeNull();
+    expect(within(card).getByText("3 位朋友 · 可以計算了")).toBeTruthy();
     expect(within(card).getByRole("button", { name: "找集合點" })).toBeTruthy();
     expect(within(card).getByRole("button", { name: "一起看地圖" })).toBeTruthy();
     expect(card.contains(screen.getByRole("searchbox", { name: "搜尋地點或地址" }))).toBe(false);
