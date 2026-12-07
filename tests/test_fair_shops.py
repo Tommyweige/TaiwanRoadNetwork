@@ -157,3 +157,27 @@ def test_snap_uses_the_nearest_node_and_drops_a_far_shop():
     assert snapped["node_id"].tolist() == [7, -1]
     assert "node_id" not in places.columns
     assert SNAP_MAX_M == 800
+
+
+def test_rank_balances_multi_category_selection_and_filters_generic_names():
+    rows = [_shop(f"h{i}", f"鍋物{i}", "hotpot,restaurant", i) for i in range(1, 13)]
+    rows.append(_shop("y1", "燒肉王", "yakiniku,restaurant", 20))
+    rows.append(_shop("bad1", "上海", "restaurant", 1))
+    rows.append(_shop("bad2", "餐廳", "restaurant", 1))
+    dists = {
+        "A": {**{i: float(i * 10) for i in range(1, 13)}, 20: 150.0},
+        "B": {**{i: float(i * 10) for i in range(1, 13)}, 20: 150.0},
+    }
+
+    ranked = rank_shops(_frame(rows), dists, ["hotpot", "yakiniku"], "minimax")
+    names = [row["name"] for row in ranked]
+    assert len(ranked) == 10
+    assert names[0] == "鍋物1"
+    assert "燒肉王" in names
+    assert "上海" not in names
+    assert "餐廳" not in names
+
+    rest_ranked = rank_shops(_frame(rows), dists, ["restaurant"], "min_sum")
+    rest_names = [row["name"] for row in rest_ranked]
+    assert "上海" not in rest_names
+    assert "餐廳" not in rest_names

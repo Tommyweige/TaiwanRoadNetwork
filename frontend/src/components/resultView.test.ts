@@ -46,10 +46,11 @@ describe("driveTimeText", () => {
     expect(driveTimeText(300)).toBe("不到 1 分鐘");
   });
 
-  it("states minutes up to 90, then hours, omitting a zero remainder", () => {
+  it("states minutes under 60, then hours, omitting a zero remainder", () => {
     expect(driveTimeText(20_000)).toBe("約 30 分鐘");
-    expect(driveTimeText(40_000)).toBe("約 60 分鐘");
-    expect(driveTimeText(60_000)).toBe("約 90 分鐘");
+    expect(driveTimeText(40_000)).toBe("約 1 小時");
+    expect(driveTimeText(46_000)).toBe("約 1 小時 9 分鐘");
+    expect(driveTimeText(60_000)).toBe("約 1 小時 30 分鐘");
     expect(driveTimeText(80_000)).toBe("約 2 小時");
     expect(driveTimeText(100_000)).toBe("約 2 小時 30 分鐘");
   });
@@ -213,7 +214,7 @@ describe("allDriveTimesSummary", () => {
       friend({ friend_id: "a", name: "A", color: "#0", distance_m: 20_000, snap_distance_m: 0 }),
       friend({ friend_id: "b", name: "B", color: "#1", distance_m: 40_000, snap_distance_m: 0 }),
     ]);
-    expect(allDriveTimesSummary(result)).toBe("A 約 30 分鐘、B 約 60 分鐘");
+    expect(allDriveTimesSummary(result)).toBe("A 約 30 分鐘、B 約 1 小時");
   });
 });
 

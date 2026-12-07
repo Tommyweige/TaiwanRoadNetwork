@@ -90,10 +90,12 @@ describe("nextPointHint", () => {
     expect(nextPointHint("destination", { ...empty, hasDestination: true })).toBe("換成這個目的地");
   });
 
-  it("adds a friend until there are 10", () => {
+  it("adds a friend until there are 10, or moves self when in a room", () => {
     expect(nextPointHint("friend", empty)).toBe("加入朋友");
     expect(nextPointHint("friend", { ...empty, friendCount: 9 })).toBe("加入朋友");
     expect(nextPointHint("friend", { ...empty, friendCount: 10 })).toBe("人數已滿（10 位）");
+    expect(nextPointHint("friend", { ...empty, friendCount: 10, inRoom: true })).toBe("設為我的位置");
+    expect(targetPlaceholder("friend", true)).toContain("你的位置");
   });
 
   it("adds a person until there are 10", () => {

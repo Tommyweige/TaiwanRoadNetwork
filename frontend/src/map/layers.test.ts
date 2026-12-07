@@ -107,6 +107,27 @@ describe("buildLayers order", () => {
     expect(layers(false, 0.5).map((l) => l.id)).toEqual(SEARCH);
   });
 
+  it("keeps routes, meeting pin, and labels visible while animating when showResult is true", () => {
+    const ids = buildLayers({
+      run,
+      result,
+      stepOf: () => 1,
+      finished: false,
+      reveal: 0,
+      showResult: true,
+    }).map((l) => l.id);
+    expect(ids).toEqual([
+      ...SEARCH,
+      "route-casing",
+      "route-core",
+      "meeting-glow",
+      "meeting",
+      "meeting-star",
+      "route-labels",
+      "meeting-label",
+    ]);
+  });
+
   it("stacks the route casing and core, the meeting pin, then labels once fully revealed", () => {
     expect(layers(true, 1).map((l) => l.id)).toEqual([
       ...SEARCH,

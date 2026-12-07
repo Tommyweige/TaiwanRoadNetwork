@@ -8,6 +8,7 @@ export type SearchTarget = "friend" | "destination" | "person";
 export interface PointState {
   hasDestination: boolean;
   friendCount: number;
+  inRoom?: boolean;
 }
 
 /** Where a search pick goes before the user chooses otherwise. */
@@ -35,10 +36,10 @@ export function targetLabel(t: SearchTarget): string {
 }
 
 /** Placeholder for the search field when `t` is the chosen target. */
-export function targetPlaceholder(t: SearchTarget): string {
+export function targetPlaceholder(t: SearchTarget, inRoom = false): string {
   switch (t) {
     case "friend":
-      return "搜尋地點，例如 台北車站";
+      return inRoom ? "搜尋你的位置，例如 台北車站" : "搜尋地點，例如 台北車站";
     case "destination":
       return "搜尋目的地，例如 台北車站";
     case "person":
@@ -54,6 +55,7 @@ export function nextPointHint(target: SearchTarget, s: PointState): string {
     case "destination":
       return s.hasDestination ? "換成這個目的地" : "放為目的地";
     case "friend":
+      if (s.inRoom) return "設為我的位置";
       return s.friendCount >= MAX_FRIENDS ? FULL : "加入朋友";
     case "person":
       return s.friendCount >= MAX_FRIENDS ? FULL : "加入出發的人";

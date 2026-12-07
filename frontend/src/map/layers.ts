@@ -9,6 +9,7 @@ import { meetingTitle, routeLabels, trimPath, type LonLat, type RouteLabel } fro
 import { friendOffsets } from "./searchStyle";
 
 import type { PreparedRun } from "./prepare";
+import type { SlicedRun } from "./timeSlice";
 
 /** Layer props for data whose positions are offsets from an origin (phone runs). */
 function placed(data: { coordinateOrigin?: [number, number, number] }) {
@@ -86,6 +87,10 @@ export interface SceneInput {
   project?: (p: LonLat) => [number, number];
   /** Current appearance scheme; defaults to dark. */
   scheme?: ColorScheme;
+  /** Keep the solved routes, pin, and labels visible while animating (e.g. manual replay). */
+  showResult?: boolean;
+  /** Time-sliced chunks + how many chunks are active this frame (used on software WebGL). */
+  sliced?: { run: SlicedRun; activeChunks: number };
 }
 
 /** Settled-tree opacity while the search plays. */
@@ -116,69 +121,121 @@ export function buildLayers({
   endLabel,
   project,
   scheme = "dark",
+  showResult = finished,
+  sliced,
 }: SceneInput): Layer[] {
   const searchBlend = scheme === "light" ? ALPHA_BLEND : ADDITIVE;
+  const roadsVis = sliced ? false : roadsOpacity(finished, reveal) > 0;
   const layers: Layer[] = [
     new PathLayer({
       id: "roads",
       // A result-only run (no animation) has no roads; the id stays so layer order is stable.
-      data: run.roads.length > 0 ? run.roads : [],
+      data: !sliced && run.roads.length > 0 ? run.roads : [],
       ...placed(run.roads),
       _pathType: "open",
       getWidth: 1,
       widthUnits: "pixels",
       widthMinPixels: 1,
-      opacity: roadsOpacity(finished, reveal),
-      visible: roadsOpacity(finished, reveal) > 0,
+      opacity: sliced ? 0 : roadsOpacity(finished, reveal),
+      visible: roadsVis,
     }),
   ];
 
   // All trees under all frontiers, so no friend's search buries another's frontier.
   const treeOffsets = friendOffsets(run.friends.length);
   const currentTreeOpacity = treeOpacity(finished, exploreFade, scheme);
-  run.friends.forEach((f, index) => {
-    layers.push(
-      new PathLayer({
-        id: `tree-${f.friendId}`,
-        data: f.tree,
-        ...placed(f.tree),
-        _pathType: "open",
-        getWidth: 1.5,
-        widthUnits: "pixels",
-        parameters: searchBlend,
-        extensions: [filter1, pathOffset],
-        getOffset: treeOffsets[index] ?? 0,
-        filterRange: treeFilterRange(stepOf(f.friendId)),
-        opacity: currentTreeOpacity,
-        visible: currentTreeOpacity > 0,
-      }),
-    );
-  });
-  for (const f of run.friends) {
-    layers.push(
-      new ScatterplotLayer({
-        id: `frontier-${f.friendId}`,
-        data: f.frontier,
-        ...placed(f.frontier),
-        getRadius: scheme === "light" ? 3 : 2.5,
-        radiusUnits: "pixels",
-        parameters: searchBlend,
-        extensions: [filter2],
-        filterRange: frontierFilterRange(stepOf(f.friendId)),
-        // Hidden once finished so nothing glows over the result; the id stays so layer order is stable.
-        visible: !finished,
-        opacity: finished ? 0 : 1,
-      }),
-    );
+  if (sliced) {
+    const limit = sliced.activeChunks;
+    sliced.run.friends.forEach((sf, index) => {
+      const step = stepOf(sf.friendId);
+      const count = Math.min(limit, sf.treeChunks.length);
+      for (let c = 0; c < count; c++) {
+        const chunk = sf.treeChunks[c]!;
+        layers.push(
+          new PathLayer({
+            id: `tree-${sf.friendId}-c${c}`,
+            data: chunk,
+            ...placed(chunk),
+            _pathType: "open",
+            getWidth: 1.5,
+            widthUnits: "pixels",
+            parameters: searchBlend,
+            extensions: [filter1, pathOffset],
+            getOffset: treeOffsets[index] ?? 0,
+            filterRange: treeFilterRange(step),
+            opacity: currentTreeOpacity,
+            visible: currentTreeOpacity > 0,
+          }),
+        );
+      }
+    });
+    for (const sf of sliced.run.friends) {
+      const step = stepOf(sf.friendId);
+      const count = Math.min(limit, sf.frontierChunks.length);
+      for (let c = 0; c < count; c++) {
+        const chunk = sf.frontierChunks[c]!;
+        layers.push(
+          new ScatterplotLayer({
+            id: `frontier-${sf.friendId}-c${c}`,
+            data: chunk,
+            ...placed(chunk),
+            getRadius: scheme === "light" ? 3 : 2.5,
+            radiusUnits: "pixels",
+            parameters: searchBlend,
+            extensions: [filter2],
+            filterRange: frontierFilterRange(step),
+            visible: !finished,
+            opacity: finished ? 0 : 1,
+          }),
+        );
+      }
+    }
+  } else {
+    run.friends.forEach((f, index) => {
+      layers.push(
+        new PathLayer({
+          id: `tree-${f.friendId}`,
+          data: f.tree,
+          ...placed(f.tree),
+          _pathType: "open",
+          getWidth: 1.5,
+          widthUnits: "pixels",
+          parameters: searchBlend,
+          extensions: [filter1, pathOffset],
+          getOffset: treeOffsets[index] ?? 0,
+          filterRange: treeFilterRange(stepOf(f.friendId)),
+          opacity: currentTreeOpacity,
+          visible: currentTreeOpacity > 0,
+        }),
+      );
+    });
+    for (const f of run.friends) {
+      layers.push(
+        new ScatterplotLayer({
+          id: `frontier-${f.friendId}`,
+          data: f.frontier,
+          ...placed(f.frontier),
+          getRadius: scheme === "light" ? 3 : 2.5,
+          radiusUnits: "pixels",
+          parameters: searchBlend,
+          extensions: [filter2],
+          filterRange: frontierFilterRange(stepOf(f.friendId)),
+          // Hidden once finished so nothing glows over the result; the id stays so layer order is stable.
+          visible: !finished,
+          opacity: finished ? 0 : 1,
+        }),
+      );
+    }
   }
 
-  if (!finished) return layers;
+  if (!showResult) return layers;
 
-  const revealed = reveal >= 1;
+  const effectiveReveal = finished ? reveal : 1;
+  const revealed = effectiveReveal >= 1;
   const pinTitle = endLabel ?? meetingTitle(result);
   const routes = revealed ? routeLabels(result, 1) : [];
   const shown = project ? visibleLabels(project, result, pinTitle, revealed, routes) : undefined;
-  layers.push(...routeLayers(result, reveal, scheme));
+  layers.push(...routeLayers(result, effectiveReveal, scheme));
   if (revealed) {
     layers.push(
       ...meetingPinLayers(result, scheme),

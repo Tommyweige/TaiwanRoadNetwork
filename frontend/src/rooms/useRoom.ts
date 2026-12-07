@@ -21,6 +21,7 @@ import {
   storedSeat,
   type RoomTabState,
 } from "./roomSession";
+import { forgetRoomSolve } from "./roomSolveStorage";
 import { onTaiwanIsland } from "../map/island";
 import {
   ROOM_CODE_MESSAGE,
@@ -381,16 +382,24 @@ export function useRoom<R>(
   }, [attemptResume, clearTimers, giveUp]);
 
   // Phones: back online or back in front, retry now instead of waiting out the backoff.
+  // Going offline shows 重新連線中… immediately instead of waiting for TCP/ping timeout.
   useEffect(() => {
     const now = () => {
       if (retryTimer.current === null || document.visibilityState === "hidden") return;
       clearTimeout(retryTimer.current);
       attemptResume();
     };
+    const onOffline = () => {
+      if (selfIdRef.current === null) return;
+      setReconnecting(true);
+      if (retryTimer.current === null) connRef.current?.close();
+    };
     window.addEventListener("online", now);
+    window.addEventListener("offline", onOffline);
     document.addEventListener("visibilitychange", now);
     return () => {
       window.removeEventListener("online", now);
+      window.removeEventListener("offline", onOffline);
       document.removeEventListener("visibilitychange", now);
     };
   }, [attemptResume]);
@@ -453,7 +462,10 @@ export function useRoom<R>(
     const wasReconnecting = retryIndex.current !== null;
     stopRetrying();
     const left = loadRoomTab();
-    if (left !== null) forgetSeat(left.code);
+    if (left !== null) {
+      forgetSeat(left.code);
+      forgetRoomSolve(left.code);
+    }
     clearRoomTab();
     pushHomePath();
     if (conn === null || wasReconnecting) {

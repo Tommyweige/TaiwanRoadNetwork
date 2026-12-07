@@ -62,7 +62,7 @@ export function fitPadding(
   return {
     top: twoRowCapsule ? PHONE_TOP_TWO_ROW_PX : PHONE_TOP_PX,
     bottom: phoneCardHeight(sheet, viewportHeight, inRoom) + PHONE_SHEET_INSET_PX + PHONE_FIT_GAP_PX,
-    left: 24,
-    right: 24,
+    left: 44,
+    right: 44,
   };
 }

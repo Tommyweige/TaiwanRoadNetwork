@@ -22,6 +22,13 @@ import { DEFAULT_SPEED, formatKm, speedDurationMs, type Speed } from "./componen
 import { friendPlaced, toFriendInputs, withFriendNames } from "./components/friends";
 import { defaultTarget, suggestionCenter, type SearchTarget } from "./components/search";
 import { roomCodeFromPath } from "./rooms/roomLink";
+import {
+  forgetRoomSolve,
+  friendPointsOf,
+  loadRoomSolve,
+  roomFriendsMatchPoints,
+  saveRoomSolve,
+} from "./rooms/roomSolveStorage";
 import { useRoom } from "./rooms/useRoom";
 import { onTaiwanIsland } from "./map/island";
 import { initialSession, sessionReducer, type Mode } from "./components/session";
@@ -41,6 +48,7 @@ import MapView, { type CameraRequest, type MapRun } from "./map/MapView";
 import { scrollBehavior } from "./map/motion";
 import { selectedPointLabel } from "./map/pointLabel";
 import { meetingTitle } from "./map/routeGeometry";
+import { currentColorScheme } from "./theme";
 import type { GraphStatus, MetroRoute, Objective, SolveOk, ViewBox } from "./types/api";
 import "./styles.css";
 
@@ -117,9 +125,45 @@ export default function App() {
   /** Desktop right card. Collapsed, it is not on the map. */
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const viewboxRef = useRef<(() => ViewBox | null) | null>(null);
+  const [shopPick, setShopPick] = useState<{ runId: string; placeId: string } | null>(null);
+  /** The result alone, already finished: routes and pins, no search to draw. */
+  const resultOnlyRun = useCallback((result: SolveOk, endLabel?: string, keepResultVisible = false): MapRun => {
+    const player = new Player([], durationMsRef.current);
+    player.skipToEnd();
+    return { result, prepared: emptyPreparedRun(), player, endLabel, animated: false, keepResultVisible };
+  }, []);
+  const dispatchRoomAction = useCallback(
+    (action: Parameters<typeof dispatch>[0]) => {
+      if (action.type === "roomEntered") {
+        const saved = loadRoomSolve(action.code);
+        if (saved !== null) {
+          const restoredRun = saved.result ? resultOnlyRun(saved.result, undefined, true) : null;
+          const stale = saved.result !== null && !roomFriendsMatchPoints(action.friends, saved.friendPoints);
+          if (saved.selectedShopId && saved.result) {
+            setShopPick({ runId: saved.result.run_id, placeId: saved.selectedShopId });
+          }
+          dispatch({
+            ...action,
+            restored: {
+              categories: saved.categories,
+              objective: saved.objective,
+              run: restoredRun,
+              stale,
+              previous: saved.previous,
+            },
+          });
+          return;
+        }
+      } else if (action.type === "roomLeft" && sessionRef.current.room.code !== null) {
+        forgetRoomSolve(sessionRef.current.room.code);
+      }
+      dispatch(action);
+    },
+    [resultOnlyRun],
+  );
   const roomPath = useMemo(() => roomCodeFromPath(window.location.pathname), []);
   const roomApi = useRoom(
-    dispatch,
+    dispatchRoomAction,
     session.room.code,
     session.room.selfId,
     () => {
@@ -211,6 +255,9 @@ export default function App() {
   );
 
   const snapPlace = useCallback(async (id: string, lng: number, lat: number) => {
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      return { ...placementFromSnap(lng, lat, null), result: null };
+    }
     try {
       const [result] = await (await getApi()).snapCheck([{ id, lng, lat }]);
       const placed = placementFromSnap(lng, lat, result ?? null);
@@ -220,7 +267,7 @@ export default function App() {
       };
     } catch (e) {
       if (!(e instanceof ApiError)) console.error(e);
-      return placementFromSnap(lng, lat, null);
+      return { ...placementFromSnap(lng, lat, null), result: null };
     }
   }, []);
 
@@ -312,15 +359,24 @@ export default function App() {
     const id = window.setTimeout(() => {
       setOffIsland(false);
       setSearchNote(null);
-    }, 4000);
+    }, 6000);
     return () => window.clearTimeout(id);
   }, [offIsland, searchNote]);
 
+  const [onlineNonce, setOnlineNonce] = useState(0);
+  useEffect(() => {
+    const onOnline = () => setOnlineNonce((n) => n + 1);
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, []);
+
   useEffect(() => {
     if (checkPoints.length === 0 || checkPoints.length > 11) return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
     const tab = mode;
     const points = checkPoints;
     const timer = window.setTimeout(() => {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
       const token = ++checkCounter.current;
       dispatch({ type: "checkStarted", tab, token });
       void (async () => {
@@ -335,7 +391,7 @@ export default function App() {
     }, 300);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on checkKey instead of checkPoints on purpose
-  }, [mode, checkKey]);
+  }, [mode, checkKey, onlineNonce]);
 
   const names = useMemo(() => {
     const map: Record<string, string> = {};
@@ -451,21 +507,18 @@ export default function App() {
   ): Promise<{ playback: FriendPlayback[]; prepared: PreparedRun } | null> => {
     // Phones, and browsers without a GPU that asked for the animation, draw the lighter geometry.
     const mobile = isPhoneRef.current || lowGraphics();
+    const scheme = currentColorScheme();
     if (api.loadPreparedRun) {
-      const loaded = await api.loadPreparedRun(result.run_id, result.region_bbox, onProgress, { lite: mobile });
+      const loaded = await api.loadPreparedRun(result.run_id, result.region_bbox, onProgress, {
+        lite: mobile,
+        scheme,
+      });
       return isCurrent() ? loaded : null;
     }
     const [roads, pb] = await Promise.all([api.roads(result.run_id), api.playback(result.run_id)]);
     if (!isCurrent()) return null;
-    const prepared = await prepareRunAsync(roads, pb, result.region_bbox, onProgress, { lite: mobile });
+    const prepared = await prepareRunAsync(roads, pb, result.region_bbox, onProgress, { lite: mobile, scheme });
     return isCurrent() ? { playback: pb, prepared } : null;
-  };
-
-  /** The result alone, already finished: routes and pins, no search to draw. */
-  const resultOnlyRun = (result: SolveOk, endLabel?: string): MapRun => {
-    const player = new Player([], durationMsRef.current);
-    player.skipToEnd();
-    return { result, prepared: emptyPreparedRun(), player, endLabel, animated: false };
   };
 
   /**
@@ -528,7 +581,20 @@ export default function App() {
       const player = new Player(loaded.playback, durationMsRef.current);
       player.play(performance.now());
       setSlowNote(false);
-      dispatch({ type: "runReplaced", tab, from, run: { ...from, prepared: loaded.prepared, player, animated: true } });
+      setAnimationLoading(null);
+      dispatch({
+        type: "runReplaced",
+        tab,
+        from,
+        run: {
+          ...from,
+          prepared: loaded.prepared,
+          player,
+          animated: true,
+          keepResultVisible: true,
+          timeSliced: lowGraphics(),
+        },
+      });
     } catch (e) {
       if (!(e instanceof ApiError)) console.error(e);
     } finally {
@@ -544,9 +610,9 @@ export default function App() {
     const from = sessionRef.current[tab].run;
     if (from === null || from.animated === false) return;
     setSlowNote(true);
-    dispatch({ type: "runReplaced", tab, from, run: resultOnlyRun(from.result, from.endLabel) });
-    // resultOnlyRun reads only refs; dispatch is stable.
-  }, []);
+    dispatch({ type: "runReplaced", tab, from, run: resultOnlyRun(from.result, from.endLabel, true) });
+    // resultOnlyRun is stable.
+  }, [resultOnlyRun]);
 
   /** Latest run started per tab. A failure is hidden only when a newer run replaced it. */
   const latestRun = useRef<Record<Mode, number>>({ meeting: 0, fixed: 0 });
@@ -698,8 +764,61 @@ export default function App() {
   const tooFew = friends.filter(friendPlaced).length < 2;
   const isFixed = mode === "fixed";
 
-  const [shopPick, setShopPick] = useState<{ runId: string; placeId: string } | null>(null);
   const selectedShopId = shopPick !== null && run !== null && shopPick.runId === run.result.run_id ? shopPick.placeId : null;
+
+  // Persist room categories, strategy, and meetup result per room across F5 reloads.
+  const {
+    categories: meetingCategories,
+    objective: meetingObjective,
+    run: meetingRun,
+    solving: meetingSolving,
+    stale: meetingStale,
+    previous: meetingPrevious,
+    friends: meetingFriends,
+  } = session.meeting;
+  useEffect(() => {
+    const code = session.room.code;
+    if (code === null || session.room.selfId === null) return;
+    if (meetingSolving) {
+      const prior = loadRoomSolve(code);
+      saveRoomSolve(code, {
+        categories: meetingCategories,
+        objective: meetingObjective,
+        result: prior?.result ?? null,
+        selectedShopId: prior?.selectedShopId ?? null,
+        previous: prior?.previous ?? null,
+        friendPoints: prior?.friendPoints ?? [],
+      });
+      return;
+    }
+    const result = meetingRun?.result ?? null;
+    const shopId = result !== null && shopPick !== null && shopPick.runId === result.run_id ? shopPick.placeId : null;
+    const friendPoints =
+      result === null
+        ? []
+        : meetingStale
+          ? (loadRoomSolve(code)?.friendPoints ?? [])
+          : friendPointsOf(meetingFriends);
+    saveRoomSolve(code, {
+      categories: meetingCategories,
+      objective: meetingObjective,
+      result,
+      selectedShopId: shopId,
+      previous: meetingPrevious,
+      friendPoints,
+    });
+  }, [
+    session.room.code,
+    session.room.selfId,
+    meetingCategories,
+    meetingObjective,
+    meetingRun,
+    meetingSolving,
+    meetingStale,
+    meetingPrevious,
+    meetingFriends,
+    shopPick,
+  ]);
 
   /** The run's result as shown, with the friends' current names and the chosen shop. */
   const shownResult = useMemo(() => {
@@ -732,7 +851,7 @@ export default function App() {
   const roomSelfId = session.room.selfId;
   useEffect(() => {
     if (roomSelfId === null) return;
-    if (isPhone) dispatchSheet({ type: "set", size: "collapsed" });
+    if (isPhone && !sessionRef.current.meeting.run) dispatchSheet({ type: "set", size: "collapsed" });
     setCamera((prev) => ({ event: "room-entered", seq: (prev?.seq ?? 0) + 1 }));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per seat, not again when isPhone flips
   }, [roomSelfId]);
@@ -787,6 +906,7 @@ export default function App() {
     points: {
       hasDestination: destination !== null,
       friendCount: friends.length,
+      inRoom: session.room.selfId !== null,
     },
     stale: active.stale,
     solving,

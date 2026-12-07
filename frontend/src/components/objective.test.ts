@@ -21,7 +21,8 @@ describe("effectiveMeetingObjective", () => {
 describe("showObjectivePicker", () => {
   it("is hidden for two friends", () => {
     expect(showObjectivePicker(2)).toBe(false);
-    expect(TWO_FRIEND_OBJECTIVE_NOTE).toContain("兩種算法");
+    expect(TWO_FRIEND_OBJECTIVE_NOTE).toContain("省時");
+    expect(TWO_FRIEND_OBJECTIVE_NOTE).toContain("公平");
   });
 
   it("is shown for three or more", () => {

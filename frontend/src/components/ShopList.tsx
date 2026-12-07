@@ -18,25 +18,30 @@ export default function ShopList({
 }) {
   const ordered = sortShopsForObjective(shops, objective);
   const selected = selectedShop(ordered, selectedId);
-  const [copied, setCopied] = useState(false);
+  const [copiedMode, setCopiedMode] = useState<"copy" | "share" | null>(null);
   const [pressingId, setPressingId] = useState<string | null>(null);
   useEffect(() => {
     if (selectedId !== null) setPressingId(null);
   }, [selectedId]);
+  useEffect(() => {
+    if (copiedMode === null) return;
+    const timer = window.setTimeout(() => setCopiedMode(null), 2000);
+    return () => window.clearTimeout(timer);
+  }, [copiedMode]);
   if (ordered.length === 0 || selected === null) return null;
   const title = SHOP_LIST_TITLE[objective];
   const text = shopShareText(selected);
 
-  const copy = () => {
-    void navigator.clipboard.writeText(text).then(() => setCopied(true));
+  const copy = (mode: "copy" | "share" = "copy") => {
+    void navigator.clipboard.writeText(text).then(() => setCopiedMode(mode));
   };
   const share = () => {
     const nav = navigator as Navigator & { share?: (data: { text: string }) => Promise<void> };
     if (typeof nav.share === "function") {
-      void nav.share({ text }).catch(() => copy());
+      void nav.share({ text }).catch(() => copy("share"));
       return;
     }
-    copy();
+    copy("share");
   };
 
   return (
@@ -73,14 +78,15 @@ export default function ShopList({
         })}
       </ul>
       <div className="shop-list__share">
-        <button type="button" onClick={copy}>
-          複製文字
+        <button type="button" onClick={() => copy("copy")}>
+          {copiedMode === "copy" ? "已複製" : "複製文字"}
         </button>
         <button type="button" onClick={share}>
-          分享
+          {copiedMode === "share" ? "已複製" : "分享"}
         </button>
-        {copied && <span role="status">已複製，可以貼到 LINE</span>}
+        {copiedMode !== null && <span role="status">已複製，可以貼到 LINE</span>}
       </div>
+      <p className="hint small">店家資料來自 OpenStreetMap，出發前可點「導航」確認營業與內用資訊。</p>
     </section>
   );
 }

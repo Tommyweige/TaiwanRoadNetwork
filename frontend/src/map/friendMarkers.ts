@@ -16,6 +16,35 @@ export function avatarInitial(name: string): string {
   return Array.from(suffix ?? trimmed)[0] ?? "?";
 }
 
+/**
+ * Pin text per friend id: 1 char normally, or 2 chars when two friends share the same initial
+ * (e.g. 小安 and 小美 -> 小安 / 小美) so pins stay distinguishable on the map.
+ */
+export function avatarLabels(friends: Friend[]): Map<string, string> {
+  const initials = new Map<string, string>();
+  const counts = new Map<string, number>();
+  for (const f of friends) {
+    if (f.id === DESTINATION_ID) continue;
+    const ch = avatarInitial(f.name);
+    initials.set(f.id, ch);
+    counts.set(ch, (counts.get(ch) ?? 0) + 1);
+  }
+  const labels = new Map<string, string>();
+  for (const f of friends) {
+    if (f.id === DESTINATION_ID) continue;
+    const ch = initials.get(f.id) ?? "?";
+    if ((counts.get(ch) ?? 0) <= 1) {
+      labels.set(f.id, ch);
+      continue;
+    }
+    const trimmed = f.name.trim();
+    const suffix = DEFAULT_NAME.exec(trimmed)?.[1];
+    const chars = Array.from(suffix ?? trimmed);
+    labels.set(f.id, chars.slice(0, 2).join("") || ch);
+  }
+  return labels;
+}
+
 /** Tooltip: drag hint, the reason the point cannot be used, or that someone else owns the pin. */
 export function markerTitle(name: string, warning?: string, locked = false): string {
   if (warning) return `${name}：${warning}`;
@@ -157,6 +186,7 @@ export class FriendMarkers {
   }
 
   sync(friends: Friend[], warnings: Record<string, string> = {}, locked: ReadonlySet<string> = NONE_LOCKED): void {
+    const labels = avatarLabels(friends);
     const seen = new Set<string>();
     for (const f of friends) {
       seen.add(f.id);
@@ -226,9 +256,11 @@ export class FriendMarkers {
         if (!el.firstElementChild) el.replaceChildren(destinationFlagIcon());
       } else {
         const text = markerTextColor(f.color);
+        const label = labels.get(f.id) ?? avatarInitial(f.name);
         el.style.color = text.color;
         el.style.textShadow = text.shadow;
-        el.textContent = avatarInitial(f.name);
+        el.classList.toggle("friend-marker--compact", Array.from(label).length > 1);
+        el.textContent = label;
       }
       el.title = markerTitle(f.name, warning, isLocked);
     }

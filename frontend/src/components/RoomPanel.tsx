@@ -40,6 +40,15 @@ export default function RoomPanel({ room }: { room: RoomPanelModel }) {
   const [code, setCode] = useState(() => room.pathCode ?? "");
   const busy = room.phase === "connecting";
   const inRoom = room.selfId !== null && room.code !== null;
+  const prevInRoom = useRef(inRoom);
+  useEffect(() => {
+    // Entering a room from the form collapses the bottom section so only the top room badge shows 複製連結.
+    if (!prevInRoom.current && inRoom) {
+      setOpen(false);
+      writeOpen(false);
+    }
+    prevInRoom.current = inRoom;
+  }, [inRoom]);
   // A dead room or a bad link has the callout at the top of the panel instead.
   const banner = room.linkError !== null || room.roomExpired ? null : room.needsHomeLink ? room.error : null;
 
@@ -130,7 +139,7 @@ export default function RoomPanel({ room }: { room: RoomPanelModel }) {
           </>
         ) : (
           <>
-            <p className="hint">開一個 4 位數房間，或加入朋友的房間。不填密碼表示知道代碼就能加入。沒有房間時，還是自己放朋友。</p>
+            <p className="hint">開一個 4 位數房間，或加入朋友的房間。不填密碼表示知道代碼就能加入。不開房間時，也可以自己在地圖上放朋友。</p>
             <label>
               你的名字
               <input value={name} maxLength={20} onChange={(event) => setName(event.target.value)} />

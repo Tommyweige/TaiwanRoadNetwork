@@ -17,6 +17,79 @@ TOP_SHOPS = 10
 SAME_SHOP_M = 100.0
 _M_PER_DEG = 111_320.0
 
+# Generic OSM tags / bare city names that do not identify a real shop.
+_UNHELPFUL_NAMES = frozenset(
+    {
+        "餐廳",
+        "素食",
+        "早點",
+        "早餐",
+        "早餐店",
+        "麵店",
+        "麵攤",
+        "便當",
+        "滷味",
+        "炒麵",
+        "肉圓",
+        "肉粽",
+        "水餃",
+        "豆花",
+        "食堂",
+        "小吃",
+        "小吃店",
+        "美食",
+        "咖啡",
+        "咖啡店",
+        "咖啡廳",
+        "飲料",
+        "飲料店",
+        "自助餐",
+        "無名",
+        "路邊攤",
+        "火鍋",
+        "燒肉",
+        "燒烤",
+        "便利商店",
+        "超商",
+        "居酒屋",
+        "簡餐",
+        "快餐",
+        "冰店",
+        "上海",
+        "台北",
+        "臺北",
+        "新北",
+        "桃園",
+        "新竹",
+        "苗栗",
+        "台中",
+        "臺中",
+        "彰化",
+        "南投",
+        "雲林",
+        "嘉義",
+        "台南",
+        "臺南",
+        "高雄",
+        "屏東",
+        "宜蘭",
+        "花蓮",
+        "台東",
+        "臺東",
+        "台灣",
+        "臺灣",
+        "日本",
+        "韓國",
+        "香港",
+        "北京",
+    }
+)
+
+
+def _is_helpful_name(name: str) -> bool:
+    stripped = name.strip()
+    return stripped != "" and stripped not in _UNHELPFUL_NAMES
+
 
 def _ids(value: object) -> set[str]:
     if value is None or (isinstance(value, float) and math.isnan(value)):
@@ -57,6 +130,9 @@ def rank_shops(
         matched = _ids(getattr(rec, "category_ids", ""))
         if not matched & selected:
             continue
+        name = str(rec.name)
+        if not _is_helpful_name(name):
+            continue
         node = int(getattr(rec, "node_id", -1))
         if node < 0:
             continue
@@ -78,7 +154,7 @@ def rank_shops(
         rows.append(
             {
                 "place_id": str(rec.place_id),
-                "name": str(rec.name),
+                "name": name,
                 "category": label,
                 "lon": float(rec.lon),
                 "lat": float(rec.lat),
@@ -86,25 +162,57 @@ def rank_shops(
                 "total_distance_m": total,
                 "max_distance_m": worst,
                 "distances": dict(zip(friend_ids, legs, strict=True)),
+                "_matched": matched,
             }
         )
 
-    if objective == "min_sum":
-        rows.sort(key=lambda row: (row["total_distance_m"], row["max_distance_m"], row["place_id"]))
-    else:
-        rows.sort(key=lambda row: (row["max_distance_m"], row["total_distance_m"], row["place_id"]))
+    def _sort_key(row: dict):
+        if objective == "min_sum":
+            return (row["total_distance_m"], row["max_distance_m"], row["place_id"])
+        return (row["max_distance_m"], row["total_distance_m"], row["place_id"])
 
-    kept: list[dict] = []
+    rows.sort(key=_sort_key)
+
+    deduped: list[dict] = []
     for row in rows:
-        if len(kept) == limit:
-            break
         duplicate = False
-        for other in kept:
+        for other in deduped:
             if other["name"] != row["name"]:
                 continue
             if _metres(other["lon"], other["lat"], row["lon"], row["lat"]) <= SAME_SHOP_M:
                 duplicate = True
                 break
         if not duplicate:
-            kept.append(row)
+            deduped.append(row)
+
+    if len(selected) > 1 and len(deduped) > limit:
+        quota = max(1, min(3, limit // len(selected)))
+        chosen: list[dict] = []
+        chosen_ids: set[str] = set()
+        for cat_id in category_ids:
+            if cat_id not in selected:
+                continue
+            count = 0
+            for row in deduped:
+                if row["place_id"] in chosen_ids:
+                    continue
+                if cat_id in row["_matched"]:
+                    chosen.append(row)
+                    chosen_ids.add(row["place_id"])
+                    count += 1
+                    if count >= quota:
+                        break
+        for row in deduped:
+            if len(chosen) >= limit:
+                break
+            if row["place_id"] not in chosen_ids:
+                chosen.append(row)
+                chosen_ids.add(row["place_id"])
+        chosen.sort(key=_sort_key)
+        kept = chosen[:limit]
+    else:
+        kept = deduped[:limit]
+
+    for row in kept:
+        row.pop("_matched", None)
     return kept

@@ -5,11 +5,11 @@ import { OBJECTIVE_LABEL } from "./objective";
 export const DRIVE_KMH = 40;
 export const SNAP_NOTE_MIN_M = 50;
 
-/** "約 N 分鐘" with N = Math.round(distance_m / 1000 / DRIVE_KMH * 60); "不到 1 分鐘" when that rounds to 0. Over 90 minutes: "約 H 小時 M 分鐘" (M omitted when 0). */
+/** "約 N 分鐘" with N = Math.round(distance_m / 1000 / DRIVE_KMH * 60); "不到 1 分鐘" when that rounds to 0. 60+ minutes: "約 H 小時 M 分鐘" (M omitted when 0). */
 export function driveTimeText(distance_m: number): string {
   const minutes = Math.round((distance_m / 1000 / DRIVE_KMH) * 60);
   if (minutes <= 0) return "不到 1 分鐘";
-  if (minutes <= 90) return `約 ${minutes} 分鐘`;
+  if (minutes < 60) return `約 ${minutes} 分鐘`;
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
   return rest === 0 ? `約 ${hours} 小時` : `約 ${hours} 小時 ${rest} 分鐘`;
