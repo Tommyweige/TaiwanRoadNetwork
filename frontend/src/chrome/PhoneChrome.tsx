@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
-import { ChevronDown, Ellipsis, Navigation, Share } from "lucide-react";
+import { Check, ChevronDown, Ellipsis, Navigation, Share } from "lucide-react";
 import { destinationName } from "../components/destination";
 import { markDismissTap } from "../map/dismissGuard";
 import { selectedPointLabel } from "../map/pointLabel";
@@ -80,15 +80,32 @@ function Grabber({ size, onSheet }: { size: SheetSize; onSheet: (action: SheetAc
 
 /** Shares the place with the system sheet, or copies the link where there is none. */
 async function sharePlace(title: string, text: string, url: string): Promise<"shared" | "copied" | "failed"> {
-  try {
-    if (navigator.share) {
+  if (navigator.share) {
+    try {
       await navigator.share({ title, text, url });
       return "shared";
+    } catch (e) {
+      if (e instanceof DOMException && e.name === "AbortError") return "failed";
     }
+  }
+  try {
     await navigator.clipboard.writeText(`${text}\n${url}`);
     return "copied";
   } catch {
-    return "failed";
+    try {
+      const area = document.createElement("textarea");
+      area.value = `${text}\n${url}`;
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      const ok = document.execCommand("copy");
+      area.remove();
+      return ok ? "copied" : "failed";
+    } catch {
+      return "failed";
+    }
   }
 }
 
@@ -115,8 +132,8 @@ function ResultActions({ title, who, href }: { title: string; who: string; href:
           });
         }}
       >
-        <Share size={18} aria-hidden />
-        分享
+        {copied ? <Check size={18} aria-hidden /> : <Share size={18} aria-hidden />}
+        {copied ? "已複製" : "分享"}
       </button>
       {copied && (
         <span className="chrome-result__copied" role="status">
@@ -135,7 +152,7 @@ function ResultSummary({ model }: { model: ChromeModel }) {
   }, [runId]);
 
   if (!model.run || !model.shownResult) return null;
-  if (!model.finished) return <ResultBlock model={model} />;
+  if (!model.finished && !model.run.keepResultVisible) return <ResultBlock model={model} />;
 
   const parts = resultSummary({
     kind: model.isFixed ? "fixed" : "meeting",
@@ -147,7 +164,16 @@ function ResultSummary({ model }: { model: ChromeModel }) {
     <div ref={model.resultRef} className={open ? "chrome-result is-open" : "chrome-result"}>
       <button type="button" className="chrome-summary" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
         <span className="chrome-summary__title">{parts.title}</span>
-        {parts.who && <span className="chrome-summary__who">{parts.who}</span>}
+        {parts.who && (
+          <span className="chrome-summary__who">
+            {parts.who.split("、").map((segment, i, all) => (
+              <span key={i} className="chrome-summary__item">
+                {segment}
+                {i < all.length - 1 ? "、" : ""}
+              </span>
+            ))}
+          </span>
+        )}
         {parts.time && <span className="chrome-summary__time">{parts.time}</span>}
         <ChevronDown size={18} aria-hidden className="chrome-result__chevron" />
       </button>

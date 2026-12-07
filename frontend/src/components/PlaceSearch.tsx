@@ -93,6 +93,7 @@ export default function PlaceSearch({ mode, points, onPick, onOffIsland, getView
       clearTimeout(suggestTimer.current);
       suggestTimer.current = null;
     }
+    setSuggestBusy(false);
     setSuggestOpen(false);
     setHighlight(null);
   };
@@ -177,6 +178,7 @@ export default function PlaceSearch({ mode, points, onPick, onOffIsland, getView
       clearTimeout(suggestTimer.current);
       suggestTimer.current = null;
     }
+    setSuggestBusy(false);
     setSuggestOpen(false);
     setHighlight(null);
   };
@@ -258,7 +260,7 @@ export default function PlaceSearch({ mode, points, onPick, onOffIsland, getView
   };
 
   const loading = state.kind === "loading" || placing;
-  const suggestLoading = suggestBusy && text.trim() !== "" && !placing;
+  const suggestLoading = suggestBusy && text.trim() !== "" && !placing && state.kind === "idle";
   const hint = nextPointHint(target, points);
 
   return (
@@ -270,7 +272,7 @@ export default function PlaceSearch({ mode, points, onPick, onOffIsland, getView
           aria-expanded={showSuggest}
           aria-controls={showSuggest ? "place-suggestions" : undefined}
           aria-activedescendant={showSuggest && highlight !== null ? `place-suggestion-${highlight}` : undefined}
-          placeholder={targetPlaceholder(target)}
+          placeholder={targetPlaceholder(target, points.inRoom)}
           enterKeyHint="search"
           maxLength={MAX_QUERY_LENGTH}
           value={text}

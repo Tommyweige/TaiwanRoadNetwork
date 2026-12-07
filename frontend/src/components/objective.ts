@@ -11,7 +11,7 @@ export const OBJECTIVE_HELP: Record<Objective, string> = {
   minimax: "讓開最久的那個人少開一點",
 };
 
-export const TWO_FRIEND_OBJECTIVE_NOTE = "兩個人時兩種算法結果相同";
+export const TWO_FRIEND_OBJECTIVE_NOTE = "兩個人時「省時」和「公平」結果一樣";
 
 /** With two friends, min_sum and minimax pick the same point; use minimax (fair midpoint). */
 export function effectiveMeetingObjective(friendCount: number, chosen: Objective): Objective {

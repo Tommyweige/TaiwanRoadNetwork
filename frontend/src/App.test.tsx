@@ -884,12 +884,12 @@ describe("App", () => {
     await user.click(handle);
     expect(card.getAttribute("data-size")).toBe("expanded");
     expect(handle.getAttribute("aria-expanded")).toBe("true");
-    expect(mapState.props?.fitPadding).toEqual({ top: 84, bottom: 520, left: 24, right: 24 });
+    expect(mapState.props?.fitPadding).toEqual({ top: 84, bottom: 520, left: 44, right: 44 });
 
     await user.click(handle);
     expect(card.getAttribute("data-size")).toBe("collapsed");
     expect(handle.getAttribute("aria-expanded")).toBe("false");
-    expect(mapState.props?.fitPadding).toEqual({ top: 84, bottom: 232, left: 24, right: 24 });
+    expect(mapState.props?.fitPadding).toEqual({ top: 84, bottom: 232, left: 44, right: 44 });
 
     await user.click(handle);
     expect(card.getAttribute("data-size")).toBe("expanded");
@@ -898,7 +898,7 @@ describe("App", () => {
     await user.click(await screen.findByRole("button", { name: "看結果" }));
     await screen.findByRole("heading", { name: /^集合點：/, hidden: true });
     expect(card.getAttribute("data-size")).toBe("half");
-    expect(mapState.props?.fitPadding).toEqual({ top: 84, bottom: 392, left: 24, right: 24 });
+    expect(mapState.props?.fitPadding).toEqual({ top: 84, bottom: 392, left: 44, right: 44 });
 
     const summary = screen.getByRole("button", { name: /集合點 · 臺北市 信義區.*朋友A/ });
     const distanceRows = () =>

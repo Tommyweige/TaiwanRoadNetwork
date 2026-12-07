@@ -627,6 +627,9 @@ button.outline.solve-cancel {
 .maplibregl-ctrl-attrib a {
   color: var(--tint-text);
 }
+.maplibregl-popup {
+  z-index: 6;
+}
 .maplibregl-popup-content {
   background: var(--surface);
   color: var(--text);
@@ -685,6 +688,16 @@ button.outline.solve-cancel {
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35), 0 0 0 0.5px rgba(0, 0, 0, 0.14);
   cursor: grab;
   user-select: none;
+}
+.friend-marker::before {
+  content: "";
+  position: absolute;
+  inset: -7px;
+  border-radius: 50%;
+}
+.friend-marker--compact {
+  font-size: 12px;
+  letter-spacing: -0.04em;
 }
 .friend-marker--destination {
   width: 36px;
@@ -838,14 +851,21 @@ button.outline.solve-cancel {
 }
 .result-card .ranked li {
   display: flex;
-  flex-wrap: wrap;
   align-items: baseline;
-  gap: 6px;
+  gap: 8px;
   margin: 4px 0;
 }
+.result-card .ranked__text {
+  flex: 1 1 0;
+  min-width: 0;
+}
 .tag {
-  font-size: 1rem;
-  line-height: 1.4;
+  display: inline-block;
+  vertical-align: baseline;
+  white-space: nowrap;
+  margin-left: 6px;
+  font-size: 0.875rem;
+  line-height: 1.35;
   padding: 1px 6px;
   border-radius: 999px;
   background: light-dark(#ffcc00, #ffd60a);
@@ -867,4 +887,19 @@ button.outline.solve-cancel {
 }
 .friend-list li.is-offline .name {
   color: var(--muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chrome-card,
+  .chrome-result__full,
+  .chrome-result__chevron,
+  .room-panel__chevron,
+  .shop-list button,
+  button {
+    transition: none;
+  }
+
+  button:active:not(:disabled) {
+    transform: none;
+  }
 }

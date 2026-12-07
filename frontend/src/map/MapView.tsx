@@ -51,7 +51,8 @@ import { useColorScheme, type ColorScheme } from "../theme";
 import { PaintPacer } from "../animation/paintPacer";
 import { isDismissTap, markDismissTap } from "./dismissGuard";
 import { UI_UPDATE_MS } from "../animation/uiThrottle";
-import { FrameWatch, lowGraphics, type SlowFrames } from "./graphicsTier";
+import { FrameWatch, LOW_TIER_SLOW_FRAME_MS, SLOW_FRAME_MS, lowGraphics, type SlowFrames } from "./graphicsTier";
+import { TimeSlicePacer, slicePreparedRun } from "./timeSlice";
 
 export interface MapRun {
   result: SolveOk;
@@ -61,6 +62,10 @@ export interface MapRun {
   endLabel?: string;
   /** False for a result without its search animation (no GPU, or frames were too slow). */
   animated?: boolean;
+  /** Keep the solved routes, pin, and panel visible throughout (manual replay, bailout, reload). */
+  keepResultVisible?: boolean;
+  /** Split search geometry into small chunks activated within a per-frame budget. */
+  timeSliced?: boolean;
 }
 
 interface Props {
@@ -336,6 +341,12 @@ export default function MapView({
   const themedPrepared = useMemo(() => (run ? recolorPreparedRun(run.prepared, scheme) : null), [run, scheme]);
   const themedPreparedRef = useRef(themedPrepared);
   themedPreparedRef.current = themedPrepared;
+  const slicedRun = useMemo(
+    () => (run?.timeSliced && themedPrepared ? slicePreparedRun(themedPrepared) : null),
+    [run?.timeSliced, themedPrepared],
+  );
+  const slicedRunRef = useRef(slicedRun);
+  slicedRunRef.current = slicedRun;
   const [choice, setChoice] = useState<BaseLayerChoice>(() => loadChoice());
   const [mapLoaded, setMapLoaded] = useState(false);
   const [attribOpen, setAttribOpen] = useState(false);
@@ -678,19 +689,27 @@ export default function MapView({
       return q ? [q.x, q.y] : [0, 0];
     };
     // Route draw-on progress: runs 0 -> 1 once the player finishes, back to 0 when it leaves finished.
-    let reveal = 0;
+    // When keepResultVisible is set (manual replay, FrameWatch bailout, reload), keep reveal at 1.
+    let reveal = run.keepResultVisible ? 1 : 0;
     let revealStart: number | null = null;
     let exploreFade = 0;
     let exploreStart: number | null = null;
     let frame = 0;
+    let wasPlaying = player.status === "playing";
     // Repaint the search at ~30 fps; back off towards 4 Hz (the pre-pacer rate) if frames run slow.
     const pacer = new PaintPacer(LAYER_FRAME_MS, UI_UPDATE_MS);
+    const slicePacer = slicedRunRef.current ? new TimeSlicePacer(slicedRunRef.current.totalChunks) : null;
     // Frames far slower than that (no GPU): stop animating and show the result instead.
-    const watch = new FrameWatch();
-    const watchFrame = (now: number) => {
-      if (run.animated === false) return;
+    const watch = new FrameWatch(run.timeSliced ? LOW_TIER_SLOW_FRAME_MS : SLOW_FRAME_MS);
+    let slowFired = false;
+    const watchFrame = (now: number): boolean => {
+      if (run.animated === false || slowFired) return slowFired;
       const slow = watch.frame(now, document.visibilityState === "hidden");
-      if (slow !== null) onSlowRef.current?.(slow);
+      if (slow !== null) {
+        slowFired = true;
+        onSlowRef.current?.(slow);
+      }
+      return slowFired;
     };
     // Back from another app or tab: that time away is not a slow frame.
     const onShow = () => watch.reset();
@@ -699,7 +718,11 @@ export default function MapView({
     const paintLayers = (force = false) => {
       const now = performance.now();
       const playing = player.status === "playing";
-      if (playing) watchFrame(now);
+      const justFinished = wasPlaying && player.status === "finished";
+      wasPlaying = playing;
+      if (playing || justFinished) {
+        if (watchFrame(now)) return;
+      }
       if (playing && !force && !pacer.frame(now)) return;
       if (force) pacer.painted(now);
       if (player.status === "finished") {
@@ -710,6 +733,8 @@ export default function MapView({
         exploreFade = 0;
         exploreStart = null;
       }
+      const activeSliced = slicedRunRef.current;
+      const activeChunks = slicePacer && activeSliced ? slicePacer.step(now) : undefined;
       overlay.setProps({
         layers: deck.buildLayers({
           run: themedPreparedRef.current ?? prepared,
@@ -721,6 +746,8 @@ export default function MapView({
           endLabel: pointLabelRef.current ? "" : run.endLabel,
           project: projectToScreen,
           scheme: schemeRef.current,
+          showResult: player.status === "finished" || Boolean(run.keepResultVisible),
+          ...(activeSliced && activeChunks !== undefined ? { sliced: { run: activeSliced, activeChunks } } : {}),
         }),
       });
     };
@@ -754,7 +781,7 @@ export default function MapView({
       if (frame) cancelAnimationFrame(frame);
       frame = 0;
       revealStart = null;
-      reveal = 0;
+      reveal = run.keepResultVisible ? 1 : 0;
       exploreFade = 0;
       exploreStart = null;
       announce(false);
@@ -780,6 +807,7 @@ export default function MapView({
         { padding: fitPaddingRef.current ?? DEFAULT_FIT_PADDING, maxZoom: 14, duration: motionDuration(duration) },
       );
     let exploreFrame = 0;
+    let routesFramed = false;
     const runExploreFade = () => {
       if (player.status !== "finished") return;
       render(true);
@@ -790,7 +818,7 @@ export default function MapView({
       if (!done) exploreFrame = requestAnimationFrame(runExploreFade);
     };
     const draw = () => {
-      const ms = motionDuration(REVEAL_MS);
+      const ms = run.keepResultVisible ? 0 : motionDuration(REVEAL_MS);
       if (player.status !== "finished") cancelReveal();
       else if (ms <= 0) {
         if (frame) cancelAnimationFrame(frame);
@@ -798,7 +826,10 @@ export default function MapView({
         const first = reveal === 0;
         reveal = 1;
         announce(false);
-        if (first) frameRoutes();
+        if (first || (run.keepResultVisible && !routesFramed)) {
+          routesFramed = true;
+          frameRoutes();
+        }
       } else if (reveal < 1 && !frame) {
         announce(true);
         frame = requestAnimationFrame(tick);
@@ -814,7 +845,24 @@ export default function MapView({
     };
     // A finished run draws its route on this same frame. An idle run shows the region first.
     if (player.status === "finished") draw();
-    else {
+    else if (run.keepResultVisible) {
+      // Result is already visible; frame the search region and yield one frame so React paints controls first.
+      fitTo(result.region_bbox, 600);
+      const startFrame = requestAnimationFrame(() => draw());
+      const unsubscribe = player.subscribe(draw);
+      drawRef.current = draw;
+      return () => {
+        cancelAnimationFrame(startFrame);
+        document.removeEventListener("visibilitychange", onShow);
+        window.removeEventListener("pageshow", onShow);
+        drawRef.current = null;
+        unsubscribe();
+        cancelReveal();
+        if (exploreFrame) cancelAnimationFrame(exploreFrame);
+        mapRef.current?.off("move", onMove);
+        if (moveFrame) cancelAnimationFrame(moveFrame);
+      };
+    } else {
       fitTo(result.region_bbox, 600);
       draw();
     }
@@ -888,6 +936,7 @@ export default function MapView({
     <BaseLayerControl
       choice={choice}
       hosted={layersHost != null}
+      labeled={controlsHost != null}
       onToggle={(key, on) => setChoice((c) => ({ ...c, [key]: on }))}
     />
   );
@@ -901,8 +950,9 @@ export default function MapView({
     });
   };
 
+  const menu = controlsHost != null;
   const capsule = (
-    <div className={controlsHost ? "map-capsule map-capsule--menu" : "map-capsule"}>
+    <div className={menu ? "map-capsule map-capsule--menu" : "map-capsule"}>
         <button
           type="button"
           aria-label="放大"
@@ -911,6 +961,11 @@ export default function MapView({
           onClick={() => mapRef.current?.zoomIn({ duration: motionDuration(ZOOM_MS) })}
         >
           <Plus aria-hidden />
+          {menu && (
+            <span className="map-capsule__label" aria-hidden="true">
+              放大
+            </span>
+          )}
         </button>
         <button
           type="button"
@@ -920,10 +975,20 @@ export default function MapView({
           onClick={() => mapRef.current?.zoomOut({ duration: motionDuration(ZOOM_MS) })}
         >
           <Minus aria-hidden />
+          {menu && (
+            <span className="map-capsule__label" aria-hidden="true">
+              縮小
+            </span>
+          )}
         </button>
         {layersHost ? createPortal(layers, layersHost) : layers}
         <button type="button" aria-label="對準標記" title="對準標記" disabled={markers.length === 0} onClick={locate}>
           <Locate aria-hidden />
+          {menu && (
+            <span className="map-capsule__label" aria-hidden="true">
+              對準標記
+            </span>
+          )}
         </button>
         <div className="map-attrib" ref={attribRootRef}>
           <button
@@ -936,6 +1001,11 @@ export default function MapView({
             onClick={() => setAttribOpen((open) => !open)}
           >
             <Info aria-hidden />
+            {menu && (
+              <span className="map-capsule__label" aria-hidden="true">
+                地圖出處
+              </span>
+            )}
           </button>
           <div id="map-attribution" className="map-attrib__body" hidden={!attribOpen} ref={attribBodyRef} />
         </div>
@@ -959,10 +1029,12 @@ export default function MapView({
 function BaseLayerControl({
   choice,
   hosted,
+  labeled = false,
   onToggle,
 }: {
   choice: BaseLayerChoice;
   hosted: boolean;
+  labeled?: boolean;
   onToggle: (key: BaseGroup | "metroStationNames", on: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -990,6 +1062,11 @@ function BaseLayerControl({
         onClick={() => setOpen((o) => !o)}
       >
         <Layers aria-hidden />
+        {labeled && (
+          <span className="map-capsule__label" aria-hidden="true">
+            地圖圖層
+          </span>
+        )}
       </button>
       {open && (
         <div id="map-layers-panel" className="map-layers__panel" role="group" aria-label="底圖圖層">

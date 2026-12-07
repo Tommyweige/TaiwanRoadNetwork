@@ -93,7 +93,19 @@ export type SessionAction<R> =
   | { type: "checkStarted"; tab: Mode; token: number }
   | { type: "checkDone"; tab: Mode; token: number; checks: Checks }
   | { type: "patchChecks"; tab: Mode; checks: Checks }
-  | { type: "roomEntered"; code: string; selfId: string; friends: Friend[] }
+  | {
+      type: "roomEntered";
+      code: string;
+      selfId: string;
+      friends: Friend[];
+      restored?: {
+        categories: ShopCategoryId[];
+        objective: Objective;
+        run: R | null;
+        stale: boolean;
+        previous: ObjectiveSummary | null;
+      };
+    }
   | { type: "roomFriends"; friends: Friend[] }
   /** A reconnect landed on a new seat (the old one had expired). Results stay. */
   | { type: "roomReseated"; selfId: string; friends: Friend[] }
@@ -447,10 +459,21 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
 
     case "roomEntered": {
       const soloFriends = s.room.soloFriends ?? s.meeting.friends;
+      const swapped = swapMeetingFriends(s.meeting, a.friends);
+      const meeting = a.restored
+        ? {
+            ...swapped,
+            categories: a.restored.categories,
+            objective: a.restored.objective,
+            run: a.restored.run,
+            stale: a.restored.stale,
+            previous: a.restored.previous,
+          }
+        : swapped;
       return {
         ...s,
         room: { code: a.code, selfId: a.selfId, soloFriends },
-        meeting: swapMeetingFriends(s.meeting, a.friends),
+        meeting,
       };
     }
 

@@ -16,18 +16,24 @@ import {
 } from "./binary";
 import { featherPoints, featherVertexColors, type BBox } from "./searchStyle";
 
+export interface BinaryAttribute {
+  value: Float64Array | Float32Array | Uint8Array;
+  size: number;
+  normalized?: boolean;
+}
+
 /** deck.gl binary data objects, built once per run; their identity must stay stable. */
 export interface BinaryPathData {
   length: number;
   startIndices: Uint32Array;
   /** Set when positions are 32-bit offsets from this lon, lat (deck.gl LNGLAT_OFFSETS). */
   coordinateOrigin?: [number, number, number];
-  attributes: Record<string, { value: Float64Array | Float32Array | Uint8Array; size: number }>;
+  attributes: Record<string, BinaryAttribute>;
 }
 export interface BinaryPointData {
   length: number;
   coordinateOrigin?: [number, number, number];
-  attributes: Record<string, { value: Float64Array | Float32Array | Uint8Array; size: number }>;
+  attributes: Record<string, BinaryAttribute>;
 }
 
 export interface PreparedFriend {
@@ -135,7 +141,7 @@ export function prepareRun(
         attributes: {
           getPath: { value: place(tree.positions), size: 2 },
           getFilterValue: { value: tree.filterValues, size: 1 },
-          getColor: { value: treeColors, size: 4 },
+          getColor: { value: treeColors, size: 4, normalized: true },
         },
       },
       frontier: {
@@ -144,7 +150,7 @@ export function prepareRun(
         attributes: {
           getPosition: { value: place(frontier.positions), size: 2 },
           getFilterValue: { value: frontier.filterValues, size: 2 },
-          getFillColor: { value: frontierColors, size: 4 },
+          getFillColor: { value: frontierColors, size: 4, normalized: true },
         },
       },
     };
@@ -158,7 +164,7 @@ export function prepareRun(
       ...at,
       attributes: {
         getPath: { value: place(r.positions), size: 2 },
-        getColor: { value: roadColors, size: 4 },
+        getColor: { value: roadColors, size: 4, normalized: true },
       },
     },
     friends,
@@ -193,7 +199,7 @@ export function recolorPreparedRun(prepared: PreparedRun, scheme: ColorScheme): 
           ...prepared.roads,
           attributes: {
             ...prepared.roads.attributes,
-            getColor: { value: replaceRgb(oldRoadColor, nextTokens.roadsRgb, roadScale), size: 4 },
+            getColor: { value: replaceRgb(oldRoadColor, nextTokens.roadsRgb, roadScale), size: 4, normalized: true },
           },
         }
       : prepared.roads;
@@ -213,7 +219,7 @@ export function recolorPreparedRun(prepared: PreparedRun, scheme: ColorScheme): 
               ...f.tree,
               attributes: {
                 ...f.tree.attributes,
-                getColor: { value: replaceRgb(oldTreeColor, color), size: 4 },
+                getColor: { value: replaceRgb(oldTreeColor, color), size: 4, normalized: true },
               },
             }
           : f.tree,
@@ -223,7 +229,7 @@ export function recolorPreparedRun(prepared: PreparedRun, scheme: ColorScheme): 
               ...f.frontier,
               attributes: {
                 ...f.frontier.attributes,
-                getFillColor: { value: replaceRgb(oldFrontierColor, light), size: 4 },
+                getFillColor: { value: replaceRgb(oldFrontierColor, light), size: 4, normalized: true },
               },
             }
           : f.frontier,
@@ -239,5 +245,67 @@ export function emptyPreparedRun(scheme: ColorScheme = "dark"): PreparedRun {
     scheme,
     roads: { length: 0, startIndices: new Uint32Array([0]), attributes: {} },
     friends: [],
+  };
+}
+
+/** Zero-copy view of paths `[start, end)` from a prepared BinaryPathData. */
+export function slicePathData(data: BinaryPathData, start: number, end: number): BinaryPathData {
+  const from = Math.max(0, Math.min(start, data.length));
+  const to = Math.max(from, Math.min(end, data.length));
+  const count = to - from;
+  if (count === 0) {
+    return {
+      length: 0,
+      startIndices: new Uint32Array(0),
+      ...(data.coordinateOrigin ? { coordinateOrigin: data.coordinateOrigin } : {}),
+      attributes: {},
+    };
+  }
+  const pathAttr = data.attributes.getPath;
+  const totalVertices = pathAttr ? Math.floor(pathAttr.value.length / pathAttr.size) : 0;
+  const startVertex = data.startIndices[from] ?? 0;
+  const endVertex = to < data.length ? (data.startIndices[to] ?? totalVertices) : totalVertices;
+  const startIndices = new Uint32Array(count);
+  for (let i = 0; i < count; i++) {
+    startIndices[i] = (data.startIndices[from + i] ?? startVertex) - startVertex;
+  }
+  const attributes: Record<string, BinaryAttribute> = {};
+  for (const [key, attr] of Object.entries(data.attributes)) {
+    attributes[key] = {
+      ...attr,
+      value: attr.value.subarray(startVertex * attr.size, endVertex * attr.size),
+    };
+  }
+  return {
+    length: count,
+    startIndices,
+    ...(data.coordinateOrigin ? { coordinateOrigin: data.coordinateOrigin } : {}),
+    attributes,
+  };
+}
+
+/** Zero-copy view of points `[start, end)` from a prepared BinaryPointData. */
+export function slicePointData(data: BinaryPointData, start: number, end: number): BinaryPointData {
+  const from = Math.max(0, Math.min(start, data.length));
+  const to = Math.max(from, Math.min(end, data.length));
+  const count = to - from;
+  if (count === 0) {
+    return {
+      length: 0,
+      ...(data.coordinateOrigin ? { coordinateOrigin: data.coordinateOrigin } : {}),
+      attributes: {},
+    };
+  }
+  const attributes: Record<string, BinaryAttribute> = {};
+  for (const [key, attr] of Object.entries(data.attributes)) {
+    attributes[key] = {
+      ...attr,
+      value: attr.value.subarray(from * attr.size, to * attr.size),
+    };
+  }
+  return {
+    length: count,
+    ...(data.coordinateOrigin ? { coordinateOrigin: data.coordinateOrigin } : {}),
+    attributes,
   };
 }

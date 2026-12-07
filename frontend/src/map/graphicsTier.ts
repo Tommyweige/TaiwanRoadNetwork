@@ -55,6 +55,8 @@ export function resetGraphicsTier(value: boolean | null = null): void {
 
 /** A frame slower than this is not animation any more. */
 export const SLOW_FRAME_MS = 350;
+/** Threshold used when manually playing on a known software renderer: ~6.6 fps. */
+export const LOW_TIER_SLOW_FRAME_MS = 150;
 /** This many slow frames within the last WINDOW frames give up on the animation. */
 const SLOW_FRAMES = 3;
 const WINDOW = 8;
@@ -82,6 +84,8 @@ export class FrameWatch {
   private recent: boolean[] = [];
   private fired = false;
 
+  constructor(private readonly slowFrameMs: number = SLOW_FRAME_MS) {}
+
   reset(): void {
     this.last = null;
     this.start = null;
@@ -98,7 +102,7 @@ export class FrameWatch {
     this.last = nowMs;
     this.start ??= nowMs;
     if (gap <= 0 || nowMs - this.start < WARMUP_MS) return null;
-    this.recent.push(gap > SLOW_FRAME_MS);
+    this.recent.push(gap > this.slowFrameMs);
     if (this.recent.length > WINDOW) this.recent.shift();
     const slow = this.recent.filter(Boolean).length;
     if (slow >= SLOW_FRAMES) {

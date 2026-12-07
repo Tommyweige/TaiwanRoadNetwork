@@ -618,6 +618,20 @@
   padding: 0 16px 16px;
 }
 
+.sheet-action__cats {
+  margin-bottom: 10px;
+}
+
+.sheet-action__cats .shop-categories {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.sheet-action__cats .shop-categories::-webkit-scrollbar {
+  display: none;
+}
+
 .sheet-action .primary {
   width: 100%;
   min-height: 50px;
@@ -684,6 +698,10 @@
   line-height: 1.3125rem;
 }
 
+.chrome-summary__item {
+  white-space: nowrap;
+}
+
 .chrome-result__chevron {
   position: absolute;
   right: 14px;
@@ -744,18 +762,7 @@
   gap: 12px;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .chrome-card,
-  .chrome-result__full,
-  .chrome-result__chevron,
-  button {
-    transition: none;
-  }
-
-  button:active:not(:disabled) {
-    transform: none;
-  }
-}
+/* Reduced motion rules live at the end of styles.css so they always win the cascade over button rules. */
 
 .search-spinner {
   display: inline-block;
@@ -1017,7 +1024,7 @@
 /* Names read as text at rest; the field shows only while editing. */
 .chrome-card .friend-list input,
 .chrome-inspector .friend-list input {
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 8px;
   margin-left: -8px;
   border-radius: 8px;

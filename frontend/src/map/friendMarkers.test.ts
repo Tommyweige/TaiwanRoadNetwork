@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FRIEND_COLORS } from "../components/friends";
-import { SPREAD_PX, avatarInitial, markerTextColor, markerTitle, spreadOffsets } from "./friendMarkers";
+import { SPREAD_PX, avatarInitial, avatarLabels, markerTextColor, markerTitle, spreadOffsets } from "./friendMarkers";
 
 const DARK_TEXT = "#111318";
 const WHITE_TEXT = "#ffffff";
@@ -46,6 +46,17 @@ describe("avatarInitial", () => {
 
   it("falls back to ? when the name is blank", () => {
     expect(avatarInitial("   ")).toBe("?");
+  });
+
+  it("disambiguates colliding initials with two characters", () => {
+    const labels = avatarLabels([
+      { id: "1", slot: 0, name: "小安", color: "#00E5FF", lng: 121.5, lat: 25 },
+      { id: "2", slot: 1, name: "小美", color: "#FF2BD6", lng: 121.6, lat: 25.1 },
+      { id: "3", slot: 2, name: "阿豪", color: "#A6FF00", lng: 121.55, lat: 25.05 },
+    ]);
+    expect(labels.get("1")).toBe("小安");
+    expect(labels.get("2")).toBe("小美");
+    expect(labels.get("3")).toBe("阿");
   });
 });
 

@@ -52,6 +52,17 @@ const FRIEND_SCHEME_RGB: Record<string, SchemeColorEntry> = {
   "#00c0e8": { light: [0, 126, 174], dark: [60, 211, 254] },    // Cyan
   "#00c8b3": { light: [0, 133, 117], dark: [0, 218, 195] },    // Mint
   "#0088ff": { light: [10, 111, 224], dark: [58, 165, 255] },   // Blue
+  // Room palette (backend/app/rooms.py FRIEND_COLORS):
+  "#00e5ff": { light: [0, 118, 145], dark: [0, 229, 255] },
+  "#ff2bd6": { light: [184, 0, 148], dark: [255, 82, 222] },
+  "#a6ff00": { light: [72, 128, 0], dark: [166, 255, 0] },
+  "#ff9f1c": { light: [166, 90, 0], dark: [255, 169, 48] },
+  "#9d4edd": { light: [128, 48, 194], dark: [186, 118, 245] },
+  "#ffe600": { light: [130, 108, 0], dark: [255, 230, 0] },
+  "#ff4d6d": { light: [198, 24, 58], dark: [255, 92, 122] },
+  "#3ddc97": { light: [0, 132, 78], dark: [61, 220, 151] },
+  "#4d96ff": { light: [18, 98, 214], dark: [102, 164, 255] },
+  "#ff7ac6": { light: [176, 36, 120], dark: [255, 122, 198] },
 };
 
 export function parseHexRgb(hex: string): RGB {

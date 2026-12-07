@@ -22,6 +22,8 @@ interface Props {
   showRetry?: boolean;
   /** When false, the wait status and the main button render elsewhere (phone sheet footer). */
   showAction?: boolean;
+  /** When false, category chips are rendered elsewhere (phone collapsed footer). */
+  showCategories?: boolean;
 }
 
 export { OBJECTIVE_LABEL } from "./objective";
@@ -88,8 +90,12 @@ export default function SolveControls(p: Props) {
         p.friendCount === 2 && <p className="hint">{TWO_FRIEND_OBJECTIVE_NOTE}</p>
       )}
       {/* Chosen before solving: the search looks for these shops around the meeting point. */}
-      <ShopCategories categories={p.categories} onToggleCategory={p.onToggleCategory} />
-      <p className="hint">{p.categories.length === 0 ? "選類別可以找附近的店（可以複選）" : "可以複選，再點一次取消"}</p>
+      {p.showCategories !== false && (
+        <>
+          <ShopCategories categories={p.categories} onToggleCategory={p.onToggleCategory} />
+          <p className="hint">{p.categories.length === 0 ? "選類別可以找附近的店（可以複選）" : "可以複選，再點一次取消"}</p>
+        </>
+      )}
       {p.showAction !== false && p.waitMessage && (
         <div className="solve-wait" role="status">
           <p className="hint">{p.waitMessage}</p>

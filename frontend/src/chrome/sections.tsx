@@ -12,7 +12,7 @@ import PlaceSearch from "../components/PlaceSearch";
 import { ROOM_EXPIRED_DETAIL, ROOM_EXPIRED_HEADLINE, ROOM_LINK_BAD_DETAIL, ROOM_PATH_INVALID } from "../rooms/roomLink";
 import ResultPanel, { MeetingDetails } from "../components/ResultPanel";
 import ShopList from "../components/ShopList";
-import SolveControls from "../components/SolveControls";
+import SolveControls, { ShopCategories } from "../components/SolveControls";
 import { solveProgressPercent } from "../components/solveProgress";
 import SpeedPicker from "../components/SpeedPicker";
 import { DESTINATION_COLOR, DESTINATION_ID, destinationName } from "../components/destination";
@@ -357,8 +357,14 @@ export function PrimaryAction({ model }: { model: ChromeModel }) {
   const ready = model.isFixed ? model.canFixed : model.canSolve;
   // A placement warning keeps the button on screen but off, so the reason above it reads as the cause.
   if (!ready && !model.placementBlocked) return null;
+  const showQuickCategories = !model.isFixed && model.sheetSize === "collapsed" && ready;
   return (
     <div className="sheet-action">
+      {showQuickCategories && (
+        <div className="sheet-action__cats">
+          <ShopCategories categories={model.categories} onToggleCategory={model.onToggleCategory} />
+        </div>
+      )}
       <button
         type="button"
         className="primary"
@@ -385,9 +391,10 @@ export function StaleBar({ model }: { model: ChromeModel }) {
 
 export function ResultBlock({ model, attachRef = true }: { model: ChromeModel; attachRef?: boolean }) {
   if (!model.run || !model.shownResult) return null;
+  const showResult = model.finished || Boolean(model.run.keepResultVisible);
   return (
     <div ref={attachRef ? model.resultRef : undefined} className="result-anchor">
-      {model.finished ? (
+      {showResult ? (
         model.isFixed ? (
           <ResultPanel result={model.shownResult} title="目的地" />
         ) : (
@@ -401,7 +408,7 @@ export function ResultBlock({ model, attachRef = true }: { model: ChromeModel; a
                 onSelect={model.onSelectShop}
               />
             ) : (
-              model.finished && <p className="hint">選類別可以找附近的店</p>
+              showResult && <p className="hint">選類別可以找附近的店</p>
             )}
             {model.compareText && <p className="muted compare">{model.compareText}</p>}
           </>
@@ -448,7 +455,7 @@ export function PlaybackBlock({ model }: { model: ChromeModel }) {
         <p className="hint">
           {model.slowNote
             ? "這台裝置畫搜尋動畫太慢，已直接顯示結果。"
-            : "這台裝置沒有顯示卡加速，先直接顯示結果。"}
+            : "這台裝置不支援流暢動畫，已先直接顯示結果。"}
         </p>
         <button type="button" onClick={model.onLoadAnimation} disabled={loading !== null}>
           {loading === null ? "播放搜尋動畫（可能很慢）" : `正在準備動畫… ${Math.round(loading)}%`}
@@ -487,40 +494,56 @@ function SummaryLine({ model }: { model: ChromeModel }) {
 }
 
 function MeetingBody({ model, phone }: { model: ChromeModel; phone: boolean }) {
+  const friendsSection = (
+    <section>
+      <h2>朋友（{model.friends.length}/10）</h2>
+      <UndoToast model={model} />
+      <FriendList
+        friends={model.friends}
+        onRename={model.onRename}
+        onRemove={model.onRemove}
+        warnings={model.warnings}
+        ownFriendId={model.room.selfId}
+        emptyHint=""
+      />
+      {model.notice && <p className="warn">{model.notice}</p>}
+    </section>
+  );
+  const showQuickCategories = phone && !model.isFixed && model.sheetSize === "collapsed" && model.canSolve && !model.run && !model.solving;
+  const solveSection = (
+    <SolveControls
+      categories={model.categories}
+      onToggleCategory={model.onToggleCategory}
+      friendCount={model.friends.length}
+      objective={model.objective}
+      onObjective={model.onObjective}
+      canSolve={model.canSolve}
+      solving={model.solving}
+      onSolve={model.onSolve}
+      solvePhase={model.solvePhase}
+      solveWaitSeconds={model.solveWaitSeconds}
+      prepareProgress={model.prepareProgress}
+      waitMessage={model.waitMessage}
+      onCancelSolve={model.onCancelSolve ?? undefined}
+      onRetrySolve={model.onRetrySolve ?? undefined}
+      showRetry={model.showSolveRetry}
+      showAction={!phone}
+      showCategories={!showQuickCategories}
+    />
+  );
+  if (phone) {
+    return (
+      <>
+        {solveSection}
+        {friendsSection}
+      </>
+    );
+  }
   return (
     <>
-      <section>
-        <h2>朋友（{model.friends.length}/10）</h2>
-        <UndoToast model={model} />
-        <FriendList
-          friends={model.friends}
-          onRename={model.onRename}
-          onRemove={model.onRemove}
-          warnings={model.warnings}
-          ownFriendId={model.room.selfId}
-          emptyHint=""
-        />
-        {model.notice && <p className="warn">{model.notice}</p>}
-      </section>
-      {!phone && <SummaryLine model={model} />}
-      <SolveControls
-        categories={model.categories}
-        onToggleCategory={model.onToggleCategory}
-        friendCount={model.friends.length}
-        objective={model.objective}
-        onObjective={model.onObjective}
-        canSolve={model.canSolve}
-        solving={model.solving}
-        onSolve={model.onSolve}
-        solvePhase={model.solvePhase}
-        solveWaitSeconds={model.solveWaitSeconds}
-        prepareProgress={model.prepareProgress}
-        waitMessage={model.waitMessage}
-        onCancelSolve={model.onCancelSolve ?? undefined}
-        onRetrySolve={model.onRetrySolve ?? undefined}
-        showRetry={model.showSolveRetry}
-        showAction={!phone}
-      />
+      {friendsSection}
+      <SummaryLine model={model} />
+      {solveSection}
     </>
   );
 }

@@ -59,7 +59,11 @@ describe("theme", () => {
   it("ensures every friend route color passes 4.5:1 contrast on its label chip in both schemes", () => {
     const lightChip: [number, number, number] = [255, 255, 255];
     const darkChip: [number, number, number] = [28, 28, 30];
-    for (const hex of FRIEND_COLORS) {
+    const roomColors = [
+      "#00E5FF", "#FF2BD6", "#A6FF00", "#FF9F1C", "#9D4EDD",
+      "#FFE600", "#FF4D6D", "#3DDC97", "#4D96FF", "#FF7AC6",
+    ];
+    for (const hex of [...FRIEND_COLORS, ...roomColors]) {
       expect(wcagContrast(schemeRouteColor(hex, "light"), lightChip), `${hex} light`).toBeGreaterThanOrEqual(4.5);
       expect(wcagContrast(schemeRouteColor(hex, "dark"), darkChip), `${hex} dark`).toBeGreaterThanOrEqual(4.5);
       expect(schemeFrontierColor(hex, "light")).not.toEqual(schemeFrontierColor(hex, "dark"));
