@@ -51,20 +51,33 @@ function usableStation(station: MetroStation): station is MetroStation {
 
 /** One point per station name. A repeated name on the same spot is drawn once. */
 export function metroStationGeoJSON(routes: MetroRoute[]): FeatureCollection<Point, { name: string }> {
-  const kept: MetroStation[] = [];
+  const buckets = new Map<string, MetroStation[]>();
   const features: Feature<Point, { name: string }>[] = [];
   for (const route of routes) {
     for (const station of route.stations ?? []) {
       if (!usableStation(station)) continue;
       const name = station.name.trim();
-      const duplicate = kept.some(
-        (other) =>
-          other.name === name &&
-          Math.hypot(other.lon - station.lon, other.lat - station.lat) < SAME_STATION_DEGREES,
-      );
+      const bx = Math.floor(station.lon / SAME_STATION_DEGREES);
+      const by = Math.floor(station.lat / SAME_STATION_DEGREES);
+      let duplicate = false;
+      for (let dx = -1; dx <= 1 && !duplicate; dx++) {
+        for (let dy = -1; dy <= 1 && !duplicate; dy++) {
+          const cell = buckets.get(`${name}\0${bx + dx},${by + dy}`);
+          if (!cell) continue;
+          for (const other of cell) {
+            if (Math.hypot(other.lon - station.lon, other.lat - station.lat) < SAME_STATION_DEGREES) {
+              duplicate = true;
+              break;
+            }
+          }
+        }
+      }
       if (duplicate) continue;
       const point = { name, lon: station.lon, lat: station.lat };
-      kept.push(point);
+      const key = `${name}\0${bx},${by}`;
+      const cell = buckets.get(key);
+      if (cell) cell.push(point);
+      else buckets.set(key, [point]);
       features.push({
         type: "Feature",
         properties: { name },

@@ -60,7 +60,7 @@
   }
 }
 
-/* While a phone search plays, the map under the glass changes every frame and each blurred
+/* While a search plays, the map under the glass changes every frame and each blurred
    surface is re-blurred with it. Use the solid no-blur materials until it settles. */
 .app.is-animating {
   --glass-blur: none;
@@ -300,6 +300,7 @@
   gap: 8px;
   padding: 8px;
   border-radius: 30px;
+  contain: layout style;
 }
 
 
@@ -372,6 +373,7 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  contain: layout style;
 }
 
 .chrome-scroll {
@@ -444,7 +446,26 @@
   max-height: calc(100svh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 84px);
   border-radius: var(--radius-sheet);
   overflow: hidden;
-  transition: height 350ms var(--ease);
+  contain: layout style;
+  transition: height 220ms var(--ease);
+}
+
+/* On phones the bottom sheet covers half the WebGL map canvas; full-area backdrop-filter
+   blur forces an expensive GPU readback and dual-pass blur on every pan, zoom, and drag frame.
+   Also skip CSS height transitions (animated via compositor-only FLIP transform in PhoneChrome). */
+@media (max-width: 767px) {
+  .chrome-card {
+    transition: none;
+  }
+  .chrome-card.chrome-glass {
+    background: light-dark(rgba(242, 242, 247, 0.94), rgba(28, 28, 30, 0.94));
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .chrome-capsule.chrome-glass::before {
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+  }
 }
 
 /* Collapsed: grabber, mode switch, the next step and the main button. Sized by its content. */
@@ -463,15 +484,21 @@
 .chrome-card[data-size="expanded"] {
   height: 62dvh;
   background: var(--sheet-bg-solid);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
-/* Content fades out at the bottom edge instead of being sliced, with or without a main button
-   below it. The padding is longer than the fade, so the last line rests fully visible. */
+/* Content fades out at the bottom edge on desktop. On phones skip mask-image to avoid an extra compositing pass while scrolling. */
 .chrome-card .chrome-scroll {
   /* A little room above the first heading so the sheet's top edge does not shave it. */
   padding: 6px 16px 24px;
-  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent 100%);
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent 100%);
+}
+
+@media (min-width: 768px) {
+  .chrome-card .chrome-scroll {
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent 100%);
+  }
 }
 
 .chrome-card .chrome-scroll:has(+ .sheet-action) {

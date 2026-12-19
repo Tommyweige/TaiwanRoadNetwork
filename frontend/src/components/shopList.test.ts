@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FairShop } from "../types/api";
-import { SHOP_LIST_TITLE, sortShopsForObjective, topShopBadge } from "./shopList";
+import { SHOP_LIST_TITLE, sortShopsForObjective, topShopBadge } from "./shopRanking";
 
 function shop(name: string, total: number, max: number): FairShop {
   return {

@@ -91,6 +91,10 @@ export interface SceneInput {
   showResult?: boolean;
   /** Time-sliced chunks + how many chunks are active this frame (used on software WebGL). */
   sliced?: { run: SlicedRun; activeChunks: number };
+  /** Phone optimization: fade exploration trees fully out once the result settles, avoiding heavy additive overdraw on pan/zoom. */
+  hideSettledTrees?: boolean;
+  /** Phone optimization: skip background analysis roads (basemap already draws roads) to avoid an extra shader compile and overdraw. */
+  hideRoads?: boolean;
 }
 
 /** Settled-tree opacity while the search plays. */
@@ -100,11 +104,16 @@ export const TREE_OPACITY_SETTLED = 0.15;
 
 /**
  * Tree opacity while playing, or after results once ``exploreFade`` reaches 1 (0..1 over ~400ms).
- * Finished runs keep trees at ``TREE_OPACITY_SETTLED``, not full strength.
+ * Finished runs keep trees at ``TREE_OPACITY_SETTLED``, unless ``hideSettledTrees`` fades them to 0.
  */
-export function treeOpacity(finished: boolean, exploreFade: number, scheme: ColorScheme = "dark"): number {
+export function treeOpacity(
+  finished: boolean,
+  exploreFade: number,
+  scheme: ColorScheme = "dark",
+  hideSettledTrees = false,
+): number {
   const playing = scheme === "light" ? 0.55 : TREE_OPACITY_PLAYING;
-  const settled = scheme === "light" ? 0.18 : TREE_OPACITY_SETTLED;
+  const settled = hideSettledTrees ? 0 : scheme === "light" ? 0.18 : TREE_OPACITY_SETTLED;
   if (!finished) return playing;
   const t = Math.min(1, Math.max(0, exploreFade));
   return playing + (settled - playing) * t;
@@ -123,27 +132,30 @@ export function buildLayers({
   scheme = "dark",
   showResult = finished,
   sliced,
+  hideSettledTrees = false,
+  hideRoads = false,
 }: SceneInput): Layer[] {
   const searchBlend = scheme === "light" ? ALPHA_BLEND : ADDITIVE;
-  const roadsVis = sliced ? false : roadsOpacity(finished, reveal) > 0;
+  const skipRoads = Boolean(sliced || hideRoads);
+  const roadsVis = skipRoads ? false : roadsOpacity(finished, reveal) > 0;
   const layers: Layer[] = [
     new PathLayer({
       id: "roads",
       // A result-only run (no animation) has no roads; the id stays so layer order is stable.
-      data: !sliced && run.roads.length > 0 ? run.roads : [],
+      data: !skipRoads && run.roads.length > 0 ? run.roads : [],
       ...placed(run.roads),
       _pathType: "open",
       getWidth: 1,
       widthUnits: "pixels",
       widthMinPixels: 1,
-      opacity: sliced ? 0 : roadsOpacity(finished, reveal),
+      opacity: skipRoads ? 0 : roadsOpacity(finished, reveal),
       visible: roadsVis,
     }),
   ];
 
   // All trees under all frontiers, so no friend's search buries another's frontier.
   const treeOffsets = friendOffsets(run.friends.length);
-  const currentTreeOpacity = treeOpacity(finished, exploreFade, scheme);
+  const currentTreeOpacity = treeOpacity(finished, exploreFade, scheme, hideSettledTrees);
   if (sliced) {
     const limit = sliced.activeChunks;
     sliced.run.friends.forEach((sf, index) => {
@@ -233,12 +245,13 @@ export function buildLayers({
   const effectiveReveal = finished ? reveal : 1;
   const revealed = effectiveReveal >= 1;
   const pinTitle = endLabel ?? meetingTitle(result);
-  const routes = revealed ? routeLabels(result, 1) : [];
+  const routes = revealed ? cachedRouteLabels(result) : [];
   const shown = project ? visibleLabels(project, result, pinTitle, revealed, routes) : undefined;
-  layers.push(...routeLayers(result, effectiveReveal, scheme));
+  const sharedOrigin = run.friends[0]?.tree.coordinateOrigin ?? run.roads.coordinateOrigin;
+  layers.push(...routeLayers(result, effectiveReveal, scheme, sharedOrigin));
   if (revealed) {
     layers.push(
-      ...meetingPinLayers(result, scheme),
+      ...meetingPinLayers(result, scheme, sharedOrigin),
       routeLabelLayer(shown ? routes.filter((d) => shown.has(`route-${d.friendId}`)) : routes, scheme),
       meetingLabelLayer(result, shown && !shown.has("meeting") ? "" : pinTitle, scheme),
     );
@@ -246,8 +259,101 @@ export function buildLayers({
   return layers;
 }
 
+const fullRoutesCache = new WeakMap<SolveOk, { light?: DrawnRoute[]; dark?: DrawnRoute[] }>();
+const routeLabelsCache = new WeakMap<SolveOk, RouteLabel[]>();
+const meetingDatumCache = new WeakMap<SolveOk["meeting"], [SolveOk["meeting"]]>();
+
+function cachedMeetingDatum(m: SolveOk["meeting"]): [SolveOk["meeting"]] {
+  let box = meetingDatumCache.get(m);
+  if (!box) {
+    box = [m];
+    meetingDatumCache.set(m, box);
+  }
+  return box;
+}
+
+function cachedRouteLabels(result: SolveOk): RouteLabel[] {
+  let labels = routeLabelsCache.get(result);
+  if (!labels) {
+    labels = routeLabels(result, 1);
+    routeLabelsCache.set(result, labels);
+  }
+  return labels;
+}
+
+const ALWAYS_PASS_1: [number, number] = [0, 1];
+const ALWAYS_PASS_2: [[number, number], [number, number]] = [
+  [0, 1],
+  [0.5, 2],
+];
+const CONSTANT_FILTER_1 = 0;
+const CONSTANT_FILTER_2: [number, number] = [0, 1];
+
+function offsetPath(path: LonLat[], origin: [number, number, number]): LonLat[] {
+  const ox = origin[0];
+  const oy = origin[1];
+  return path.map((p): LonLat => [p[0] - ox, p[1] - oy]);
+}
+
+function drawnRoutesFor(
+  result: SolveOk,
+  reveal: number,
+  scheme: ColorScheme,
+  origin?: [number, number, number],
+): DrawnRoute[] {
+  if (reveal >= 1 && !origin) {
+    let byScheme = fullRoutesCache.get(result);
+    if (!byScheme) {
+      byScheme = {};
+      fullRoutesCache.set(result, byScheme);
+    }
+    const existing = byScheme[scheme];
+    if (existing) return existing;
+    const offsets = friendOffsets(result.friends.length);
+    const built: DrawnRoute[] = result.friends.map((f: FriendResult, index) => ({
+      friendId: f.friend_id,
+      color: schemeRouteColor(f.color, scheme),
+      path: f.path,
+      offset: offsets[index] ?? 0,
+    }));
+    byScheme[scheme] = built;
+    return built;
+  }
+  if (reveal >= 1 && origin) {
+    const key = `${scheme}:${origin[0]},${origin[1]}`;
+    let byKey = offsetRoutesCache.get(result);
+    if (!byKey) {
+      byKey = new Map();
+      offsetRoutesCache.set(result, byKey);
+    }
+    const existing = byKey.get(key);
+    if (existing) return existing;
+    const offsets = friendOffsets(result.friends.length);
+    const built: DrawnRoute[] = result.friends.map((f: FriendResult, index) => ({
+      friendId: f.friend_id,
+      color: schemeRouteColor(f.color, scheme),
+      path: offsetPath(f.path, origin),
+      offset: offsets[index] ?? 0,
+    }));
+    byKey.set(key, built);
+    return built;
+  }
+  const offsets = friendOffsets(result.friends.length);
+  return result.friends.map((f: FriendResult, index) => {
+    const trimmed = trimPath(f.path, reveal);
+    return {
+      friendId: f.friend_id,
+      color: schemeRouteColor(f.color, scheme),
+      path: origin ? offsetPath(trimmed, origin) : trimmed,
+      offset: offsets[index] ?? 0,
+    };
+  });
+}
+
+const offsetRoutesCache = new WeakMap<SolveOk, Map<string, DrawnRoute[]>>();
+
 /** Keys ("meeting", "route-<friendId>") of the labels that fit without covering a higher-priority one. */
-function visibleLabels(
+export function visibleLabels(
   project: (p: LonLat) => [number, number],
   result: SolveOk,
   pinTitle: string,
@@ -287,15 +393,25 @@ interface DrawnRoute {
   offset: number;
 }
 
-function routeLayers(result: SolveOk, reveal: number, scheme: ColorScheme): Layer[] {
+function routeLayers(
+  result: SolveOk,
+  reveal: number,
+  scheme: ColorScheme,
+  origin?: [number, number, number],
+): Layer[] {
   const tokens = mapThemeTokens(scheme);
-  const offsets = friendOffsets(result.friends.length);
-  const drawn: DrawnRoute[] = result.friends.map((f: FriendResult, index) => ({
-    friendId: f.friend_id,
-    color: schemeRouteColor(f.color, scheme),
-    path: trimPath(f.path, reveal),
-    offset: offsets[index] ?? 0,
-  }));
+  const drawn = drawnRoutesFor(result, reveal, scheme, origin);
+  // On phone (lite) runs, share LNGLAT_OFFSETS + DataFilterExtension(1) with tree-* so deck.gl
+  // reuses the already-compiled PathLayer shader instead of stalling ~300ms when routes reveal.
+  const shared = origin
+    ? {
+        coordinateSystem: COORDINATE_SYSTEM.LNGLAT_OFFSETS,
+        coordinateOrigin: origin,
+        extensions: [filter1, pathOffset],
+        filterRange: ALWAYS_PASS_1,
+        getFilterValue: CONSTANT_FILTER_1,
+      }
+    : { extensions: [pathOffset] };
   // Contrasting casing under a solid 4 px core so routes stay legible on both light and dark basemaps.
   return [
     new PathLayer<DrawnRoute>({
@@ -307,8 +423,8 @@ function routeLayers(result: SolveOk, reveal: number, scheme: ColorScheme): Laye
       widthUnits: "pixels",
       capRounded: true,
       jointRounded: true,
-      updateTriggers: { getPath: reveal, getColor: scheme },
-      extensions: [pathOffset],
+      updateTriggers: { getPath: reveal >= 1 ? result : reveal, getColor: scheme },
+      ...shared,
       ...({ getOffset: (d: DrawnRoute) => d.offset } as object),
     }),
     new PathLayer<DrawnRoute>({
@@ -320,32 +436,47 @@ function routeLayers(result: SolveOk, reveal: number, scheme: ColorScheme): Laye
       widthUnits: "pixels",
       capRounded: true,
       jointRounded: true,
-      updateTriggers: { getPath: reveal, getColor: scheme },
-      extensions: [pathOffset],
+      updateTriggers: { getPath: reveal >= 1 ? result : reveal, getColor: scheme },
+      ...shared,
       // PathStyleExtension reads getOffset; PathLayer's props type does not list it.
       ...({ getOffset: (d: DrawnRoute) => d.offset } as object),
     }),
   ];
 }
 
-function meetingPinLayers(result: SolveOk, scheme: ColorScheme): Layer[] {
+function meetingPinLayers(result: SolveOk, scheme: ColorScheme, origin?: [number, number, number]): Layer[] {
   const tokens = mapThemeTokens(scheme);
   const m = result.meeting;
+  const data = cachedMeetingDatum(m);
   const at = (d: typeof m): LonLat => [d.lon, d.lat];
+  const atOffset = origin
+    ? (d: typeof m): LonLat => [d.lon - origin[0], d.lat - origin[1]]
+    : at;
+  // Share LNGLAT_OFFSETS + DataFilterExtension(2) with frontier-* to avoid an extra ScatterplotLayer shader compile.
+  const sharedPin = origin
+    ? {
+        coordinateSystem: COORDINATE_SYSTEM.LNGLAT_OFFSETS,
+        coordinateOrigin: origin,
+        extensions: [filter2],
+        filterRange: ALWAYS_PASS_2,
+        getFilterValue: CONSTANT_FILTER_2,
+      }
+    : {};
   return [
     new ScatterplotLayer({
       id: "meeting-glow",
-      data: [m],
-      getPosition: at,
+      data,
+      getPosition: atOffset,
       getFillColor: tokens.meetingGlow,
       getRadius: MEETING_PIN_RADIUS_PX + 6,
       radiusUnits: "pixels",
-      updateTriggers: { getFillColor: scheme },
+      updateTriggers: { getFillColor: scheme, getPosition: origin ? `${origin[0]},${origin[1]}` : "abs" },
+      ...sharedPin,
     }),
     new ScatterplotLayer({
       id: "meeting",
-      data: [m],
-      getPosition: at,
+      data,
+      getPosition: atOffset,
       getFillColor: tokens.meetingFill,
       getLineColor: tokens.meetingStroke,
       stroked: true,
@@ -353,12 +484,17 @@ function meetingPinLayers(result: SolveOk, scheme: ColorScheme): Layer[] {
       radiusUnits: "pixels",
       lineWidthUnits: "pixels",
       getLineWidth: 2,
-      updateTriggers: { getFillColor: scheme, getLineColor: scheme },
+      updateTriggers: {
+        getFillColor: scheme,
+        getLineColor: scheme,
+        getPosition: origin ? `${origin[0]},${origin[1]}` : "abs",
+      },
+      ...sharedPin,
     }),
     // ★ on the pin: it reads as the meeting point, above the basemap's own place names.
     new TextLayer({
       id: "meeting-star",
-      data: [m],
+      data,
       getPosition: at,
       getText: () => "★",
       characterSet: ["★"],
@@ -397,7 +533,7 @@ function meetingLabelLayer(result: SolveOk, title: string, scheme: ColorScheme):
   const m = result.meeting;
   return new TextLayer<typeof m>({
     id: "meeting-label",
-    data: title === "" ? [] : [m],
+    data: title === "" ? EMPTY_MEETING : cachedMeetingDatum(m),
     getPosition: (d: typeof m) => [d.lon, d.lat],
     getText: () => title,
     characterSet: "auto",
@@ -409,6 +545,10 @@ function meetingLabelLayer(result: SolveOk, title: string, scheme: ColorScheme):
     background: true,
     getBackgroundColor: tokens.chipBg,
     backgroundPadding: MEETING_LABEL.padding,
-    updateTriggers: { getColor: scheme, getBackgroundColor: scheme },
+    updateTriggers: { getColor: scheme, getBackgroundColor: scheme, getText: title },
   });
 }
+
+const EMPTY_MEETING: SolveOk["meeting"][] = [];
+
+export { cachedRouteLabels };

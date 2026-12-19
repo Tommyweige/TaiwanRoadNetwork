@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { FairShop, Objective } from "../types/api";
 import { formatKm, formatLocation } from "./format";
-import { SHOP_LIST_TITLE, sortShopsForObjective, topShopBadge } from "./shopList";
+import { SHOP_LIST_TITLE, sortShopsForObjective, topShopBadge } from "./shopRanking";
 import { selectedShop, shopShareText } from "./shops";
 
 /** Ranked real shops. Tapping one draws routes; nothing here is placed on the map. */

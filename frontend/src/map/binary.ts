@@ -182,9 +182,9 @@ export function buildTreePaths(roads: Roads, f: FriendPlayback): FilteredPaths {
 
 /** Every discovered node, filterable by (discoverStep, settleStep). */
 export function buildFrontierPoints(roads: Roads, f: FriendPlayback): FilteredPoints {
-  const settleStepOf = new Map<number, number>();
+  const settleStepOf = new Int32Array(roads.nodeLon.length).fill(-1);
   for (let i = 0; i < f.settleNode.length; i++) {
-    settleStepOf.set(f.settleNode[i] as number, f.settleStep[i] as number);
+    settleStepOf[f.settleNode[i] as number] = f.settleStep[i] as number;
   }
   const n = f.discoverNode.length;
   const positions = new Float64Array(n * 2);
@@ -194,7 +194,8 @@ export function buildFrontierPoints(roads: Roads, f: FriendPlayback): FilteredPo
     positions[i * 2] = roads.nodeLon[node] as number;
     positions[i * 2 + 1] = roads.nodeLat[node] as number;
     filterValues[i * 2] = f.discoverStep[i] as number;
-    filterValues[i * 2 + 1] = settleStepOf.get(node) ?? NEVER_STEP;
+    const settled = settleStepOf[node] as number;
+    filterValues[i * 2 + 1] = settled >= 0 ? settled : NEVER_STEP;
   }
   return { length: n, positions, filterValues };
 }
