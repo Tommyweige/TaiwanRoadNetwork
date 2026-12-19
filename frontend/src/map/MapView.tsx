@@ -24,7 +24,7 @@ import { shouldAnnounceRouteDraw } from "./routeDraw";
 import { SPREAD_MS } from "./searchMotion";
 
 type DeckRuntime = typeof import("./deckRuntime");
-import { routeBounds } from "./routeGeometry";
+import { meetingTitle, routeBounds } from "./routeGeometry";
 import {
   BASE_GROUPS,
   layerVisibility,
@@ -40,7 +40,9 @@ import {
   metroLayerSpec,
   metroStationGeoJSON,
   metroStationLayerSpec,
+  METRO_LAYER_ID,
   METRO_SOURCE_ID,
+  METRO_STATION_LAYER_ID,
   METRO_STATION_SOURCE_ID,
 } from "./metro";
 import "./mapLayers.css";
@@ -189,6 +191,14 @@ function maxPixelRatio(): number {
   return Math.min(typeof window === "undefined" ? 1 : window.devicePixelRatio || 1, 2);
 }
 
+/** deck.gl overlay resolution: cap at 1.5 on phones (44% fewer pixels shaded than 2, same visual line weight). */
+function deckPixelRatio(): number {
+  if (typeof window === "undefined") return 1;
+  const dpr = window.devicePixelRatio || 1;
+  const cap = window.innerWidth < 768 ? 1.5 : 2;
+  return Math.min(dpr, cap);
+}
+
 const REVEAL_MS = 1500;
 /** Exploration trees fade to settled opacity after results. */
 const EXPLORE_FADE_MS = 400;
@@ -253,16 +263,50 @@ function upsertGeoJSON(
   addLayer();
 }
 
+const metroLineCache = new WeakMap<MetroRoute[], FeatureCollection>();
+const metroStationCache = new WeakMap<MetroRoute[], FeatureCollection>();
+
+function cachedMetroLines(routes: MetroRoute[]): FeatureCollection {
+  let data = metroLineCache.get(routes);
+  if (!data) {
+    data = metroGeoJSON(routes);
+    metroLineCache.set(routes, data);
+  }
+  return data;
+}
+
+function cachedMetroStations(routes: MetroRoute[]): FeatureCollection {
+  let data = metroStationCache.get(routes);
+  if (!data) {
+    data = metroStationGeoJSON(routes);
+    metroStationCache.set(routes, data);
+  }
+  return data;
+}
+
 /** Add or refresh the 捷運 lines and their station names. */
 function syncMetro(map: maplibregl.Map, choice: BaseLayerChoice, routes: MetroRoute[], scheme: ColorScheme): void {
   const lineVisibility = choice.metro ? "visible" : "none";
   const nameVisibility = choice.metro && choice.metroStationNames ? "visible" : "none";
-  upsertGeoJSON(map, METRO_SOURCE_ID, metroGeoJSON(routes), () => {
+  upsertGeoJSON(map, METRO_SOURCE_ID, cachedMetroLines(routes), () => {
     map.addLayer(metroLayerSpec(lineVisibility), metroBeforeId(map.getStyle().layers));
   });
-  upsertGeoJSON(map, METRO_STATION_SOURCE_ID, metroStationGeoJSON(routes), () => {
+  upsertGeoJSON(map, METRO_STATION_SOURCE_ID, cachedMetroStations(routes), () => {
     map.addLayer(metroStationLayerSpec(nameVisibility, scheme));
   });
+}
+
+function setMetroVisibility(map: maplibregl.Map, choice: BaseLayerChoice): void {
+  if (map.getLayer?.(METRO_LAYER_ID)) {
+    map.setLayoutProperty(METRO_LAYER_ID, "visibility", choice.metro ? "visible" : "none");
+  }
+  if (map.getLayer?.(METRO_STATION_LAYER_ID)) {
+    map.setLayoutProperty(
+      METRO_STATION_LAYER_ID,
+      "visibility",
+      choice.metro && choice.metroStationNames ? "visible" : "none",
+    );
+  }
 }
 
 export default function MapView({
@@ -375,6 +419,7 @@ export default function MapView({
       zoom: TAIWAN_ZOOM,
       attributionControl: false,
       pixelRatio: maxPixelRatio(),
+      fadeDuration: typeof window !== "undefined" && window.innerWidth < 768 ? 100 : 150,
     });
     map.on("style.load", () => {
       styleReadyRef.current = true;
@@ -391,7 +436,9 @@ export default function MapView({
       map.addImage(event.id, { width: 1, height: 1, data: new Uint8Array(4) });
     });
     const syncZoom = () => {
-      setZoomStop({ min: map.getZoom() <= map.getMinZoom(), max: map.getZoom() >= map.getMaxZoom() });
+      const min = map.getZoom() <= map.getMinZoom();
+      const max = map.getZoom() >= map.getMaxZoom();
+      setZoomStop((prev) => (prev.min === min && prev.max === max ? prev : { min, max }));
     };
     map.on("zoom", syncZoom);
     syncZoom();
@@ -417,7 +464,11 @@ export default function MapView({
     // deck.gl loads after the map: placing friends does not need it.
     void import("./deckRuntime").then((rt) => {
       if (!alive) return;
-      const overlay = new rt.MapLibreOverlay({ interleaved: false, useDevicePixels: maxPixelRatio(), layers: [] });
+      const overlay = new rt.MapLibreOverlay({
+        interleaved: false,
+        useDevicePixels: deckPixelRatio(),
+        layers: [],
+      });
       map.addControl(overlay);
       overlayRef.current = overlay;
       setDeck(rt);
@@ -639,11 +690,10 @@ export default function MapView({
     const map = mapRef.current;
     if (!map || !styleReadyRef.current) return;
     applyChoice(map, choiceRef.current);
-    syncMetro(map, choiceRef.current, metroRef.current, schemeRef.current);
-    map.resize?.();
+    setMetroVisibility(map, choiceRef.current);
   }, [run]);
 
-  // Resize when chrome panels grow or shrink.
+  // Resize when chrome panels grow or shrink, only when dimensions actually changed.
   useEffect(() => {
     const el = container.current;
     const map = mapRef.current;
@@ -652,11 +702,26 @@ export default function MapView({
       map.resize?.();
       return;
     }
-    const ro = new ResizeObserver(() => {
-      map.resize?.();
+    let lastW = el.clientWidth;
+    let lastH = el.clientHeight;
+    let raf = 0;
+    const ro = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      const w = rect ? Math.round(rect.width) : el.clientWidth;
+      const h = rect ? Math.round(rect.height) : el.clientHeight;
+      if (w === lastW && h === lastH) return;
+      lastW = w;
+      lastH = h;
+      raf ||= requestAnimationFrame(() => {
+        raf = 0;
+        map.resize?.();
+      });
     });
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
   }, []);
 
   // Routes often arrive after the style. Draw them without waiting for another toggle.
@@ -715,6 +780,19 @@ export default function MapView({
     const onShow = () => watch.reset();
     document.addEventListener("visibilitychange", onShow);
     window.addEventListener("pageshow", onShow);
+    let lastLabelKey: string | null = null;
+    const labelKeyNow = (): string => {
+      const currentResult = labelResultRef.current ?? result;
+      const pinTitle = pointLabelRef.current ? "" : (run.endLabel ?? meetingTitle(currentResult));
+      const shown = deck.visibleLabels(
+        projectToScreen,
+        currentResult,
+        pinTitle,
+        true,
+        deck.cachedRouteLabels(currentResult),
+      );
+      return [...shown].sort().join("|");
+    };
     const paintLayers = (force = false) => {
       const now = performance.now();
       const playing = player.status === "playing";
@@ -733,6 +811,11 @@ export default function MapView({
         exploreFade = 0;
         exploreStart = null;
       }
+      if (player.status === "finished" && reveal >= 1 && exploreFade >= 1) {
+        lastLabelKey = labelKeyNow();
+      } else {
+        lastLabelKey = null;
+      }
       const activeSliced = slicedRunRef.current;
       const activeChunks = slicePacer && activeSliced ? slicePacer.step(now) : undefined;
       overlay.setProps({
@@ -748,17 +831,22 @@ export default function MapView({
           scheme: schemeRef.current,
           showResult: player.status === "finished" || Boolean(run.keepResultVisible),
           ...(activeSliced && activeChunks !== undefined ? { sliced: { run: activeSliced, activeChunks } } : {}),
+          hideSettledTrees: true,
+          hideRoads: true,
         }),
       });
     };
     const render = (force = false) => paintLayers(force);
-    // Label placement depends on the view, so re-place labels as the map moves (once per frame).
+    // Label placement depends on the view, so re-place labels only when the visible label set changes.
     let moveFrame = 0;
     const onMove = () => {
       moveFrame ||= requestAnimationFrame(() => {
         moveFrame = 0;
-        // While playing there are no labels to re-place, and the player's own frames feed the pacer.
-        if (player.status !== "playing") render();
+        if (player.status === "playing") return;
+        if (player.status === "finished" && reveal >= 1 && exploreFade >= 1 && lastLabelKey !== null) {
+          if (labelKeyNow() === lastLabelKey) return;
+        }
+        render();
       });
     };
     mapRef.current?.on("move", onMove);
@@ -775,7 +863,8 @@ export default function MapView({
       reveal = ms <= 0 ? 1 : easeOutCubic(Math.min(1, (now - revealStart) / ms));
       announce(shouldAnnounceRouteDraw(true, reveal, ms));
       render(true);
-      frame = reveal < 1 ? requestAnimationFrame(tick) : 0;
+      const fadeDone = motionDuration(EXPLORE_FADE_MS) <= 0 || exploreFade >= 1;
+      frame = reveal < 1 || !fadeDone ? requestAnimationFrame(tick) : 0;
     };
     const cancelReveal = () => {
       if (frame) cancelAnimationFrame(frame);
@@ -784,6 +873,7 @@ export default function MapView({
       reveal = run.keepResultVisible ? 1 : 0;
       exploreFade = 0;
       exploreStart = null;
+      lastLabelKey = null;
       announce(false);
     };
     const frameRoutes = () => {
@@ -809,13 +899,16 @@ export default function MapView({
     let exploreFrame = 0;
     let routesFramed = false;
     const runExploreFade = () => {
-      if (player.status !== "finished") return;
+      if (player.status !== "finished" || frame !== 0) {
+        exploreFrame = 0;
+        return;
+      }
       render(true);
       const now = performance.now();
       exploreStart ??= now;
       const fadeMs = motionDuration(EXPLORE_FADE_MS);
       const done = fadeMs <= 0 || now - exploreStart >= fadeMs;
-      if (!done) exploreFrame = requestAnimationFrame(runExploreFade);
+      exploreFrame = done ? 0 : requestAnimationFrame(runExploreFade);
     };
     const draw = () => {
       const ms = run.keepResultVisible ? 0 : motionDuration(REVEAL_MS);
@@ -837,7 +930,8 @@ export default function MapView({
       }
       render(player.status === "finished" || player.status === "paused");
       if (player.status === "finished") {
-        if (exploreFrame === 0) runExploreFade();
+        // Reveal's tick loop already drives exploreFade; only start a separate loop if tick is not running.
+        if (frame === 0 && exploreFrame === 0 && exploreFade < 1) runExploreFade();
       } else if (exploreFrame !== 0) {
         cancelAnimationFrame(exploreFrame);
         exploreFrame = 0;
@@ -880,6 +974,46 @@ export default function MapView({
     };
   }, [run, deck]);
 
+  // Pre-warm deck.gl WebGL shaders one layer per idle slice while there is no run,
+  // so pressing 找集合點 does not stall for ~1.5s compiling shaders synchronously.
+  const warmedRef = useRef(false);
+  useEffect(() => {
+    const overlay = overlayRef.current;
+    if (!overlay || !deck || run || searching || warmedRef.current || lowGraphics()) return;
+    const layers = deck.warmupLayers(true);
+    let idx = 0;
+    let cancelled = false;
+    let timer = 0;
+    let idle = 0;
+    const ric = (
+      window as Window & {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+        cancelIdleCallback?: (id: number) => void;
+      }
+    ).requestIdleCallback;
+    const cic = (window as Window & { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback;
+    const schedule = (fn: () => void) => {
+      if (typeof ric === "function") idle = ric(fn, { timeout: 1000 });
+      else timer = window.setTimeout(fn, 250);
+    };
+    const step = () => {
+      if (cancelled || runDataRef.current) return;
+      if (idx >= layers.length) {
+        warmedRef.current = true;
+        overlay.setProps({ layers: [] });
+        return;
+      }
+      overlay.setProps({ layers: [layers[idx++]!] });
+      schedule(step);
+    };
+    timer = window.setTimeout(() => schedule(step), 600);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      if (idle && typeof cic === "function") cic(idle);
+    };
+  }, [deck, run, searching]);
+
   // While the route is still computing, grow a soft search across the current view.
   useEffect(() => {
     const overlay = overlayRef.current;
@@ -910,8 +1044,9 @@ export default function MapView({
       return;
     }
     const started = performance.now();
+    const spreadPacer = new PaintPacer(LAYER_FRAME_MS, UI_UPDATE_MS);
     let frame = requestAnimationFrame(function tick(now: number) {
-      paint(now - started);
+      if (spreadPacer.frame(now)) paint(now - started);
       frame = requestAnimationFrame(tick);
     });
     return () => {

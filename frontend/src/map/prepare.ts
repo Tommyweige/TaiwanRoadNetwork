@@ -61,6 +61,8 @@ export interface PrepareOptions {
   lite?: boolean;
   /** From the roads bundle; lets `lite` draw each two-way road once. */
   twinFlags?: Uint8Array;
+  /** Skip building background road geometry (phones show the basemap roads instead). */
+  skipRoads?: boolean;
 }
 
 /** Simplification tolerance as a share of the region's longer side (~0.25 px on a phone). */
@@ -111,13 +113,26 @@ export function prepareRun(
   const place = (positions: Float64Array) => (origin ? toOffsets(positions, [origin[0], origin[1]]) : positions);
   const at = origin ? { coordinateOrigin: origin } : {};
 
-  const { r, colors: roadColors } = roadPaths(
-    roads,
-    bbox,
-    tokens.roadsRgb,
-    tokens.roadsAlpha,
-    lite ? options.twinFlags : undefined,
-  );
+  const roadsData: BinaryPathData = options.skipRoads
+    ? { length: 0, startIndices: new Uint32Array(0), ...at, attributes: {} }
+    : (() => {
+        const { r, colors: roadColors } = roadPaths(
+          roads,
+          bbox,
+          tokens.roadsRgb,
+          tokens.roadsAlpha,
+          lite ? options.twinFlags : undefined,
+        );
+        return {
+          length: r.length,
+          startIndices: r.startIndices,
+          ...at,
+          attributes: {
+            getPath: { value: place(r.positions), size: 2 },
+            getColor: { value: roadColors, size: 4, normalized: true },
+          },
+        };
+      })();
   onProgress?.(15);
   const friends = playback.map((f, index) => {
     const color = schemeRouteColor(f.color, scheme);
@@ -158,15 +173,7 @@ export function prepareRun(
   onProgress?.(100);
   return {
     scheme,
-    roads: {
-      length: r.length,
-      startIndices: r.startIndices,
-      ...at,
-      attributes: {
-        getPath: { value: place(r.positions), size: 2 },
-        getColor: { value: roadColors, size: 4, normalized: true },
-      },
-    },
+    roads: roadsData,
     friends,
   };
 }

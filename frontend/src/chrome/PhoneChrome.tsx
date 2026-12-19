@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 
 import { Check, ChevronDown, Ellipsis, Navigation, Share } from "lucide-react";
 import { destinationName } from "../components/destination";
 import { markDismissTap } from "../map/dismissGuard";
+import { motionDuration } from "../map/motion";
 import { selectedPointLabel } from "../map/pointLabel";
 import type { SheetAction, SheetSize } from "../components/sheet";
 import { resultSummary } from "./resultSummary";
@@ -244,6 +245,26 @@ export default function PhoneChrome({
   onControlsHost: (el: HTMLElement | null) => void;
 }) {
   const showResult = model.run !== null && model.shownResult !== null;
+  const cardRef = useRef<HTMLElement>(null);
+  const prevHeightRef = useRef<number | null>(null);
+
+  // FLIP slide via GPU-composited transform instead of transitioning CSS height (avoids ~60 layouts per toggle).
+  useLayoutEffect(() => {
+    const el = cardRef.current;
+    if (!el) return;
+    const nextHeight = el.getBoundingClientRect().height;
+    const prevHeight = prevHeightRef.current;
+    prevHeightRef.current = nextHeight;
+    if (prevHeight === null || Math.abs(nextHeight - prevHeight) < 2) return;
+    const ms = motionDuration(220);
+    if (ms <= 0 || typeof el.animate !== "function") return;
+    const dy = nextHeight - prevHeight;
+    el.animate([{ transform: `translate3d(0, ${dy}px, 0)` }, { transform: "translate3d(0, 0, 0)" }], {
+      duration: ms,
+      easing: "cubic-bezier(0.32, 0.72, 0, 1)",
+    });
+  }, [model.sheetSize]);
+
   return (
     <>
       <div className="chrome-capsule chrome-glass" role="group" aria-label="搜尋">
@@ -251,7 +272,12 @@ export default function PhoneChrome({
         <MapMenu onHost={onControlsHost} />
         <StatusRail model={model} className="status-toast" />
       </div>
-      <section className="chrome-card chrome-glass chrome-glass--readable" data-size={model.sheetSize} aria-label="控制面板">
+      <section
+        ref={cardRef}
+        className="chrome-card chrome-glass chrome-glass--readable"
+        data-size={model.sheetSize}
+        aria-label="控制面板"
+      >
         <Grabber size={model.sheetSize} onSheet={model.onSheet} />
         <div className="sheet-header">
           <ModeSegments model={model} />

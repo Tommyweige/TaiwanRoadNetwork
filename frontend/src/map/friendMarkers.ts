@@ -155,8 +155,20 @@ export function spreadOffsets(
 }
 
 /** Keeps one DOM marker per friend in sync with the friend list. Locked pins cannot be dragged. */
+interface MarkerVisualState {
+  color: string;
+  label: string;
+  title: string;
+  isDestination: boolean;
+  warn: boolean;
+  locked: boolean;
+  offline: boolean;
+  self: boolean;
+}
+
 export class FriendMarkers {
   private readonly markers = new Map<string, maplibregl.Marker>();
+  private readonly visuals = new Map<string, MarkerVisualState>();
   private readonly dragging = new Set<string>();
   private onMove: MoveHandler;
   private onPlace: PlaceHandler | null;
@@ -240,39 +252,63 @@ export class FriendMarkers {
         const cur = marker.getLngLat();
         if (cur.lng !== f.lng || cur.lat !== f.lat) marker.setLngLat([f.lng, f.lat]);
       }
-      const el = marker.getElement();
       const warning = warnings[f.id];
       const isDestination = f.id === DESTINATION_ID;
-      el.classList.toggle("friend-marker--warn", Boolean(warning));
-      el.classList.toggle("friend-marker--locked", isLocked);
-      el.classList.toggle("friend-marker--destination", isDestination);
-      el.classList.toggle("friend-marker--offline", f.online === false);
-      // In a room, the one pin this browser may move is its own: ring it and keep it on top.
-      el.classList.toggle("friend-marker--self", locked.size > 0 && !isLocked);
-      el.style.setProperty("--friend-color", f.color);
-      if (isDestination) {
-        el.style.color = WHITE_TEXT;
-        el.style.textShadow = "none";
-        if (!el.firstElementChild) el.replaceChildren(destinationFlagIcon());
-      } else {
-        const text = markerTextColor(f.color);
-        const label = labels.get(f.id) ?? avatarInitial(f.name);
-        el.style.color = text.color;
-        el.style.textShadow = text.shadow;
-        el.classList.toggle("friend-marker--compact", Array.from(label).length > 1);
-        el.textContent = label;
+      const warn = Boolean(warning);
+      const offline = f.online === false;
+      const self = locked.size > 0 && !isLocked;
+      const label = isDestination ? "" : (labels.get(f.id) ?? avatarInitial(f.name));
+      const title = markerTitle(f.name, warning, isLocked);
+      const prev = this.visuals.get(f.id);
+      if (
+        !prev ||
+        prev.color !== f.color ||
+        prev.label !== label ||
+        prev.title !== title ||
+        prev.isDestination !== isDestination ||
+        prev.warn !== warn ||
+        prev.locked !== isLocked ||
+        prev.offline !== offline ||
+        prev.self !== self
+      ) {
+        const el = marker.getElement();
+        el.classList.toggle("friend-marker--warn", warn);
+        el.classList.toggle("friend-marker--locked", isLocked);
+        el.classList.toggle("friend-marker--destination", isDestination);
+        el.classList.toggle("friend-marker--offline", offline);
+        // In a room, the one pin this browser may move is its own: ring it and keep it on top.
+        el.classList.toggle("friend-marker--self", self);
+        if (!prev || prev.color !== f.color || prev.isDestination !== isDestination) {
+          el.style.setProperty("--friend-color", f.color);
+          if (isDestination) {
+            el.style.color = WHITE_TEXT;
+            el.style.textShadow = "none";
+          } else {
+            const text = markerTextColor(f.color);
+            el.style.color = text.color;
+            el.style.textShadow = text.shadow;
+          }
+        }
+        if (isDestination) {
+          if (!el.firstElementChild) el.replaceChildren(destinationFlagIcon());
+        } else if (!prev || prev.label !== label || prev.isDestination !== isDestination) {
+          el.classList.toggle("friend-marker--compact", Array.from(label).length > 1);
+          el.textContent = label;
+        }
+        if (!prev || prev.title !== title) el.title = title;
+        this.visuals.set(f.id, { color: f.color, label, title, isDestination, warn, locked: isLocked, offline, self });
       }
-      el.title = markerTitle(f.name, warning, isLocked);
     }
     for (const [id, marker] of this.markers) {
       if (!seen.has(id)) {
         marker.remove();
         this.markers.delete(id);
+        this.visuals.delete(id);
         this.dragging.delete(id);
       }
     }
     this.selfId = locked.size > 0 ? (friends.find((f) => !locked.has(f.id))?.id ?? null) : null;
-    this.spread();
+    if (this.dragging.size === 0) this.spread();
   }
 
   private selfId: string | null = null;
@@ -298,5 +334,6 @@ export class FriendMarkers {
   destroy(): void {
     for (const m of this.markers.values()) m.remove();
     this.markers.clear();
+    this.visuals.clear();
   }
 }

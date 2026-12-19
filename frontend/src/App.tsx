@@ -374,7 +374,12 @@ export default function App() {
     if (checkPoints.length === 0 || checkPoints.length > 11) return;
     if (typeof navigator !== "undefined" && navigator.onLine === false) return;
     const tab = mode;
-    const points = checkPoints;
+    const currentChecks = sessionRef.current[tab].checks;
+    const unchecked = checkPoints.filter((p) => {
+      const existing = currentChecks[p.id];
+      return !existing || existing.lng !== p.lng || existing.lat !== p.lat;
+    });
+    if (unchecked.length === 0) return;
     const timer = window.setTimeout(() => {
       if (typeof navigator !== "undefined" && navigator.onLine === false) return;
       const token = ++checkCounter.current;
@@ -382,8 +387,8 @@ export default function App() {
       void (async () => {
         try {
           const api = await getApi();
-          const results = await api.snapCheck(points);
-          dispatch({ type: "checkDone", tab, token, checks: toChecks(points, results) });
+          const results = await api.snapCheck(unchecked);
+          dispatch({ type: "checkDone", tab, token, checks: toChecks(unchecked, results) });
         } catch (e) {
           if (!(e instanceof ApiError)) console.error(e);
         }
@@ -505,19 +510,24 @@ export default function App() {
     onProgress: (pct: number) => void,
     isCurrent: () => boolean,
   ): Promise<{ playback: FriendPlayback[]; prepared: PreparedRun } | null> => {
-    // Phones, and browsers without a GPU that asked for the animation, draw the lighter geometry.
-    const mobile = isPhoneRef.current || lowGraphics();
+    // Both desktop and phone use lighter geometry (LNGLAT_OFFSETS ~1cm precision, sub-pixel
+    // simplification, no redundant background roads layer) so panning and playback stay fast.
     const scheme = currentColorScheme();
     if (api.loadPreparedRun) {
       const loaded = await api.loadPreparedRun(result.run_id, result.region_bbox, onProgress, {
-        lite: mobile,
+        lite: true,
+        skipRoads: true,
         scheme,
       });
       return isCurrent() ? loaded : null;
     }
     const [roads, pb] = await Promise.all([api.roads(result.run_id), api.playback(result.run_id)]);
     if (!isCurrent()) return null;
-    const prepared = await prepareRunAsync(roads, pb, result.region_bbox, onProgress, { lite: mobile, scheme });
+    const prepared = await prepareRunAsync(roads, pb, result.region_bbox, onProgress, {
+      lite: true,
+      skipRoads: true,
+      scheme,
+    });
     return isCurrent() ? { playback: pb, prepared } : null;
   };
 
@@ -992,7 +1002,7 @@ export default function App() {
   };
 
 
-  const isAnimating = isPhone && (solving || drawingRoutes || run?.player.status === "playing");
+  const isAnimating = solving || drawingRoutes || run?.player.status === "playing";
 
   return (
     <div className={isAnimating ? "app is-animating" : "app"}>

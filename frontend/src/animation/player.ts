@@ -69,8 +69,14 @@ class FriendIndex {
     this.discoverStepSorted = discoverSorted ? f.discoverStep : Int32Array.from(f.discoverStep).sort();
 
     let size = 0;
-    for (const n of f.settleNode) if (n + 1 > size) size = n + 1;
-    for (const n of f.discoverNode) if (n + 1 > size) size = n + 1;
+    for (let i = 0; i < f.settleNode.length; i++) {
+      const n = (f.settleNode[i] as number) + 1;
+      if (n > size) size = n;
+    }
+    for (let i = 0; i < f.discoverNode.length; i++) {
+      const n = (f.discoverNode[i] as number) + 1;
+      if (n > size) size = n;
+    }
 
     this.nodeSettleStep = new Int32Array(size).fill(NEVER);
     this.nodeDiscoverStep = new Int32Array(size).fill(NEVER);
