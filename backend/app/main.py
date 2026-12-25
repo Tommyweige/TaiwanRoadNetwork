@@ -21,6 +21,7 @@ from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddle
 from app import coverage, metro
 from app.geocode import Geocoder, GeocodeUnavailable
 from app.places.categories import SHOP_CATEGORY_IDS, ordered_categories
+from app.places.google_place_id import GooglePlaceIdResolver
 from app.service import (
     DATA_SOURCE,
     DESTINATION_ID,
@@ -44,7 +45,14 @@ OFF_ISLAND_MESSAGE = "不在台灣本島"
 async def lifespan(app: FastAPI):
     cache_dir = os.environ.get("TRN_CACHE_DIR") or str(DEFAULT_CACHE_DIR)
     app.state.service = load_service(cache_dir)
+    place_cache = (
+        os.environ.get("TRN_GOOGLE_PLACE_CACHE")
+        or str(Path(cache_dir) / "google_place_ids.sqlite")
+    )
+    app.state.google_places = GooglePlaceIdResolver(cache_path=place_cache)
     yield
+    app.state.google_places.close()
+    app.state.google_places = None
     app.state.service = None
 
 
@@ -60,6 +68,7 @@ app.add_middleware(
 )
 # One process-wide geocoder so its throttle and cache are shared; tests replace it.
 app.state.geocoder = Geocoder()
+app.state.google_places = GooglePlaceIdResolver()
 
 
 # --- models -----------------------------------------------------------------------
@@ -539,6 +548,39 @@ def run_playback_bin(run_id: str, service: Service, request: Request) -> Respons
         return _bundle_response(service, request, run_id, "playback.bin")
     except RunNotFoundError as exc:
         raise _not_found(exc) from None
+
+
+class GooglePlaceIdRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+    county: str | None = Field(default=None, max_length=40)
+    district: str | None = Field(default=None, max_length=40)
+
+
+class GooglePlaceIdResponse(BaseModel):
+    google_place_id: str | None
+    source: Literal["cache", "api", "miss", "unconfigured", "error"]
+
+
+@app.post("/api/places/google-id", response_model=GooglePlaceIdResponse)
+async def resolve_google_place_id(
+    req: GooglePlaceIdRequest,
+    request: Request,
+) -> GooglePlaceIdResponse:
+    resolver: GooglePlaceIdResolver = request.app.state.google_places
+    result = await run_in_threadpool(
+        resolver.resolve,
+        name=req.name,
+        lat=req.lat,
+        lon=req.lon,
+        county=req.county,
+        district=req.district,
+    )
+    return GooglePlaceIdResponse(
+        google_place_id=result.google_place_id,
+        source=result.source,
+    )
 
 
 @app.get("/api/runs/{run_id}/events", response_model=EventsPage)

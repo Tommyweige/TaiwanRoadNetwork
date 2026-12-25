@@ -1,29 +1,88 @@
 import { useEffect, useState } from "react";
 
 export type ColorScheme = "light" | "dark";
+export type ThemePreference = "system" | "light" | "dark";
 
 const LIGHT_QUERY = "(prefers-color-scheme: light)";
+const THEME_STORAGE_KEY = "trn.themePreference";
+const THEME_EVENT = "trn:theme-change";
 
-/** Current system color scheme. Defaults to dark when media queries are unavailable (e.g. jsdom). */
+function readStoredPreference(): ThemePreference {
+  try {
+    if (typeof localStorage === "undefined") return "system";
+    const val = localStorage.getItem(THEME_STORAGE_KEY);
+    if (val === "light" || val === "dark" || val === "system") return val;
+  } catch {
+    // Ignore storage errors in private mode.
+  }
+  return "system";
+}
+
+function applyRootColorScheme(pref: ThemePreference): void {
+  if (typeof document === "undefined") return;
+  document.documentElement.style.colorScheme = pref === "system" ? "light dark" : pref;
+}
+
+export function getThemePreference(): ThemePreference {
+  return readStoredPreference();
+}
+
+export function setThemePreference(pref: ThemePreference): void {
+  try {
+    if (typeof localStorage !== "undefined") localStorage.setItem(THEME_STORAGE_KEY, pref);
+  } catch {
+    // Ignore storage errors.
+  }
+  applyRootColorScheme(pref);
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(THEME_EVENT, { detail: pref }));
+  }
+}
+
+export function useThemePreference(): [ThemePreference, (pref: ThemePreference) => void] {
+  const [pref, setPref] = useState<ThemePreference>(() => readStoredPreference());
+  useEffect(() => {
+    applyRootColorScheme(pref);
+  }, [pref]);
+  useEffect(() => {
+    const onChange = () => setPref(readStoredPreference());
+    window.addEventListener(THEME_EVENT, onChange);
+    return () => window.removeEventListener(THEME_EVENT, onChange);
+  }, []);
+  return [pref, setThemePreference];
+}
+
+/** Current effective color scheme (respects manual override, otherwise follows system). */
 export function currentColorScheme(): ColorScheme {
+  const pref = readStoredPreference();
+  if (pref === "light" || pref === "dark") return pref;
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") return "dark";
   return window.matchMedia(LIGHT_QUERY).matches ? "light" : "dark";
 }
 
-/** Subscribes to live prefers-color-scheme changes without reloading the page. */
+/** Subscribes to live theme preference & prefers-color-scheme changes without reloading. */
 export function useColorScheme(): ColorScheme {
   const [scheme, setScheme] = useState<ColorScheme>(currentColorScheme);
   useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const mql = window.matchMedia(LIGHT_QUERY);
-    const update = (e?: MediaQueryListEvent) => setScheme((e ? e.matches : mql.matches) ? "light" : "dark");
-    update();
-    if (typeof mql.addEventListener === "function") {
-      mql.addEventListener("change", update);
-      return () => mql.removeEventListener("change", update);
+    const sync = () => setScheme(currentColorScheme());
+    sync();
+    window.addEventListener(THEME_EVENT, sync);
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return () => window.removeEventListener(THEME_EVENT, sync);
     }
-    mql.addListener?.(update);
-    return () => mql.removeListener?.(update);
+    const mql = window.matchMedia(LIGHT_QUERY);
+    if (typeof mql.addEventListener === "function") {
+      mql.addEventListener("change", sync);
+      return () => {
+        window.removeEventListener(THEME_EVENT, sync);
+        mql.removeEventListener("change", sync);
+      };
+    }
+    mql.addListener?.(sync);
+    return () => {
+      window.removeEventListener(THEME_EVENT, sync);
+      mql.removeListener?.(sync);
+    };
   }, []);
   return scheme;
 }
@@ -44,7 +103,7 @@ interface SchemeColorEntry {
 const FRIEND_SCHEME_RGB: Record<string, SchemeColorEntry> = {
   "#00c3d0": { light: [0, 122, 140], dark: [0, 210, 224] },     // Teal
   "#ff8d28": { light: [197, 83, 0], dark: [255, 159, 67] },     // Orange
-  "#6155f5": { light: [86, 74, 222], dark: [138, 150, 255] },   // Indigo
+  "#6155f5": { light: [76, 62, 208], dark: [138, 150, 255] },   // Indigo
   "#34c759": { light: [0, 137, 50], dark: [48, 209, 88] },      // Green
   "#ff2d55": { light: [217, 18, 40], dark: [255, 79, 114] },    // Pink
   "#b02fc2": { light: [176, 47, 194], dark: [224, 102, 255] },  // Purple

@@ -292,10 +292,10 @@ describe("buildLayers labels", () => {
     expect(mapData(all, "route-labels", "getText")).toEqual([]);
   });
 
-  it("draws route labels at 15px and the meeting label at 17px", () => {
+  it("draws route labels at 13.5px and the meeting label at 16px", () => {
     const all = layers(true, 1);
-    expect(props(all, "route-labels")).toMatchObject({ getSize: 15, backgroundPadding: [7, 4] });
-    expect(props(all, "meeting-label")).toMatchObject({ getSize: 17, backgroundPadding: [8, 4] });
+    expect(props(all, "route-labels")).toMatchObject({ getSize: 13.5, backgroundPadding: [10, 4] });
+    expect(props(all, "meeting-label")).toMatchObject({ getSize: 16, backgroundPadding: [9, 5] });
   });
 
   it("hangs each route label below its midpoint, clear of the end markers", () => {

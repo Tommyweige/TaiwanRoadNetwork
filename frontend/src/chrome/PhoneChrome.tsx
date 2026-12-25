@@ -4,12 +4,15 @@ import RoomPanel from "../components/RoomPanel";
 import { markDismissTap } from "../map/dismissGuard";
 import { motionDuration } from "../map/motion";
 import type { SheetAction, SheetSize } from "../components/sheet";
+import BrandMark from "./BrandMark";
 import type { ChromeModel } from "./model";
 import {
+  conditionSummaryText,
   EditView,
   Footnote,
   ModeSegments,
   PhoneTopNotices,
+  PlaybackBlock,
   PrimaryAction,
   ResultView,
   SearchBlock,
@@ -139,6 +142,7 @@ export default function PhoneChrome({
   const showRoomButton = model.mode === "meeting";
   const inRoom = model.room.selfId !== null && model.room.code !== null;
   const showRoomSheet = showRoomButton && model.roomOpen;
+  const compactResultHalf = model.view === "result" && model.sheetSize === "half";
 
   // FLIP slide via GPU-composited transform instead of transitioning CSS height (avoids ~60 layouts per toggle).
   useLayoutEffect(() => {
@@ -176,16 +180,32 @@ export default function PhoneChrome({
         <MapMenu onHost={onControlsHost} />
         <StatusRail model={model} className="status-toast" />
       </div>
+      {model.sheetSize === "expanded" && (
+        <div
+          className="phone-sheet-backdrop"
+          aria-hidden="true"
+          onClick={() => model.onSheet({ type: "set", size: "half" })}
+        />
+      )}
       <section
         ref={cardRef}
-        className="chrome-card chrome-glass chrome-glass--readable"
+        className={compactResultHalf ? "chrome-card chrome-glass chrome-glass--readable is-result-half" : "chrome-card chrome-glass chrome-glass--readable"}
         data-size={model.sheetSize}
         aria-label="控制面板"
       >
         <Grabber size={model.sheetSize} onSheet={model.onSheet} />
         <div className="sheet-header">
-          <ModeSegments model={model} />
-          {showRoomButton && (
+          {compactResultHalf ? (
+            <div className="sheet-result-half-head">
+              <span className="sheet-result-half-head__text">{conditionSummaryText(model)}</span>
+              <button type="button" className="result-summary-bar__edit" onClick={model.onEditConditions}>
+                編輯
+              </button>
+            </div>
+          ) : (
+            <ModeSegments model={model} />
+          )}
+          {showRoomButton && !compactResultHalf && (
             <button
               ref={roomToggleRef}
               type="button"
@@ -200,26 +220,54 @@ export default function PhoneChrome({
           <button
             type="button"
             className="sheet-collapse-btn"
-            aria-label={model.sheetSize === "collapsed" ? "展開控制面板" : "收合控制面板"}
-            aria-expanded={model.sheetSize !== "collapsed"}
+            aria-label={model.sheetSize === "expanded" ? "收合控制面板" : "展開控制面板"}
+            aria-expanded={model.sheetSize === "expanded"}
             onClick={() =>
               model.onSheet(
-                model.sheetSize === "collapsed"
-                  ? { type: "set", size: model.view === "result" ? "half" : "expanded" }
-                  : { type: "set", size: "collapsed" },
+                model.sheetSize === "expanded"
+                  ? { type: "set", size: model.view === "result" ? "half" : "collapsed" }
+                  : { type: "set", size: "expanded" },
               )
             }
           >
-            {model.sheetSize === "collapsed" ? <ChevronUp size={18} aria-hidden /> : <ChevronDown size={18} aria-hidden />}
+            {model.sheetSize === "expanded" ? <ChevronDown size={18} aria-hidden /> : <ChevronUp size={18} aria-hidden />}
           </button>
         </div>
         <div className="chrome-scroll">
+          {model.view === "edit" && model.friends.length === 0 && !model.isFixed && (
+            <div className="phone-brand-row">
+              <BrandMark size={18} />
+              <span className="phone-brand-row__name">約哪見</span>
+              <span className="phone-brand-row__tag">台灣找集合點</span>
+            </div>
+          )}
           <PhoneTopNotices model={model} />
           <div className="sheet-body">
             {model.view === "result" ? <ResultView model={model} phone /> : <EditView model={model} phone />}
+            {compactResultHalf && (
+              <button
+                type="button"
+                className="phone-expand-cue"
+                onClick={() => model.onSheet({ type: "set", size: "expanded" })}
+              >
+                <ChevronUp size={15} aria-hidden />
+                <span>
+                  {model.shownResult && (model.shownResult.shops?.length ?? 0) > 0
+                    ? `查看全部 ${model.shownResult.shops?.length} 間推薦店家`
+                    : model.isFixed
+                      ? "查看大家的車程比較"
+                      : "展開車程比較"}
+                </span>
+              </button>
+            )}
             <Footnote model={model} />
           </div>
         </div>
+        {model.view === "result" && model.run && model.shownResult && model.animated && (
+          <div className="phone-playback-dock">
+            <PlaybackBlock model={model} />
+          </div>
+        )}
         <PrimaryAction model={model} />
       </section>
       {showRoomSheet && (

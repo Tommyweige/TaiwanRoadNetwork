@@ -22,6 +22,7 @@ import { formatKm } from "./components/format";
 import { friendPlaced, toFriendInputs, withFriendNames } from "./components/friends";
 import type { StepMode } from "./components/PlaybackControls";
 import { defaultTarget, suggestionCenter, type SearchTarget } from "./components/search";
+import type { ShopCategoryId } from "./components/shopCategories";
 import { roomCodeFromPath } from "./rooms/roomLink";
 import {
   forgetRoomSolve,
@@ -96,6 +97,8 @@ export default function App() {
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const [stepMode, setStepMode] = useState<StepMode>("node");
+  const [categoryDraft, setCategoryDraft] = useState<ShopCategoryId[] | null>(null);
+  const expandAfterApplyRef = useRef(false);
   const [graph, setGraph] = useState<GraphStatus | "unreachable" | null>(null);
   const [metroRoutes, setMetroRoutes] = useState<MetroRoute[]>([]);
   /** Monotonic id of each run. A tab stores the one it is waiting on. */
@@ -292,6 +295,7 @@ export default function App() {
     if (leaving && (leaving.status === "playing" || leaving.status === "paused")) leaving.skipToEnd();
     if (m !== "meeting") setRoomOpen(false);
     setAnimationErrorState(null);
+    setCategoryDraft(null);
     dispatch({ type: "setMode", mode: m });
     setCamera((prev) => ({ event: "tab-switched", seq: (prev?.seq ?? 0) + 1 }));
   };
@@ -406,16 +410,17 @@ export default function App() {
 
   const checkKey = JSON.stringify(checkPoints.map((p) => ({ id: p.id, lng: p.lng, lat: p.lat })));
 
+  const currentPanelView = panelView[mode];
   useEffect(() => {
     setSearchNote(null);
-  }, [mode]);
+  }, [mode, currentPanelView]);
 
   useEffect(() => {
     if (!offIsland && searchNote === null) return;
     const id = window.setTimeout(() => {
       setOffIsland(false);
       setSearchNote(null);
-    }, 6000);
+    }, 3500);
     return () => window.clearTimeout(id);
   }, [offIsland, searchNote]);
 
@@ -637,6 +642,7 @@ export default function App() {
       const player = new Player(loaded.playback, DEFAULT_ANIMATION_MS);
       player.play(performance.now());
       setSlowNote(false);
+      if (isPhone) dispatchSheet({ type: "set", size: "collapsed" });
       dispatch({
         type: "runReplaced",
         tab,
@@ -926,7 +932,14 @@ export default function App() {
     const runId = run?.result.run_id ?? null;
     if (!run || !finished || runId === null || collapsedForRun.current === runId) return;
     collapsedForRun.current = runId;
-    if (isPhone) dispatchSheet({ type: "resultShown" });
+    if (isPhone) {
+      if (expandAfterApplyRef.current) {
+        expandAfterApplyRef.current = false;
+        dispatchSheet({ type: "set", size: "expanded" });
+      } else {
+        dispatchSheet({ type: "resultShown" });
+      }
+    }
   }, [run, finished, isPhone]);
 
   // On phones, a new error raises the sheet so the whole message is readable above the tab bar.
@@ -1010,7 +1023,13 @@ export default function App() {
     mode,
     onMode,
     view: effectiveView,
-    onEditConditions: () => setPanelView((prev) => ({ ...prev, [mode]: "edit" })),
+    onEditConditions: () => {
+      if (mode === "meeting" && categoryDraft !== null) {
+        dispatch({ type: "setCategories", categories: categoryDraft });
+        setCategoryDraft(null);
+      }
+      setPanelView((prev) => ({ ...prev, [mode]: "edit" }));
+    },
     onShowResult: () => {
       if (run !== null && shownResult !== null) {
         setPanelView((prev) => ({ ...prev, [mode]: "result" }));
@@ -1059,11 +1078,23 @@ export default function App() {
     canSolve: !tooFew && !placementBlocked,
     onSolve: () => void onSolve(),
     categories: session.meeting.categories,
+    categoryDraft,
+    onDraftCategories: (next) => {
+      setCategoryDraft(next === null ? null : [...next]);
+    },
     onToggleCategory: (id) => {
-      const hadRun = sessionRef.current.meeting.run !== null || sessionRef.current.meeting.solving;
+      setCategoryDraft(null);
       dispatch({ type: "toggleCategory", id });
       setShopPick(null);
-      if (panelView.meeting === "edit" || !hadRun) return;
+    },
+    onApplyCategories: (categories) => {
+      setCategoryDraft(null);
+      dispatch({ type: "setCategories", categories: [...categories] });
+      setShopPick(null);
+      if (isPhone && categories.length > 0) {
+        expandAfterApplyRef.current = true;
+        dispatchSheet({ type: "set", size: "expanded" });
+      }
       queueMicrotask(() => {
         if (
           sessionRef.current.meeting.friends.filter(friendPlaced).length >= 2 &&

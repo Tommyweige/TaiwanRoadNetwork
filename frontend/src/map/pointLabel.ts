@@ -10,6 +10,8 @@ export interface SelectedPoint {
   road?: string | null;
   /** Shop name when the pin sits on a real shop. */
   name?: string | null;
+  /** Optional verified Google Maps place_id (never an OSM id). */
+  googlePlaceId?: string | null;
 }
 
 /** 縣市, 區, and the road name. Named places open Google Maps directly; road points fall back to coordinates. */

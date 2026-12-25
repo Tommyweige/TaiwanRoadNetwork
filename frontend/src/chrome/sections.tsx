@@ -15,10 +15,10 @@ import {
   ROOM_PATH_INVALID,
   roomInviteCopyText,
 } from "../rooms/roomLink";
-import ResultPanel, { MeetingDetails } from "../components/ResultPanel";
+import ResultPanel, { MeetingDetails, ResultNotes } from "../components/ResultPanel";
 import ShopList from "../components/ShopList";
 import SolveControls, { OBJECTIVE_LABEL, ShopCategories } from "../components/SolveControls";
-import { SHOP_CATEGORIES } from "../components/shopCategories";
+import { SHOP_CATEGORIES, type ShopCategoryId } from "../components/shopCategories";
 import { solveProgressPercent } from "../components/solveProgress";
 import { DESTINATION_COLOR, DESTINATION_ID, destinationName } from "../components/destination";
 import { OFF_ISLAND_MESSAGE } from "../map/island";
@@ -394,14 +394,14 @@ export function PhoneTopNotices({ model }: { model: ChromeModel }) {
           {(canUseLocation || (emptyMeeting && !inRoom)) && (
             <div className="sheet-lead__actions">
               {canUseLocation && (
-                <button type="button" className="link" onClick={model.onUseMyLocation}>
-                  <LocateFixed size={18} aria-hidden />
+                <button type="button" className="bordered sheet-lead__pill" onClick={model.onUseMyLocation}>
+                  <LocateFixed size={16} aria-hidden />
                   用我的位置
                 </button>
               )}
               {emptyMeeting && !inRoom && (
-                <button type="button" className="link" onClick={model.onOpenRoomPanel}>
-                  <Users size={18} aria-hidden />
+                <button type="button" className="outline sheet-lead__pill" onClick={model.onOpenRoomPanel}>
+                  <Users size={16} aria-hidden />
                   加入或開房間
                 </button>
               )}
@@ -563,29 +563,28 @@ function DesktopEditLead({ model }: { model: ChromeModel }) {
   return (
     <div className="sheet-lead" ref={root}>
       <RoomLeadAlerts model={model} />
-      {!model.run && model.friends.length === 0 && !model.room.roomExpired && !model.room.linkError && (
-        <p className="hint chrome-intro">放上大家的位置，找出最公平的聚餐地點（未含即時塞車）。</p>
-      )}
       {step && (
-        <>
-          <p className="sheet-lead__text">{step}</p>
+        <div className="edit-hero-empty">
+          <p className="sheet-lead__text">
+            {emptyMeeting && !inRoom ? "放上大家的位置，點一下就能找到最公平的聚餐地點。" : step}
+          </p>
           {(canUseLocation || (emptyMeeting && !inRoom)) && (
             <div className="sheet-lead__actions">
               {canUseLocation && (
-                <button type="button" className="link" onClick={model.onUseMyLocation}>
-                  <LocateFixed size={18} aria-hidden />
+                <button type="button" className="bordered sheet-lead__pill" onClick={model.onUseMyLocation}>
+                  <LocateFixed size={16} aria-hidden />
                   用我的位置
                 </button>
               )}
               {emptyMeeting && !inRoom && (
-                <button type="button" className="link" onClick={model.onOpenRoomPanel}>
-                  <Users size={18} aria-hidden />
+                <button type="button" className="outline sheet-lead__pill" onClick={model.onOpenRoomPanel}>
+                  <Users size={16} aria-hidden />
                   加入或開房間
                 </button>
               )}
             </div>
           )}
-        </>
+        </div>
       )}
     </div>
   );
@@ -652,6 +651,13 @@ export function EditView({ model, phone = false }: { model: ChromeModel; phone?:
           {!phone && (
             <div className="controls">
               <SolveWait model={model} />
+              {!model.canFixed && !model.solving && (
+                <p className="solve-ready-hint">
+                  {model.destination === null
+                    ? "先設目的地，再加入出發的人"
+                    : "再加 1 位出發的人即可開始計算"}
+                </p>
+              )}
               <button
                 type="button"
                 className="primary"
@@ -687,7 +693,7 @@ export function EditView({ model, phone = false }: { model: ChromeModel; phone?:
               onRemove={model.onRemove}
               warnings={model.warnings}
               ownFriendId={model.room.selfId}
-              emptyHint=""
+              emptyHint={phone ? "" : "點地圖或上方搜尋新增第一位朋友"}
             />
             {model.notice && <p className="warn">{model.notice}</p>}
           </section>
@@ -720,13 +726,22 @@ export function EditView({ model, phone = false }: { model: ChromeModel; phone?:
           <p className="error" role="alert">
             {model.error}
           </p>
+          {!model.isFixed && model.categories.length > 0 && model.error.includes("這幾類沒有") && (
+            <button
+              type="button"
+              className="link status-rail--error__action"
+              onClick={() => model.onApplyCategories([])}
+            >
+              清除類別，只找中間路口
+            </button>
+          )}
         </div>
       )}
     </div>
   );
 }
 
-function conditionSummaryText(model: ChromeModel): string {
+export function conditionSummaryText(model: ChromeModel): string {
   const placedCount = model.friends.filter(friendPlaced).length;
   if (model.isFixed) {
     return `${placedCount} 人出發 · 到指定地點`;
@@ -740,6 +755,117 @@ function conditionSummaryText(model: ChromeModel): string {
     ...(categoryLabels.length > 0 ? [categoryLabels.join("/")] : []),
   ];
   return parts.join(" · ");
+}
+
+export function ResultSummaryBar({ model }: { model: ChromeModel }) {
+  return (
+    <div className="result-summary-bar">
+      <span className="result-summary-bar__text">{conditionSummaryText(model)}</span>
+      <button type="button" className="result-summary-bar__edit" onClick={model.onEditConditions}>
+        編輯
+      </button>
+    </div>
+  );
+}
+
+function categoriesKey(ids: readonly ShopCategoryId[]): string {
+  return [...ids].sort().join(",");
+}
+
+function resetNearestScrollTop(el: HTMLElement | null) {
+  const scroller = el?.closest(".chrome-scroll");
+  if (scroller instanceof HTMLElement) scroller.scrollTop = 0;
+}
+
+function ResultNearbySection({ model }: { model: ChromeModel }) {
+  const sectionRef = useRef<HTMLElement>(null);
+  const committedKey = categoriesKey(model.categories);
+  const draft = model.categoryDraft ?? model.categories;
+  const isDirty = categoriesKey(draft) !== committedKey;
+
+  useEffect(() => {
+    resetNearestScrollTop(sectionRef.current);
+  }, [committedKey]);
+
+  if (!model.shownResult) return null;
+  const shops = model.shownResult.shops ?? [];
+  const toggleDraft = (id: ShopCategoryId) => {
+    const next = draft.includes(id) ? draft.filter((item) => item !== id) : [...draft, id];
+    model.onDraftCategories(categoriesKey(next) === committedKey ? null : next);
+  };
+  const isClearAction = isDirty && draft.length === 0;
+  const applyLabel = isClearAction
+    ? "清除類別"
+    : model.categories.length === 0
+      ? `找附近的店（${draft.length}）`
+      : `套用（${draft.length}）`;
+
+  const promptText = isDirty
+    ? draft.length === 0
+      ? "已取消全部類別，確認後回到純集合點"
+      : `已暫選 ${draft.length} 個類別，按下方確認`
+    : shops.length > 0
+      ? "篩選附近店家"
+      : model.categories.length > 0
+        ? "附近找不到符合所選類別的店家，試試換個類別或移動位置。"
+        : "選類別可以找附近的店";
+
+  const showMeta = !isDirty && (shops.length > 0 || model.categories.length === 0);
+  const metaText = shops.length > 0 ? "可複選" : model.categories.length === 0 ? "可複選" : "";
+
+  const actionBar = isDirty ? (
+    <div className="result-nearby__actions">
+      <button
+        type="button"
+        className={`result-nearby__apply${isClearAction ? " result-nearby__apply--clear" : ""}`}
+        disabled={!model.canSolve || model.solving}
+        onClick={() => {
+          model.onApplyCategories(draft);
+          resetNearestScrollTop(sectionRef.current);
+        }}
+      >
+        {applyLabel}
+      </button>
+      <button
+        type="button"
+        className="link result-nearby__cancel"
+        onClick={() => {
+          model.onDraftCategories(null);
+          resetNearestScrollTop(sectionRef.current);
+        }}
+      >
+        取消
+      </button>
+    </div>
+  ) : null;
+
+  return (
+    <section
+      ref={sectionRef}
+      className={`result-nearby${isDirty ? " is-dirty" : ""}`}
+      aria-label="找附近的店"
+    >
+      <div className="result-nearby__picker">
+        <div className="section-header">
+          <p className="result-nearby__prompt">{promptText}</p>
+          {showMeta && metaText && <span className="section-header__meta">{metaText}</span>}
+        </div>
+        <ShopCategories categories={draft} onToggleCategory={toggleDraft} />
+        {actionBar}
+      </div>
+      {shops.length > 0 && (
+        <div className={`result-nearby__list${isDirty ? " is-stale-draft" : ""}`}>
+          <ShopList
+            shops={shops}
+            selectedId={model.selectedShopId}
+            objective={model.objective}
+            friendColors={Object.fromEntries(model.shownResult.friends.map((f) => [f.friend_id, f.color]))}
+            onSelect={model.onSelectShop}
+          />
+        </div>
+      )}
+    </section>
+  );
 }
 
 export function ResultView({ model, phone = false }: { model: ChromeModel; phone?: boolean }) {
@@ -766,12 +892,7 @@ export function ResultView({ model, phone = false }: { model: ChromeModel; phone
         </div>
       )}
       <UndoToast model={model} />
-      <div className="result-summary-bar">
-        <span className="result-summary-bar__text">{conditionSummaryText(model)}</span>
-        <button type="button" className="result-summary-bar__edit" onClick={model.onEditConditions}>
-          編輯
-        </button>
-      </div>
+      {phone && model.sheetSize !== "half" && <ResultSummaryBar model={model} />}
       <div ref={model.resultRef} className="result-anchor">
         {showResult ? (
           <ResultPanel
@@ -790,31 +911,14 @@ export function ResultView({ model, phone = false }: { model: ChromeModel; phone
           </p>
         )}
       </div>
-      {!model.isFixed && showResult && (
-        <>
-          {(model.shownResult.shops ?? []).length > 0 ? (
-            <ShopList
-              shops={model.shownResult.shops ?? []}
-              selectedId={model.selectedShopId}
-              objective={model.objective}
-              onSelect={model.onSelectShop}
-            />
-          ) : (
-            <p className="hint">
-              {model.categories.length > 0
-                ? "附近找不到符合所選類別的店家，試試換個類別或移動位置。"
-                : "選類別可以找附近的店"}
-            </p>
-          )}
-        </>
-      )}
+      {!model.isFixed && showResult && <ResultNearbySection model={model} />}
+      {showResult && <ResultNotes result={model.shownResult} />}
       {model.animationError && (
         <p className="error" role="alert">
           {model.animationError}
         </p>
       )}
       {model.slowNote && <p className="hint">這台裝置畫搜尋動畫太慢，已直接顯示結果。</p>}
-      {phone && <PlaybackBlock model={model} />}
       <div className="result-bottom-links">
         {!model.animated && (
           <>
@@ -841,5 +945,10 @@ export function ResultView({ model, phone = false }: { model: ChromeModel; phone
 
 export function Footnote({ model }: { model: ChromeModel }) {
   if (!model.graphText) return null;
-  return <p className="chrome-meta-footer">{model.graphText}</p>;
+  const isLoadedSummary = model.graphText.includes("個路口");
+  return (
+    <p className="chrome-meta-footer" title={isLoadedSummary ? model.graphText : undefined}>
+      {isLoadedSummary ? "時間以均速 40 公里粗估，未含即時路況" : model.graphText}
+    </p>
+  );
 }

@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { ArrowLeftRight } from "lucide-react";
 import { getApi } from "../api/client";
 import { ApiError, runErrorMessage } from "../api/errors";
 import { markDismissTap } from "../map/dismissGuard";
@@ -82,12 +81,6 @@ export default function PlaceSearch({ mode, points, onPick, onOffIsland, getView
 
   const choices = targetChoices(mode);
   const target = override ?? defaultTarget(mode, points);
-  const label = targetLabel(target);
-
-  const switchTarget = () => {
-    const next = choices.find((choice) => choice !== target);
-    if (next) setOverride(next);
-  };
 
   const cancelSuggest = () => {
     suggestSeq.current += 1;
@@ -316,13 +309,24 @@ export default function PlaceSearch({ mode, points, onPick, onOffIsland, getView
         </button>
       </form>
       {choices.length > 1 && (
-        <p className="search-target-line">
-          放到
-          <button type="button" className="search-target" aria-label={`放到：${label}（點一下切換）`} onClick={switchTarget}>
-            {label}
-            <ArrowLeftRight size={16} aria-hidden />
-          </button>
-        </p>
+        <div className="search-target-line" role="radiogroup" aria-label="搜尋加入對象">
+          <span className="search-target-line__prefix">放到</span>
+          {choices.map((choice) => {
+            const active = choice === target;
+            return (
+              <button
+                key={choice}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                className={active ? "search-target is-active" : "search-target"}
+                onClick={() => setOverride(choice)}
+              >
+                {targetLabel(choice)}
+              </button>
+            );
+          })}
+        </div>
       )}
       {suggestLoading && (
         <p className="search-loading" role="status">

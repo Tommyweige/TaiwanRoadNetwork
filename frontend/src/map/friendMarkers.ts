@@ -351,6 +351,20 @@ export class FriendMarkers {
   }
 
   private selfId: string | null = null;
+  private avoidPoint: [number, number] | null = null;
+
+  /** Keeps the meeting/shop pin unobstructed by offsetting & compacting nearby friend markers. */
+  setAvoidPoint(point: [number, number] | null): void {
+    const same =
+      (this.avoidPoint === null && point === null) ||
+      (this.avoidPoint !== null &&
+        point !== null &&
+        this.avoidPoint[0] === point[0] &&
+        this.avoidPoint[1] === point[1]);
+    if (same) return;
+    this.avoidPoint = point;
+    if (this.dragging.size === 0) this.spread();
+  }
 
   /** Fans out markers that overlap on screen. Called after a sync and when the zoom changes. */
   spread(): void {
@@ -361,12 +375,28 @@ export class FriendMarkers {
       points.push({ id, x: p.x, y: p.y });
     }
     const offsets = spreadOffsets(points, this.selfId);
-    for (const { id } of points) {
+    const avoid = this.avoidPoint ? this.map.project(this.avoidPoint) : null;
+    for (const { id, x: px, y: py } of points) {
       const marker = this.markers.get(id);
       if (!marker) continue;
-      const [x, y] = offsets.get(id) ?? [0, 0];
+      let [ox, oy] = offsets.get(id) ?? [0, 0];
+      let nearMeeting = false;
+      if (avoid && id !== DESTINATION_ID) {
+        const dx = px + ox - avoid.x;
+        const dy = py + oy - avoid.y;
+        const dist = Math.hypot(dx, dy);
+        const minClear = 36;
+        if (dist < minClear) {
+          nearMeeting = true;
+          const angle = dist > 1 ? Math.atan2(dy, dx) : 0;
+          const push = minClear - dist;
+          ox = Math.round(ox + Math.cos(angle) * push);
+          oy = Math.round(oy + Math.sin(angle) * push);
+        }
+      }
+      marker.getElement().classList.toggle("friend-marker--near-meeting", nearMeeting);
       const cur = marker.getOffset();
-      if (cur.x !== x || cur.y !== y) marker.setOffset([x, y]);
+      if (cur.x !== ox || cur.y !== oy) marker.setOffset([ox, oy]);
     }
   }
 

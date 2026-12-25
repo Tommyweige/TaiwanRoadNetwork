@@ -40,7 +40,10 @@ export interface ChromeModel {
   objective: Objective;
   onObjective: (objective: Objective) => void;
   categories: readonly ShopCategoryId[];
+  categoryDraft: readonly ShopCategoryId[] | null;
+  onDraftCategories: (categories: readonly ShopCategoryId[] | null) => void;
   onToggleCategory: (id: ShopCategoryId) => void;
+  onApplyCategories: (categories: readonly ShopCategoryId[]) => void;
   selectedShopId: string | null;
   onSelectShop: (placeId: string) => void;
   compareText: string | null;

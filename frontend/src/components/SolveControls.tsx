@@ -92,10 +92,15 @@ export default function SolveControls(p: Props) {
       ) : null}
       {/* Chosen before solving: the search looks for these shops around the meeting point. */}
       {p.showCategories !== false && (
-        <>
+        <div className="shop-categories-block">
+          <div className="section-header">
+            <h2 className="shop-categories-heading">想去的種類</h2>
+            <span className="section-header__meta">
+              {p.categories.length === 0 ? "可複選" : `已選 ${p.categories.length} 項`}
+            </span>
+          </div>
           <ShopCategories categories={p.categories} onToggleCategory={p.onToggleCategory} />
-          <p className="hint">{p.categories.length === 0 ? "選類別可以找附近的店（可以複選）" : "可以複選，再點一次取消"}</p>
-        </>
+        </div>
       )}
       {p.showAction !== false && p.waitMessage && (
         <div className="solve-wait" role="status">
@@ -124,6 +129,9 @@ export default function SolveControls(p: Props) {
       )}
       {p.showAction !== false && (
         <>
+          {!p.canSolve && !p.solving && p.friendCount < 2 && (
+            <p className="solve-ready-hint">再加 {2 - p.friendCount} 位朋友即可開始計算</p>
+          )}
           <button type="button" className="primary" disabled={!p.canSolve || p.solving} onClick={p.onSolve}>
             {p.solving ? "計算中…" : "找集合點"}
           </button>

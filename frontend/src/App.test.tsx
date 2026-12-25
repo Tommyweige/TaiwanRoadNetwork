@@ -640,7 +640,8 @@ describe("App", () => {
     await clickMap(user, 121.56, 25.05);
 
     await waitFor(() => expect(screen.getAllByText(warning)).toHaveLength(1), { timeout: 3000 });
-    const row = screen.getByText("目的地").closest("li");
+    const inspector = screen.getByRole("complementary", { name: "控制面板" });
+    const row = within(inspector).getByText("目的地").closest("li");
     expect(row?.classList.contains("has-warning")).toBe(true);
     // The row is flagged; the sentence itself is shown once, next to the button.
     expect(row?.textContent ?? "").not.toContain(warning);
@@ -689,10 +690,11 @@ describe("App", () => {
   it("puts the loaded road count in the inspector footer", async () => {
     render(<App />);
 
-    const note = await screen.findByText("1 個路口 · 未含即時路況");
+    const note = await screen.findByText("時間以均速 40 公里粗估，未含即時路況");
     expect(note.className).toBe("chrome-meta-footer");
+    expect(note.getAttribute("title")).toBe("1 個路口 · 未含即時路況");
     expect(screen.queryByRole("heading", { name: "台灣道路演算法遊樂場" })).toBeNull();
-    expect(screen.getAllByText("1 個路口 · 未含即時路況")).toHaveLength(1);
+    expect(screen.getAllByText("時間以均速 40 公里粗估，未含即時路況")).toHaveLength(1);
     expect(screen.getByRole("complementary", { name: "控制面板" }).contains(note)).toBe(true);
   });
 
@@ -751,7 +753,7 @@ describe("App", () => {
 
     const inspector = screen.getByRole("complementary", { name: "控制面板" });
     expect(inspector.contains(screen.getByRole("heading", { name: /^朋友（/ }))).toBe(true);
-    expect(inspector.contains(await screen.findByText("1 個路口 · 未含即時路況"))).toBe(true);
+    expect(inspector.contains(await screen.findByText("時間以均速 40 公里粗估，未含即時路況"))).toBe(true);
     expect(toolbar.contains(screen.getByRole("heading", { name: /^朋友（/ }))).toBe(false);
     expect(screen.queryByRole("heading", { name: "台灣道路演算法遊樂場" })).toBeNull();
   });
@@ -775,11 +777,10 @@ describe("App", () => {
     const search = screen.getByRole("combobox", { name: "搜尋地點或地址" });
     expect(screen.queryByRole("complementary", { name: "控制面板" })).toBeNull();
     expect(screen.queryByRole("heading", { name: /^朋友（/ })).toBeNull();
-    expect(toolbar.contains(reopen)).toBe(true);
+    expect(toolbar.contains(reopen)).toBe(false);
     expect(toolbar.contains(screen.getByRole("tab", { name: "找集合點" }))).toBe(true);
     expect(toolbar.contains(search)).toBe(true);
     expect(search.closest(".chrome-search")?.contains(reopen)).toBe(false);
-    expect(reopen.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
     expect(mapState.props?.fitPadding).toEqual({ top: 140, bottom: 60, left: 60, right: 60 });
 
     await user.click(reopen);
@@ -894,7 +895,7 @@ describe("App", () => {
     await user.click(handle);
     expect(card.getAttribute("data-size")).toBe("expanded");
     expect(handle.getAttribute("aria-expanded")).toBe("true");
-    expect(mapState.props?.fitPadding).toEqual({ top: 84, bottom: 520, left: 44, right: 44 });
+    expect(mapState.props?.fitPadding).toEqual({ top: 84, bottom: 696, left: 44, right: 44 });
 
     await user.click(handle);
     expect(card.getAttribute("data-size")).toBe("collapsed");
@@ -938,6 +939,8 @@ describe("App", () => {
     await waitFor(() => expect(fakeApi.solve).toHaveBeenCalledTimes(1));
     expect((fakeApi.solve.mock.calls[0]![0] as SolveRequest).destination).toBeUndefined();
 
+    // Result half-sheet collapses mode tabs; tap 編輯 to switch tabs cleanly.
+    await user.click(within(card).getByRole("button", { name: "編輯" }));
     await user.click(screen.getByRole("tab", { name: "到指定地點" }));
     expect(within(card).queryByRole("button", { name: "開始計算" })).toBeNull();
     await clickMap(user, 121.56, 25.03);
@@ -1007,7 +1010,7 @@ describe("App", () => {
     render(<App />);
     await user.click(screen.getByRole("tab", { name: "到指定地點" }));
 
-    expect(screen.getByRole("button", { name: "放到：目的地（點一下切換）" })).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "目的地", checked: true })).toBeTruthy();
     expect(screen.getByRole("combobox", { name: "搜尋地點或地址" }).getAttribute("placeholder")).toContain(
       "搜尋目的地",
     );
@@ -1026,14 +1029,15 @@ describe("App", () => {
     expect(await screen.findByText("台北車站")).toBeTruthy();
     expect(screen.queryByRole("textbox", { name: "名字" })).toBeNull();
 
-    expect(await screen.findByRole("button", { name: "放到：出發的人（點一下切換）" })).toBeTruthy();
+    expect(await screen.findByRole("radio", { name: "出發的人", checked: true })).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "目的地", checked: false })).toBeTruthy();
     await searchPlace(user, "台北101");
     expect(await screen.findByRole("textbox", { name: "名字" })).toHaveProperty("value", "台北101");
     expect(screen.getByText("台北車站")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "② 出發的人（1/10）" })).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: "放到：出發的人（點一下切換）" }));
-    expect(screen.getByRole("button", { name: "放到：目的地（點一下切換）" })).toBeTruthy();
+    await user.click(screen.getByRole("radio", { name: "目的地" }));
+    expect(screen.getByRole("radio", { name: "目的地", checked: true })).toBeTruthy();
     expect(screen.getByRole("combobox", { name: "搜尋地點或地址" }).getAttribute("placeholder")).toContain(
       "搜尋目的地",
     );
@@ -1322,7 +1326,8 @@ describe("App", () => {
     render(<App />);
     await addTwoFriends(user);
 
-    expect(screen.getByText("選類別可以找附近的店（可以複選）")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "想去的種類" })).toBeTruthy();
+    expect(screen.getByText("可複選")).toBeTruthy();
     expect((screen.getByRole("button", { name: "找集合點" }) as HTMLButtonElement).disabled).toBe(false);
     await user.click(screen.getByRole("button", { name: "找集合點" }));
     await waitFor(() =>
@@ -1336,6 +1341,33 @@ describe("App", () => {
     expect(fakeApi.playback).not.toHaveBeenCalled();
     expect(screen.queryByRole("list", { name: "最公平的店" })).toBeNull();
     expect(screen.getAllByText("選類別可以找附近的店").length).toBeGreaterThanOrEqual(1);
+    const categoryGroup = screen.getByRole("group", { name: "想去的種類" });
+    await user.click(within(categoryGroup).getByRole("button", { name: "火鍋" }));
+    await user.click(within(categoryGroup).getByRole("button", { name: "燒肉" }));
+    expect(fakeApi.solve).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "找附近的店（2）" }));
+    await waitFor(() =>
+      expect(fakeApi.solve).toHaveBeenLastCalledWith(
+        expect.objectContaining({ categories: ["hotpot", "yakiniku"], objective: "minimax" }),
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      ),
+    );
+    expect(fakeApi.solve).toHaveBeenCalledTimes(2);
+    const refreshedGroup = screen.getByRole("group", { name: "想去的種類" });
+    await user.click(within(refreshedGroup).getByRole("button", { name: "火鍋" }));
+    await user.click(within(refreshedGroup).getByRole("button", { name: "燒肉" }));
+    expect(fakeApi.solve).toHaveBeenCalledTimes(2);
+    await user.click(screen.getByRole("button", { name: "清除類別" }));
+    await waitFor(() =>
+      expect(fakeApi.solve).toHaveBeenLastCalledWith(
+        expect.objectContaining({ categories: [], objective: "minimax" }),
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      ),
+    );
+    const editCheckGroup = screen.getByRole("group", { name: "想去的種類" });
+    await user.click(within(editCheckGroup).getByRole("button", { name: "咖啡廳" }));
+    await user.click(screen.getByRole("button", { name: "編輯" }));
+    expect(screen.getByRole("button", { name: "咖啡廳" }).getAttribute("aria-pressed")).toBe("true");
   });
 
   it("shows the result at once by default and loads the search animation only on demand", async () => {
@@ -1392,8 +1424,10 @@ describe("App", () => {
     const list = screen.getByRole("list", { name: "最公平的店" });
     const rows = within(list).getAllByRole("button");
     expect(rows[0]?.textContent).toContain("紅鍋");
-    expect(rows[0]?.textContent).toContain("A 1.00 公里");
-    expect(rows[0]?.textContent).toContain("B 2.00 公里");
+    expect(rows[0]?.textContent).toContain("朋友A");
+    expect(rows[0]?.textContent).toContain("2 分鐘");
+    expect(rows[0]?.textContent).toContain("朋友B");
+    expect(rows[0]?.textContent).toContain("3 分鐘");
     expect(rows[0]?.textContent).toContain("臺北市 信義區");
     expect(rows[0]?.getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("heading", { name: "集合點：紅鍋" })).toBeTruthy();
@@ -1401,7 +1435,7 @@ describe("App", () => {
     await user.click(rows[1]!);
     expect(rows[1]?.getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("heading", { name: "集合點：綠鍋" })).toBeTruthy();
-    const expectedUrl = "https://www.google.com/maps/search/?api=1&query=%E7%B6%A0%E9%8D%8B%20%E8%87%BA%E5%8C%97%E5%B8%82%E4%BF%A1%E7%BE%A9%E5%8D%80";
+    const expectedUrl = "https://www.google.com/maps/search/?api=1&query=25.06,121.57";
     expect(screen.getByRole("link", { name: /綠鍋/ }).getAttribute("href")).toBe(expectedUrl);
 
     await user.click(screen.getByRole("button", { name: "複製文字" }));
@@ -1562,13 +1596,13 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: "開始計算" }));
     await screen.findByRole("heading", { name: /^目的地：/ });
 
-    const expectedHref = "https://www.google.com/maps/search/?api=1&query=%E5%8F%B0%E5%8C%97101%20%E8%87%BA%E5%8C%97%E5%B8%82%E4%BF%A1%E7%BE%A9%E5%8D%80";
+    const expectedHref = "https://www.google.com/maps/search/?api=1&query=25.04,121.55";
     expect(screen.getByRole("link", { name: "Google 地圖導航" }).getAttribute("href")).toBe(expectedHref);
     expect(mapState.props?.pointLabel?.href).toBe(expectedHref);
 
     // Changing the destination while stale keeps the solved place name on the stale result.
     await user.click(screen.getByRole("button", { name: "編輯" }));
-    await user.click(screen.getByRole("button", { name: "放到：出發的人（點一下切換）" }));
+    await user.click(screen.getByRole("radio", { name: "目的地" }));
     await searchPlace(user, "高雄駁二");
     expect(await screen.findByText("高雄駁二")).toBeTruthy();
     expect(mapState.props?.pointLabel?.href).toBe(expectedHref);
@@ -1650,12 +1684,14 @@ describe("App", () => {
     render(<App />);
     await finishMeeting(user);
 
-    expect(screen.getByText("最遠車程")).toBeTruthy();
-    expect(screen.getByText("總距離")).toBeTruthy();
-    expect(screen.getByText("1.00 公里")).toBeTruthy();
+    expect(
+      screen.getByText(
+        (_, el) => el?.tagName === "P" && /最遠開車.*總距離 1\.00 公里/.test(el.textContent ?? ""),
+      ),
+    ).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "分享" }));
-    expect(await screen.findByText("已複製連結")).toBeTruthy();
+    expect(await screen.findByText("已複製連結，可貼到 LINE")).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "編輯" }));
     expect(screen.getByRole("button", { name: "查看結果" })).toBeTruthy();
@@ -1673,16 +1709,14 @@ describe("App", () => {
     const card = screen.getByRole("region", { name: "控制面板" });
     expect(card.getAttribute("data-size")).toBe("half");
 
-    await user.click(within(card).getByRole("button", { name: "收合控制面板" }));
-    expect(card.getAttribute("data-size")).toBe("collapsed");
-    expect(within(card).getByText("集合點 · 臺北市 信義區")).toBeTruthy();
+    // Chevron on half opens expanded; tapping grabber cycles back toward collapsed.
+    await user.click(within(card).getByRole("button", { name: "展開控制面板" }));
+    expect(card.getAttribute("data-size")).toBe("expanded");
 
-    await user.click(within(card).getByRole("button", { name: "查看" }));
+    await user.click(within(card).getByRole("button", { name: "收合控制面板" }));
     expect(card.getAttribute("data-size")).toBe("half");
 
     await user.click(within(card).getByRole("button", { name: "編輯" }));
-    await user.click(within(card).getByRole("button", { name: "收合控制面板" }));
-    expect(card.getAttribute("data-size")).toBe("collapsed");
     expect(within(card).getByRole("button", { name: "找集合點" })).toBeTruthy();
     expect(within(card).getByRole("button", { name: "查看結果" })).toBeTruthy();
 

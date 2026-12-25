@@ -1,5 +1,5 @@
 import type { MapLibreOverlay } from "@deck.gl/maplibre";
-import { Info, Layers, Locate, Minus, Plus } from "lucide-react";
+import { Info, Layers, Minus, Plus, Scan } from "lucide-react";
 import { maplibregl } from "./maplibreSetup";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
@@ -47,9 +47,9 @@ import {
 } from "./metro";
 import "./mapLayers.css";
 import { TAIWAN_ISLAND } from "./island";
-import { baseStyleUrl, TAIWAN_CENTER, TAIWAN_ZOOM } from "./style";
+import { baseStyleUrl } from "./style";
 import { recolorPreparedRun } from "./prepare";
-import { useColorScheme, type ColorScheme } from "../theme";
+import { useColorScheme, useThemePreference, type ColorScheme, type ThemePreference } from "../theme";
 import { PaintPacer } from "../animation/paintPacer";
 import { isDismissTap, markDismissTap } from "./dismissGuard";
 import { UI_UPDATE_MS } from "../animation/uiThrottle";
@@ -239,6 +239,73 @@ function applyLocalNames(map: maplibregl.Map): void {
   }
 }
 
+/** Lift Taiwan landmass vs ocean separation cleanly while keeping dark-mode roads quiet behind routes. */
+function applyMapMood(map: maplibregl.Map, scheme: ColorScheme): void {
+  const style = map.getStyle();
+  if (!style?.layers) return;
+  for (const layer of style.layers) {
+    if (layer.type === "background") {
+      map.setPaintProperty(
+        layer.id,
+        "background-color",
+        scheme === "dark" ? "#22262b" : "#f4f3ef",
+      );
+    } else if (layer.id === "water" && layer.type === "fill") {
+      map.setPaintProperty(
+        layer.id,
+        "fill-color",
+        scheme === "dark" ? "#0f1318" : "#cddde6",
+      );
+    } else if (
+      scheme === "dark" &&
+      layer.id.startsWith("aeroway_")
+    ) {
+      if (layer.type === "line") {
+        map.setPaintProperty(layer.id, "line-color", "#2d333b");
+      } else if (layer.type === "fill") {
+        map.setPaintProperty(layer.id, "fill-color", "#2a3038");
+      }
+    } else if (
+      scheme === "dark" &&
+      layer.type === "line" &&
+      layer.id.startsWith("waterway")
+    ) {
+      map.setPaintProperty(layer.id, "line-color", "#141a21");
+    } else if (
+      scheme === "light" &&
+      layer.type === "fill" &&
+      (layer.id === "park" || layer.id.startsWith("landcover_") || layer.id.startsWith("landuse_"))
+    ) {
+      map.setPaintProperty(layer.id, "fill-color", "#e1ebdc");
+    } else if (scheme === "dark" && layer.type === "line") {
+      if (layer.id === "highway_motorway_inner" || layer.id === "highway_major_inner") {
+        map.setPaintProperty(layer.id, "line-color", "#292e36");
+      } else if (layer.id === "highway_motorway_casing" || layer.id === "highway_major_casing") {
+        map.setPaintProperty(layer.id, "line-color", "rgba(96, 104, 114, 0.5)");
+      } else if (layer.id === "highway_motorway_subtle" || layer.id === "highway_major_subtle") {
+        map.setPaintProperty(layer.id, "line-color", "rgba(84, 92, 102, 0.48)");
+      } else if (layer.id === "highway_minor") {
+        map.setPaintProperty(layer.id, "line-color", "#2b3038");
+      }
+    } else if (
+      scheme === "dark" &&
+      layer.type === "symbol" &&
+      (layer.id.startsWith("label_city") || layer.id.startsWith("place_city"))
+    ) {
+      map.setPaintProperty(layer.id, "text-color", "#d8dde3");
+      map.setPaintProperty(layer.id, "text-halo-color", "rgba(15, 19, 24, 0.92)");
+    } else if (
+      scheme === "light" &&
+      layer.type === "symbol" &&
+      (layer.id.startsWith("label_city") || layer.id.startsWith("place_city"))
+    ) {
+      map.setPaintProperty(layer.id, "text-color", "#2c3138");
+      map.setPaintProperty(layer.id, "text-halo-color", "rgba(255, 255, 255, 0.92)");
+      map.setPaintProperty(layer.id, "text-halo-width", 1.8);
+    }
+  }
+}
+
 function applyChoice(map: maplibregl.Map, choice: BaseLayerChoice): void {
   const ids = map.getStyle().layers.map((l) => l.id);
   for (const [id, v] of Object.entries(layerVisibility(ids, choice))) {
@@ -418,11 +485,12 @@ export default function MapView({
     let alive = true;
     const initialScheme = schemeRef.current;
     appliedSchemeRef.current = initialScheme;
+    const wideDesktop = typeof window !== "undefined" && window.innerWidth > 960;
     const map = new maplibregl.Map({
       container: container.current,
       style: baseStyleUrl(initialScheme),
-      center: TAIWAN_CENTER,
-      zoom: TAIWAN_ZOOM,
+      center: wideDesktop ? [121.62, 23.78] : [120.98, 23.18],
+      zoom: wideDesktop ? 7.25 : 6.75,
       attributionControl: false,
       pixelRatio: maxPixelRatio(),
       fadeDuration: typeof window !== "undefined" && window.innerWidth < 768 ? 100 : 150,
@@ -430,6 +498,7 @@ export default function MapView({
     map.on("style.load", () => {
       styleReadyRef.current = true;
       applyLocalNames(map);
+      applyMapMood(map, appliedSchemeRef.current);
       applyChoice(map, choiceRef.current);
       syncMetro(map, choiceRef.current, metroRef.current, schemeRef.current, runDataRef.current !== null);
     });
@@ -562,15 +631,32 @@ export default function MapView({
     link.rel = "noopener noreferrer";
     link.setAttribute("aria-label", `${pointLabel.text}，Google 地圖`);
     const text = document.createElement("span");
-    text.textContent = pointLabel.text;
+    const parts = pointLabel.text.split(" ");
+    if (parts.length > 1) {
+      const main = document.createElement("strong");
+      main.textContent = parts[0] ?? "";
+      const sub = document.createElement("span");
+      sub.className = "map-point-label__sub";
+      sub.textContent = ` · ${parts.slice(1).join(" ")}`;
+      text.append(main, sub);
+    } else {
+      text.textContent = pointLabel.text;
+    }
     link.append(googleMapsIcon(), text);
     link.addEventListener("click", (event) => event.stopPropagation());
-    const marker = new maplibregl.Marker({ element: link, anchor: "bottom", offset: [0, -28] })
+    const marker = new maplibregl.Marker({ element: link, anchor: "bottom", offset: [0, -40] })
       .setLngLat([pointLabel.lon, pointLabel.lat])
       .addTo(map);
     pointMarkerRef.current = marker;
+    const pulseEl = document.createElement("div");
+    pulseEl.className = "meeting-pulse-ring";
+    pulseEl.setAttribute("aria-hidden", "true");
+    const pulseMarker = new maplibregl.Marker({ element: pulseEl, anchor: "center" })
+      .setLngLat([pointLabel.lon, pointLabel.lat])
+      .addTo(map);
     return () => {
       marker.remove();
+      pulseMarker.remove();
       if (pointMarkerRef.current === marker) pointMarkerRef.current = null;
     };
   }, [pointLabel]);
@@ -754,6 +840,14 @@ export default function MapView({
   useEffect(() => {
     markersRef.current?.sync(markers, markerWarnings ?? {}, lockedFriendIds);
   }, [markers, markerWarnings, lockedFriendIds]);
+
+  useEffect(() => {
+    const meetingPt = run?.result?.meeting
+      ? ([run.result.meeting.lon, run.result.meeting.lat] as [number, number])
+      : null;
+    const pt: [number, number] | null = meetingPt ?? (pointLabel ? [pointLabel.lon, pointLabel.lat] : null);
+    markersRef.current?.setAvoidPoint(pt);
+  }, [run, pointLabel]);
 
   // Redraw deck layers on every player change (each frame while playing).
   useEffect(() => {
@@ -1148,7 +1242,7 @@ export default function MapView({
         </button>
         {layersHost ? createPortal(layers, layersHost) : layers}
         <button type="button" aria-label="對準標記" title="對準標記" disabled={markers.length === 0} onClick={locate}>
-          <Locate aria-hidden />
+          <Scan aria-hidden />
           {menu && (
             <span className="map-capsule__label" aria-hidden="true">
               對準標記
@@ -1203,6 +1297,7 @@ function BaseLayerControl({
   onToggle: (key: BaseGroup | "metroStationNames", on: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [themePref, setThemePref] = useThemePreference();
   const root = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
 
@@ -1251,36 +1346,54 @@ function BaseLayerControl({
       </button>
       {open && (
         <div id="map-layers-panel" className="map-layers__panel" role="group" aria-label="底圖圖層">
-          {BASE_GROUPS.map((g) =>
-            g.key === "metro" ? (
-              <div key={g.key} className="map-layers__nest">
-                <label className="map-layers__item">
-                  <input type="checkbox" checked={choice.metro} onChange={(e) => onToggle("metro", e.target.checked)} />
-                  {g.label}
-                </label>
-                <label
-                  className={
-                    choice.metro
-                      ? "map-layers__item map-layers__item--child"
-                      : "map-layers__item map-layers__item--child is-disabled"
-                  }
+          <div className="map-layers__theme-row">
+            <span className="map-layers__theme-label">外觀主題</span>
+            <div className="map-layers__theme-seg" role="group" aria-label="外觀主題">
+              {(
+                [
+                  { id: "light", label: "淺色" },
+                  { id: "dark", label: "深色" },
+                  { id: "system", label: "自動" },
+                ] as { id: ThemePreference; label: string }[]
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-pressed={themePref === item.id}
+                  onClick={() => setThemePref(item.id)}
                 >
-                  <input
-                    type="checkbox"
-                    checked={choice.metroStationNames}
-                    disabled={!choice.metro}
-                    onChange={(e) => onToggle("metroStationNames", e.target.checked)}
-                  />
-                  站名
-                </label>
-              </div>
-            ) : (
-              <label key={g.key} className="map-layers__item">
-                <input type="checkbox" checked={choice[g.key]} onChange={(e) => onToggle(g.key, e.target.checked)} />
-                {g.label}
-              </label>
-            ),
-          )}
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {BASE_GROUPS.filter((g) => g.key !== "metro").map((g) => (
+            <label key={g.key} className="map-layers__item">
+              <input type="checkbox" checked={choice[g.key]} onChange={(e) => onToggle(g.key, e.target.checked)} />
+              {g.label}
+            </label>
+          ))}
+          <div className="map-layers__nest">
+            <label className="map-layers__item">
+              <input type="checkbox" checked={choice.metro} onChange={(e) => onToggle("metro", e.target.checked)} />
+              捷運
+            </label>
+            <label
+              className={
+                choice.metro
+                  ? "map-layers__item map-layers__item--child"
+                  : "map-layers__item map-layers__item--child is-disabled"
+              }
+            >
+              <input
+                type="checkbox"
+                checked={choice.metro && choice.metroStationNames}
+                disabled={!choice.metro}
+                onChange={(e) => onToggle("metroStationNames", e.target.checked)}
+              />
+              站名
+            </label>
+          </div>
         </div>
       )}
     </div>

@@ -1,9 +1,12 @@
 import { useEffect, useState } from "react";
+import { Check, Copy, Share2 } from "lucide-react";
+import { schemeRouteColor, useColorScheme } from "../theme";
 import type { FairShop, Objective } from "../types/api";
-import { formatKm, formatLocation } from "./format";
+import { formatLocation } from "./format";
 import { driveTimeText } from "./resultView";
 import { SHOP_LIST_TITLE, sortShopsForObjective, topShopBadge } from "./shopRanking";
 import { selectedShop, shopShareText } from "./shops";
+import { useGooglePlaceId } from "./useGooglePlaceId";
 
 async function copyText(text: string): Promise<boolean> {
   try {
@@ -32,15 +35,19 @@ export default function ShopList({
   shops,
   selectedId,
   objective,
+  friendColors,
   onSelect,
 }: {
   shops: FairShop[];
   selectedId: string | null;
   objective: Objective;
+  friendColors?: Record<string, string>;
   onSelect: (placeId: string) => void;
 }) {
+  const scheme = useColorScheme();
   const ordered = sortShopsForObjective(shops, objective);
   const selected = selectedShop(ordered, selectedId);
+  const googlePlaceId = useGooglePlaceId(selected);
   const [copyStatus, setCopyStatus] = useState<{ mode: "copy" | "share"; ok: boolean } | null>(null);
   const [pressingId, setPressingId] = useState<string | null>(null);
   useEffect(() => {
@@ -53,7 +60,7 @@ export default function ShopList({
   }, [copyStatus]);
   if (ordered.length === 0 || selected === null) return null;
   const title = SHOP_LIST_TITLE[objective];
-  const text = shopShareText(selected);
+  const text = shopShareText(selected, googlePlaceId);
 
   const copy = (mode: "copy" | "share" = "copy") => {
     void copyText(text).then((ok) => setCopyStatus({ mode, ok }));
@@ -72,12 +79,15 @@ export default function ShopList({
 
   return (
     <section className="shop-list" aria-label={title}>
-      <h3>{title}</h3>
+      <h3>
+        {title}（{ordered.length}）
+      </h3>
       <ul aria-label={title}>
         {ordered.map((shop, index) => {
           const on = shop.place_id === selected.place_id;
           const pressing = pressingId === shop.place_id;
           const where = formatLocation(shop.county, shop.district);
+          const sortedLegs = [...shop.friends].sort((a, b) => a.distance_m - b.distance_m);
           return (
             <li key={shop.place_id}>
               <button
@@ -91,18 +101,33 @@ export default function ShopList({
               >
                 <span className="shop-list__name">
                   <span className="shop-list__title">{shop.name}</span>
-                  {index === 0 && <span className="tag">{topShopBadge(objective)}</span>}
+                  {index === 0 && <span className="tag tag--accent">{topShopBadge(objective)}</span>}
+                  {(on || pressing) && (
+                    <span className="shop-list__check" aria-hidden>
+                      <Check size={14} strokeWidth={2.75} />
+                    </span>
+                  )}
                 </span>
                 <span className="shop-list__meta">
-                  {shop.category} · {where}
+                  {shop.category}，{where}
                 </span>
                 <span className="shop-list__legs">
-                  {shop.friends.map((leg, i) => (
-                    <span key={leg.friend_id} className="shop-list__leg">
-                      {leg.name} {formatKm(leg.distance_m)}（{driveTimeText(leg.distance_m)}）
-                      {i < shop.friends.length - 1 ? "、" : ""}
-                    </span>
-                  ))}
+                  {sortedLegs.map((leg) => {
+                    const hex = friendColors?.[leg.friend_id];
+                    const dotColor = hex
+                      ? `rgb(${schemeRouteColor(hex, scheme).join(", ")})`
+                      : undefined;
+                    const compactTime = driveTimeText(leg.distance_m).replace(/^約\s*/, "");
+                    return (
+                      <span key={leg.friend_id} className="shop-list__leg">
+                        {dotColor && (
+                          <span className="shop-list__dot" style={{ background: dotColor }} aria-hidden />
+                        )}
+                        <span>{leg.name}</span>
+                        <span className="shop-list__leg-time">{compactTime}</span>
+                      </span>
+                    );
+                  })}
                 </span>
               </button>
             </li>
@@ -111,13 +136,15 @@ export default function ShopList({
       </ul>
       <div className="shop-list__share">
         <button type="button" onClick={() => copy("copy")}>
+          <Copy size={14} aria-hidden />
           {copyStatus?.mode === "copy" && copyStatus.ok ? "已複製" : "複製文字"}
         </button>
         <button type="button" onClick={share}>
+          <Share2 size={14} aria-hidden />
           {copyStatus?.mode === "share" && copyStatus.ok ? "已複製" : "分享"}
         </button>
         {copyStatus !== null && (
-          <span role="status">
+          <span role="status" className="shop-list__share-status">
             {copyStatus.ok ? "已複製，可以貼到 LINE" : "複製失敗，請手動選取文字分享"}
           </span>
         )}

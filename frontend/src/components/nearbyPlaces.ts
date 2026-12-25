@@ -15,8 +15,9 @@ function foldTai(value: string): string {
 }
 
 /**
- * Google Maps URL for a resolved place when a real place name is present,
- * falling back to `latitude,longitude` for unnamed road points or synthetic placeholders.
+ * Google Maps URL for a place.
+ * Always pins exact `latitude,longitude` unless a verified `googlePlaceId` is present,
+ * so chain stores (e.g. 7-ELEVEN / 全家) never expand into a district-wide keyword search.
  */
 export function googleMapsPlaceUrl(place: {
   name?: string | null;
@@ -26,14 +27,13 @@ export function googleMapsPlaceUrl(place: {
   district?: string | null;
   googlePlaceId?: string | null;
 }): string {
-  const trimmedName = place.name?.trim() ?? "";
-  if (!trimmedName || SYNTHETIC_PLACE_NAMES.has(trimmedName)) {
-    return `https://www.google.com/maps/search/?api=1&query=${place.lat},${place.lon}`;
-  }
-  const context = [place.county?.trim(), place.district?.trim()].filter(Boolean).join("");
-  const placeQuery =
-    context && !foldTai(trimmedName).includes(foldTai(context)) ? `${trimmedName} ${context}` : trimmedName;
   const googlePlaceId = place.googlePlaceId?.trim();
-  const base = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(placeQuery)}`;
-  return googlePlaceId ? `${base}&query_place_id=${encodeURIComponent(googlePlaceId)}` : base;
+  const trimmedName = place.name?.trim() ?? "";
+  if (googlePlaceId && trimmedName && !SYNTHETIC_PLACE_NAMES.has(trimmedName)) {
+    const context = [place.county?.trim(), place.district?.trim()].filter(Boolean).join("");
+    const placeQuery =
+      context && !foldTai(trimmedName).includes(foldTai(context)) ? `${trimmedName} ${context}` : trimmedName;
+    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(placeQuery)}&query_place_id=${encodeURIComponent(googlePlaceId)}`;
+  }
+  return `https://www.google.com/maps/search/?api=1&query=${place.lat},${place.lon}`;
 }

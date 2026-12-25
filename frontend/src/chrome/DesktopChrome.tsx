@@ -1,8 +1,12 @@
 import { useEffect, useRef } from "react";
 import { PanelRightClose, PanelRightOpen, Users } from "lucide-react";
 import RoomPanel from "../components/RoomPanel";
+import { destinationName } from "../components/destination";
+import { driveTimeText } from "../components/resultView";
+import BrandMark from "./BrandMark";
 import type { ChromeModel } from "./model";
-import { EditView, Footnote, ModeSegments, PlaybackBlock, ResultView, SearchBlock } from "./sections";
+import { resultSummary } from "./resultSummary";
+import { EditView, Footnote, ModeSegments, PlaybackBlock, ResultSummaryBar, ResultView, SearchBlock } from "./sections";
 import "./chrome.css";
 
 /** Desktop chrome: a floating toolbar for mode and search, and a right inspector for the rest. */
@@ -47,6 +51,15 @@ export default function DesktopChrome({
   const showFooterPlayback =
     model.view === "result" && model.run !== null && model.shownResult !== null && model.animated === true;
 
+  const collapsedSummary =
+    !open && model.view === "result" && model.run !== null && model.shownResult !== null
+      ? resultSummary({
+          kind: model.isFixed ? "fixed" : "meeting",
+          result: model.shownResult,
+          destinationName: model.shownResult.meeting.name?.trim() || destinationName(model.destination),
+        })
+      : null;
+
   return (
     <>
       <div
@@ -59,19 +72,10 @@ export default function DesktopChrome({
         role="toolbar"
         aria-label="工具列"
       >
-        <span className="chrome-brand">約哪見</span>
-        {!open && (
-          <button
-            type="button"
-            className="chrome-panel-toggle"
-            aria-label="展開控制面板"
-            title="展開控制面板"
-            aria-expanded={false}
-            onClick={onToggle}
-          >
-            <PanelRightOpen size={18} aria-hidden />
-          </button>
-        )}
+        <span className="chrome-brand">
+          <BrandMark size={20} />
+          <span>約哪見</span>
+        </span>
         <ModeSegments model={model} />
         <SearchBlock model={model} />
         {/* The panel is folded away: its warning or error still has to be readable. */}
@@ -81,6 +85,23 @@ export default function DesktopChrome({
           </p>
         )}
       </div>
+      {!open && (
+        <button
+          type="button"
+          className="chrome-panel-reopen chrome-glass"
+          aria-label="展開控制面板"
+          title="展開控制面板"
+          aria-expanded={false}
+          onClick={onToggle}
+        >
+          {collapsedSummary && model.shownResult && (
+            <span className="chrome-panel-reopen__summary">
+              {collapsedSummary.title} · 最遠 {driveTimeText(model.shownResult.max_distance_m).replace(/^約\s*/, "")}
+            </span>
+          )}
+          <PanelRightOpen size={18} aria-hidden />
+        </button>
+      )}
       {open ? (
         <aside id="desktop-inspector" className="chrome-inspector chrome-glass chrome-glass--readable" aria-label="控制面板">
           <div className="chrome-panel-header">
@@ -96,7 +117,7 @@ export default function DesktopChrome({
                 <span>{inRoom ? `房間 ${model.room.code} · ${model.roomMembers} 人` : "房間"}</span>
               </button>
             ) : (
-              <span />
+              <span className="chrome-panel-header__title">到指定地點</span>
             )}
             <button
               type="button"
@@ -110,6 +131,11 @@ export default function DesktopChrome({
               <PanelRightClose size={18} aria-hidden />
             </button>
           </div>
+          {model.view === "result" && model.run !== null && model.shownResult !== null && (
+            <div className="chrome-panel-sticky-bar">
+              <ResultSummaryBar model={model} />
+            </div>
+          )}
           <div className="chrome-scroll">
             {model.view === "result" ? <ResultView model={model} /> : <EditView model={model} />}
             <Footnote model={model} />

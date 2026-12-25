@@ -20,8 +20,8 @@ const PHONE_CARD_COLLAPSED_PX = 208;
 const PHONE_ROOM_BADGE_PX = 50;
 /** Resting height after a result. Matches chrome.css. */
 const PHONE_HALF_RATIO = 0.46;
-/** Tall detent. A band of map stays between the search capsule and the sheet. Matches chrome.css. */
-const PHONE_EXPANDED_RATIO = 0.62;
+/** Tall detent. Shows hero + all fairness bars + shops cleanly. Matches chrome.css. */
+const PHONE_EXPANDED_RATIO = 0.84;
 
 /** Tallest the card may grow without covering the search capsule. */
 function phoneCardLimit(viewportHeight: number): number {

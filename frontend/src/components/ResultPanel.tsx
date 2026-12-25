@@ -5,6 +5,7 @@ import { schemeRouteColor, useColorScheme } from "../theme";
 import type { SolveOk } from "../types/api";
 import { formatCoord, formatKm, formatLocation, formatMeters, formatMs } from "./format";
 import { allDriveTimesSummary, cleanNotes, driveTimeText, rankFriends, travelImbalanceHint } from "./resultView";
+import { useGooglePlaceId } from "./useGooglePlaceId";
 
 /** Shares the place with the system sheet, or copies the link where there is none. */
 export async function sharePlace(
@@ -62,41 +63,47 @@ export default function ResultPanel({
 
   const m = result.meeting;
   const ranked = rankFriends(result);
-  const minDistance = ranked[0]?.distance_m;
+  const minDistance = ranked[0]?.distance_m ?? 0;
+  const maxDistance = ranked[ranked.length - 1]?.distance_m ?? Math.max(result.max_distance_m, 1);
+  const barScale = Math.max(maxDistance, 1);
+  const avgDistance =
+    ranked.length > 0 ? ranked.reduce((sum, f) => sum + f.distance_m, 0) / ranked.length : 0;
+  const avgPct = ranked.length >= 2 ? Math.min(96, Math.max(4, (avgDistance / barScale) * 100)) : null;
+  const avgMin = ranked.length >= 2 ? Math.max(1, Math.round((avgDistance / 1000 / 40) * 60)) : null;
   const imbalance =
     title === "集合點" && objective !== undefined ? travelImbalanceHint(result, objective) : null;
-  const headingTitle = `${title}：${m.name ? m.name : formatLocation(m.county, m.district)}`;
+  const placeName = m.name ? m.name : formatLocation(m.county, m.district);
+  const headingTitle = `${title}：${placeName}`;
   const locationText = formatLocation(m.county, m.district);
-  const href = selectedPointLabel(m).href;
+  const googlePlaceId = useGooglePlaceId(m);
+  const href = selectedPointLabel({ ...m, googlePlaceId }).href;
   const who = allDriveTimesSummary(result);
-  const notes = cleanNotes(result.notes);
-  const hasNotes = Boolean(compareText || imbalance || result.tie_note || notes.length > 0);
 
   return (
     <section className="result">
       <div className="result-hero">
-        <h2 className="result-hero__title">{headingTitle}</h2>
-        {m.name && <p className="muted result-hero__location">{locationText}</p>}
-        <div className="result-hero__kpis">
-          <div className="result-kpi">
-            <span className="result-kpi__label">最遠車程</span>
-            <strong className="result-kpi__value">{driveTimeText(result.max_distance_m)}</strong>
-          </div>
-          <div className="result-kpi">
-            <span className="result-kpi__label">總距離</span>
-            <strong className="result-kpi__value">{formatKm(result.total_distance_m)}</strong>
-          </div>
-        </div>
+        <h2 className="result-hero__title">
+          <span className="sr-only">{title}：</span>
+          <span className="result-hero__place">{placeName}</span>
+        </h2>
+        <p className="result-hero__summary">
+          {m.name && <span className="result-hero__loc">{locationText}</span>}
+          <span className="result-hero__stats">
+            <span className="nowrap">最遠開車{driveTimeText(result.max_distance_m)}</span>
+            {" · "}
+            <span className="nowrap">總距離 {formatKm(result.total_distance_m)}</span>
+          </span>
+        </p>
         <div className="result-hero__actions">
           <a className="result-hero__nav" href={href} target="_blank" rel="noopener noreferrer">
-            <Navigation size={16} aria-hidden />
+            <Navigation size={15} aria-hidden />
             Google 地圖導航
           </a>
           <button
             type="button"
             className="result-hero__share"
             aria-label="分享"
-            title="分享"
+            title="分享給朋友"
             onClick={() => {
               void sharePlace(headingTitle, who ? `${headingTitle}（${who}）` : headingTitle, href).then(
                 (outcome) => {
@@ -106,56 +113,78 @@ export default function ResultPanel({
               );
             }}
           >
-            {shareStatus === "copied" ? <Check size={18} aria-hidden /> : <Share size={18} aria-hidden />}
+            {shareStatus === "copied" ? <Check size={15} aria-hidden /> : <Share size={15} aria-hidden />}
+            <span>{shareStatus === "copied" ? "已複製" : "分享"}</span>
           </button>
           {shareStatus !== "idle" && (
             <span className="result-hero__copied" role="status">
-              {shareStatus === "copied" ? "已複製連結" : "複製失敗"}
+              {shareStatus === "copied" ? "已複製連結，可貼到 LINE" : "複製失敗"}
             </span>
           )}
         </div>
-        {hasNotes && (
-          <div className="result-hero__notes">
-            {compareText && <p className="muted compare">{compareText}</p>}
-            {imbalance && <p className="warn">{imbalance}</p>}
-            {result.tie_note && <p className="note">{result.tie_note}</p>}
-            {notes.map((n, i) => (
-              <p key={i} className="note">
-                {n}
-              </p>
-            ))}
-          </div>
-        )}
+        {compareText && <p className="muted compare result-hero__inline-note">{compareText}</p>}
+        {imbalance && <p className="warn result-hero__inline-note">{imbalance}</p>}
       </div>
       {ranked.length > 0 && (
-        <>
+        <div className="result-legs-card">
+          <div className="result-legs-header">
+            <span className="result-legs-header__title">大家的車程比較</span>
+            {avgMin !== null && <span className="result-legs-header__avg">刻度為平均 {avgMin} 分</span>}
+          </div>
           <ol className="ranked result-legs">
             {ranked.map((f) => {
               const [r, g, b] = schemeRouteColor(f.color, scheme);
-              const isNearest = ranked.length >= 2 && minDistance !== undefined && f.distance_m === minDistance;
+              const color = `rgb(${r}, ${g}, ${b})`;
+              const isNearest = ranked.length >= 2 && f.distance_m === minDistance;
+              const pct = Math.max(4, Math.min(100, (f.distance_m / barScale) * 100));
               return (
                 <li key={f.friend_id}>
-                  <span className="swatch" style={{ background: `rgb(${r}, ${g}, ${b})` }} aria-hidden />
-                  <div className="ranked__who">
+                  <div className="ranked__top">
+                    <span className="swatch" style={{ background: color }} aria-hidden />
                     <span className="ranked__name">
                       <strong>{f.name}</strong>
-                      {objective === "minimax" && f.farthest && <span className="tag">最遠</span>}
-                      {objective === "min_sum" && isNearest && <span className="tag">最近</span>}
+                      {objective === "minimax" && f.farthest && <span className="tag tag--amber">最遠</span>}
+                      {objective === "min_sum" && isNearest && <span className="tag tag--jade">最近</span>}
                     </span>
-                    {f.snapNote && <span className="ranked__note muted">{f.snapNote}</span>}
+                    <span className="ranked__metric">
+                      <span className="ranked__drive">開車{f.driveText}</span>
+                      <span className="ranked__dist muted">{f.distanceText}</span>
+                    </span>
                   </div>
-                  <div className="ranked__metric">
-                    <span className="ranked__drive">開車{f.driveText}</span>
-                    <span className="ranked__dist muted">{f.distanceText}</span>
+                  <div className="ranked__bar-track" aria-hidden="true">
+                    <div
+                      className="ranked__bar-fill"
+                      style={{ width: `${pct.toFixed(1)}%`, background: color }}
+                    />
+                    {avgPct !== null && (
+                      <span className="ranked__bar-avg" style={{ left: `${avgPct.toFixed(1)}%` }} />
+                    )}
                   </div>
+                  {f.snapNote && <span className="ranked__note muted">{f.snapNote}</span>}
                 </li>
               );
             })}
           </ol>
           <p className="hint result-legs__caption">開車時間以平均時速 40 公里粗估，不是導航時間</p>
-        </>
+        </div>
       )}
     </section>
+  );
+}
+
+/** Quiet methodological notes rendered below the shop list so hero & comparison stay crisp. */
+export function ResultNotes({ result }: { result: SolveOk }): JSX.Element | null {
+  const notes = cleanNotes(result.notes);
+  if (!result.tie_note && notes.length === 0) return null;
+  return (
+    <div className="result-hero__notes">
+      {result.tie_note && <p className="note">{result.tie_note}</p>}
+      {notes.map((n, i) => (
+        <p key={i} className="note">
+          {n}
+        </p>
+      ))}
+    </div>
   );
 }
 

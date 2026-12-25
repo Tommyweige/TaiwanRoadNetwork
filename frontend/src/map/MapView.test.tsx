@@ -343,7 +343,7 @@ describe("map capsule", () => {
     );
 
     const link = screen.getByRole("link", { name: "臺北市 信義區，Google 地圖" });
-    expect(link.textContent).toBe("臺北市 信義區");
+    expect(link.textContent).toBe("臺北市 · 信義區");
     expect(link.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
     expect(link.getAttribute("href")).toBe("https://www.google.com/maps/search/?api=1&query=25.04,121.55");
     expect(link.getAttribute("target")).toBe("_blank");
@@ -618,7 +618,7 @@ describe("捷運 layer", () => {
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
     expect(lines).toHaveProperty("checked", false);
-    expect(stationNames).toHaveProperty("checked", true);
+    expect(stationNames).toHaveProperty("checked", false);
 
     await user.click(lines);
     expect(lines).toHaveProperty("checked", true);

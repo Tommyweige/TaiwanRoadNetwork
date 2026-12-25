@@ -135,7 +135,12 @@ export default function RoomPanel({
           <p className="hint">開一個 4 位數房間，或加入朋友的房間。不填密碼表示知道代碼就能加入。不開房間時，也可以自己在地圖上放朋友。</p>
           <label>
             你的名字
-            <input value={name} maxLength={20} onChange={(event) => setName(event.target.value)} />
+            <input
+              value={name}
+              maxLength={20}
+              placeholder="例如：小明"
+              onChange={(event) => setName(event.target.value)}
+            />
           </label>
           <label>
             密碼（可不填）
@@ -143,6 +148,7 @@ export default function RoomPanel({
               type="password"
               value={password}
               maxLength={64}
+              placeholder="選填，留空則知道代碼即可加入"
               autoComplete="off"
               onChange={(event) => setPassword(event.target.value)}
             />
@@ -150,6 +156,9 @@ export default function RoomPanel({
           <button type="button" className="primary" disabled={busy} onClick={() => room.onCreate(name, password)}>
             {busy ? "連線中…" : "開房間"}
           </button>
+          <div className="room-divider" aria-hidden="true">
+            <span>或</span>
+          </div>
           {/* A form, so the keyboard's Go key joins too. The button is never silently disabled:
               a short code gets a message instead of a dead tap. */}
           <form

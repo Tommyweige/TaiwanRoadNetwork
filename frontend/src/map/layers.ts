@@ -37,11 +37,11 @@ const MEETING_LABEL_PRIORITY = 2;
 const ROUTE_LABEL_PRIORITY = 1;
 /** Screen size of a friend marker (34px + ring) and of the meeting pin, for label placement. */
 const FRIEND_MARKER_BOX_PX = 36;
-const MEETING_PIN_RADIUS_PX = 14;
+const MEETING_PIN_RADIUS_PX = 16;
 
 /** Label looks; labelPlacement estimates their screen boxes from the same numbers. */
-const ROUTE_LABEL = { size: 15, padding: [7, 4] as [number, number], offsetY: 20, baseline: "top" as const };
-const MEETING_LABEL = { size: 17, padding: [8, 4] as [number, number], offsetY: -32, baseline: "center" as const };
+const ROUTE_LABEL = { size: 13.5, padding: [9, 4] as [number, number], offsetY: 22, baseline: "top" as const };
+const MEETING_LABEL = { size: 16, padding: [9, 5] as [number, number], offsetY: -34, baseline: "center" as const };
 
 const FONT = '"Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif';
 
@@ -467,8 +467,8 @@ function meetingPinLayers(result: SolveOk, scheme: ColorScheme, origin?: [number
       id: "meeting-glow",
       data,
       getPosition: atOffset,
-      getFillColor: tokens.meetingGlow,
-      getRadius: MEETING_PIN_RADIUS_PX + 6,
+      getFillColor: scheme === "dark" ? [245, 185, 66, 68] : [217, 119, 6, 48],
+      getRadius: MEETING_PIN_RADIUS_PX + 8,
       radiusUnits: "pixels",
       updateTriggers: { getFillColor: scheme, getPosition: origin ? `${origin[0]},${origin[1]}` : "abs" },
       ...sharedPin,
@@ -507,7 +507,6 @@ function meetingPinLayers(result: SolveOk, scheme: ColorScheme, origin?: [number
 }
 
 function routeLabelLayer(labels: RouteLabel[], scheme: ColorScheme): Layer {
-  const tokens = mapThemeTokens(scheme);
   return new TextLayer<RouteLabel>({
     id: "route-labels",
     data: labels,
@@ -521,8 +520,9 @@ function routeLabelLayer(labels: RouteLabel[], scheme: ColorScheme): Layer {
     getAlignmentBaseline: ROUTE_LABEL.baseline,
     getPixelOffset: [0, ROUTE_LABEL.offsetY],
     background: true,
-    getBackgroundColor: tokens.chipBg,
-    backgroundPadding: ROUTE_LABEL.padding,
+    getBackgroundColor: scheme === "dark" ? [15, 23, 34, 240] : [255, 255, 255, 248],
+    backgroundPadding: [10, 4],
+    backgroundBorderRadius: 12,
     updateTriggers: { getColor: scheme, getBackgroundColor: scheme },
   });
 }

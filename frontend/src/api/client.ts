@@ -49,6 +49,14 @@ export interface Api {
   snapCheck(points: SnapCheckPoint[]): Promise<SnapCheckResult[]>;
   /** 捷運 routes, each already colored with that line's official color. */
   metroRoutes(): Promise<MetroRoute[]>;
+  /** Optional lazy lookup for a Google Maps place_id using the free IDs-Only backend SKU. */
+  resolveGooglePlaceId?(place: {
+    name: string;
+    lat: number;
+    lon: number;
+    county?: string | null;
+    district?: string | null;
+  }): Promise<string | null>;
 }
 
 const BINARY_TIMEOUT_MS = 60_000;
@@ -184,6 +192,20 @@ export const httpApi: Api = {
       })
     ).points,
   metroRoutes: async () => (await request<MetroRoutesResponse>("/api/metro/routes")).routes,
+  resolveGooglePlaceId: async (place) => {
+    const res = await request<{ google_place_id: string | null }>("/api/places/google-id", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: place.name,
+        lat: place.lat,
+        lon: place.lon,
+        county: place.county ?? null,
+        district: place.district ?? null,
+      }),
+    });
+    return res.google_place_id ?? null;
+  },
 };
 
 /** The mock is only bundled-in and used when VITE_MOCK_API=1. */

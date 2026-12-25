@@ -22,7 +22,7 @@ describe("selectedPointLabel", () => {
     expect(label.lat).toBe(25.04);
   });
 
-  it("opens Google Maps directly on the resolved place when named", () => {
+  it("pins exact coordinates even when named (no googlePlaceId)", () => {
     const label = selectedPointLabel({
       lon: 121.563,
       lat: 25.033,
@@ -32,9 +32,7 @@ describe("selectedPointLabel", () => {
     });
 
     expect(label.text).toBe("臺北101/世貿站 臺北市 信義區");
-    expect(label.href).toBe(
-      `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent("臺北101/世貿站 臺北市信義區")}`,
-    );
+    expect(label.href).toBe("https://www.google.com/maps/search/?api=1&query=25.033,121.563");
   });
 
   it("leaves the road off when the graph has no name", () => {
