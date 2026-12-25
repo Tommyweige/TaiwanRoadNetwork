@@ -1,7 +1,7 @@
 import type { RefObject } from "react";
 import { NETWORK_MESSAGE } from "../api/errors";
 import type { Destination } from "../components/destination";
-import type { Speed } from "../components/format";
+import type { StepMode } from "../components/PlaybackControls";
 import type { Friend } from "../components/friends";
 import type { PointState, SearchTarget } from "../components/search";
 import type { Mode } from "../components/session";
@@ -12,10 +12,15 @@ import type { ShopCategoryId } from "../components/shopCategories";
 import type { SolvePhase } from "../components/solveProgress";
 import type { GraphStatus, Objective, SolveOk, ViewBox } from "../types/api";
 
+export type PanelView = "edit" | "result";
+
 /** State and actions the chrome renders. Behaviour stays in App. */
 export interface ChromeModel {
   mode: Mode;
   onMode: (mode: Mode) => void;
+  view: PanelView;
+  onEditConditions: () => void;
+  onShowResult: () => void;
   graphText: string | null;
   searchNote: string | null;
   /** A click or search result was outside Taiwan island. */
@@ -53,8 +58,8 @@ export interface ChromeModel {
   error: string | null;
   destination: Destination;
   onResetDestination: () => void;
-  speed: Speed;
-  onSpeed: (speed: Speed) => void;
+  stepMode: StepMode;
+  onStepMode: (mode: StepMode) => void;
   canSolve: boolean;
   onSolve: () => void;
   canFixed: boolean;
@@ -68,6 +73,7 @@ export interface ChromeModel {
   animated: boolean;
   /** Load progress (0..100) of the search animation after 播放搜尋動畫, or null. */
   animationLoading: number | null;
+  animationError: string | null;
   onLoadAnimation: () => void;
   /** The animation was stopped because frames came too slowly. */
   slowNote: boolean;
@@ -83,6 +89,8 @@ export interface ChromeModel {
   sheetSize: SheetSize;
   onSheet: (action: SheetAction) => void;
   room: RoomPanelModel;
+  roomOpen: boolean;
+  onRoomOpenChange: (open: boolean) => void;
   onOpenRoomPanel: () => void;
   onUseMyLocation: () => void;
 }
@@ -92,5 +100,5 @@ export function graphStatusText(graph: GraphStatus | "unreachable" | null): stri
   if (graph === null) return null;
   if (graph === "unreachable") return NETWORK_MESSAGE;
   if (!graph.loaded) return "道路資料尚未載入";
-  return `道路資料：${graph.node_count.toLocaleString()} 個路口`;
+  return `${graph.node_count.toLocaleString()} 個路口 · 未含即時路況`;
 }

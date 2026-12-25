@@ -1,4 +1,5 @@
 import { formatLocation } from "../components/format";
+import { googleMapsPlaceUrl } from "../components/nearbyPlaces";
 
 export interface SelectedPoint {
   lat: number;
@@ -11,7 +12,7 @@ export interface SelectedPoint {
   name?: string | null;
 }
 
-/** 縣市, 區, and the road name. The link still opens Google Maps at the coordinates. */
+/** 縣市, 區, and the road name. Named places open Google Maps directly; road points fall back to coordinates. */
 export function selectedPointLabel(point: SelectedPoint): {
   text: string;
   href: string;
@@ -24,7 +25,7 @@ export function selectedPointLabel(point: SelectedPoint): {
   const name = point.name?.trim();
   return {
     text: name ? `${name} ${place}` : place,
-    href: `https://www.google.com/maps/search/?api=1&query=${point.lat},${point.lon}`,
+    href: googleMapsPlaceUrl(point),
     lon: point.lon,
     lat: point.lat,
   };

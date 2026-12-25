@@ -177,8 +177,10 @@ describe("buildLayers route draw-on", () => {
   it("draws each route as one opaque line, with no additive bloom that would wash the basemap", () => {
     const all = layers(true);
     expect(all.some((l) => l.id === "route-glow")).toBe(false);
+    const casing = props(all, "route-casing");
+    expect(casing).toMatchObject({ widthUnits: "pixels", capRounded: true, jointRounded: true, getWidth: 9 });
     const core = props(all, "route-core");
-    expect(core).toMatchObject({ widthUnits: "pixels", capRounded: true, jointRounded: true, getWidth: 4 });
+    expect(core).toMatchObject({ widthUnits: "pixels", capRounded: true, jointRounded: true, getWidth: 4.5 });
     const parameters = (core.parameters ?? {}) as { blendColorDstFactor?: string };
     expect(parameters.blendColorDstFactor).not.toBe("one");
     const colors = mapData<number[]>(all, "route-core", "getColor");
@@ -191,7 +193,7 @@ describe("buildLayers route draw-on", () => {
     expect((tree.parameters as { blendColorDstFactor?: string }).blendColorDstFactor).toBe("one-minus-src-alpha");
     expect(props(light, "meeting-label").getBackgroundColor).toEqual([255, 255, 255, 242]);
     expect(props(light, "meeting-label").getColor).toEqual([17, 19, 24, 255]);
-    expect(props(light, "route-casing").getColor).toEqual([255, 255, 255, 240]);
+    expect(props(light, "route-casing").getColor).toEqual([255, 255, 255, 250]);
   });
 });
 

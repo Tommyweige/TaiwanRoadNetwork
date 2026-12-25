@@ -22,7 +22,7 @@ from typing import Any
 import requests
 
 from app import coverage
-from app.chinese import to_taiwan
+from app.chinese import match_key, to_taiwan
 
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
 PHOTON_URL = "https://photon.komoot.io/api/"
@@ -38,7 +38,25 @@ SAME_PLACE_M = 500
 # Network/HTTP errors, and malformed answers that fail to parse.
 UPSTREAM_ERRORS = (requests.RequestException, ValueError, KeyError, TypeError, IndexError)
 
-HOUSE_NUMBER = re.compile(r"\d+(?:\s*之\s*\d+)?\s*號.*$")
+HOUSE_NUMBER = re.compile(
+    r"(?<!\d)(?<!國道)(?<!省道)(?<!縣道)(?<!鄉道)(?<![台臺])\d+(?:\s*之\s*\d+)?\s*號.*$"
+)
+_ROAD_NUMBER_PREFIX = re.compile(r"(?:國道|省道|縣道|鄉道|[台臺])\s*$")
+_CN_DIGITS = {
+    "一": "1",
+    "二": "2",
+    "三": "3",
+    "四": "4",
+    "五": "5",
+    "六": "6",
+    "七": "7",
+    "八": "8",
+    "九": "9",
+}
+_CN_TENS_ONES = re.compile(r"([二三四五六七八九])十([一二三四五六七八九])")
+_CN_TENS = re.compile(r"([二三四五六七八九])十")
+_CN_TEEN = re.compile(r"十([一二三四五六七八九])")
+_CN_SINGLE = re.compile(r"[一二三四五六七八九]")
 Viewbox = tuple[float, float, float, float]
 
 # Landmarks and places first; parking, entrances and stops last. Everything else, and a
@@ -62,6 +80,9 @@ _TIER2 = {
     "railway:subway_entrance",
     "railway:train_station_entrance",
     "highway:bus_stop",
+    "highway:construction",
+    "highway:proposed",
+    "information:board",
     "public_transport:platform",
     "public_transport:stop_position",
 }
@@ -152,6 +173,44 @@ def _dedupe(results: list[dict]) -> list[dict]:
     return out
 
 
+def _normalize_name(text: str) -> str:
+    """Fold via ``match_key``, strip whitespace, and normalize Chinese numerals to digits."""
+    folded = re.sub(r"\s+", "", match_key(text))
+    folded = _CN_TENS_ONES.sub(
+        lambda m: _CN_DIGITS[m.group(1)] + _CN_DIGITS[m.group(2)], folded
+    )
+    folded = _CN_TENS.sub(lambda m: _CN_DIGITS[m.group(1)] + "0", folded)
+    folded = _CN_TEEN.sub(lambda m: "1" + _CN_DIGITS[m.group(1)], folded)
+    folded = folded.replace("十", "10")
+    return _CN_SINGLE.sub(lambda m: _CN_DIGITS[m.group(0)], folded)
+
+
+def _strip_house_number(query: str) -> str:
+    match = HOUSE_NUMBER.search(query)
+    if match is None:
+        return query
+    if _ROAD_NUMBER_PREFIX.search(query[: match.start()]):
+        return query
+    return query[: match.start()].strip()
+
+
+def name_relevance_bucket(name: str, q: str) -> int:
+    """0=exact, 1=prefix, 2=substring containment (len>=2), 3=unrelated."""
+    norm_q = _normalize_name(q)
+    norm_name = _normalize_name(name)
+    if not norm_q or not norm_name:
+        return 3
+    if norm_name == norm_q:
+        return 0
+    if norm_name.startswith(norm_q):
+        return 1
+    if (len(norm_q) >= 2 and norm_q in norm_name) or (
+        len(norm_name) >= 2 and norm_name in norm_q
+    ):
+        return 2
+    return 3
+
+
 def _tier(kind: str | None) -> int:
     if kind is not None and (kind in _TIER0 or kind.startswith(_TIER0_PREFIXES)):
         return 0
@@ -160,9 +219,15 @@ def _tier(kind: str | None) -> int:
     return 1
 
 
-def _rank(results: list[dict]) -> list[dict]:
-    """Stable by tier, so a later dedupe keeps the landmark over a nearby parking lot."""
-    return sorted(results, key=lambda result: _tier(result.get("kind")))
+def _rank(results: list[dict], q: str = "") -> list[dict]:
+    """Stable by (name relevance, tier) so exact/prefix matches outrank unrelated landmarks."""
+    return sorted(
+        results,
+        key=lambda result: (
+            name_relevance_bucket(result.get("name", ""), q),
+            _tier(result.get("kind")),
+        ),
+    )
 
 
 class Geocoder:
@@ -193,7 +258,7 @@ class Geocoder:
         if failures == 2:
             raise GeocodeUnavailable
         if not results:
-            street = HOUSE_NUMBER.sub("", stripped).strip()
+            street = _strip_house_number(stripped)
             if street and street != stripped:
                 results, _ = self._lookup(street, viewbox)
         if not results:
@@ -203,11 +268,11 @@ class Geocoder:
                 if retry_failures == 2:
                     raise GeocodeUnavailable
                 if not results:
-                    street = HOUSE_NUMBER.sub("", taiwan).strip()
+                    street = _strip_house_number(taiwan)
                     if street and street != taiwan:
                         results, _ = self._lookup(street, viewbox)
 
-        results = _rank(results)
+        results = _rank(results, stripped)
         results = _dedupe(results)
         results = [item for item in results if coverage.contains(item["lng"], item["lat"])]
         with self._cache_lock:

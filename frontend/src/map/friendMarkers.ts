@@ -16,20 +16,42 @@ export function avatarInitial(name: string): string {
   return Array.from(suffix ?? trimmed)[0] ?? "?";
 }
 
+function commonPrefixLength(list: string[][]): number {
+  const first = list[0];
+  if (!first) return 0;
+  let len = 0;
+  while (len < first.length) {
+    const ch = first[len];
+    if (list.some((chars) => chars[len] !== ch)) break;
+    len++;
+  }
+  return len;
+}
+
+const LEADING_SEPARATORS = /^[\s/\-·]+/u;
+const ASCII_ALNUM_RUN = /^[A-Za-z0-9]+/;
+
 /**
  * Pin text per friend id: 1 char normally, or 2 chars when two friends share the same initial
- * (e.g. 小安 and 小美 -> 小安 / 小美) so pins stay distinguishable on the map.
+ * (e.g. 小安 and 小美 -> 小安 / 小美). If the first 2 chars still collide (e.g. 臺北車站 and
+ * 臺北101/世貿站), skip the shared prefix and use the distinguishing characters instead.
  */
 export function avatarLabels(friends: Friend[]): Map<string, string> {
   const initials = new Map<string, string>();
+  const charMap = new Map<string, string[]>();
   const counts = new Map<string, number>();
   for (const f of friends) {
     if (f.id === DESTINATION_ID) continue;
-    const ch = avatarInitial(f.name);
+    const trimmed = f.name.trim();
+    const suffix = DEFAULT_NAME.exec(trimmed)?.[1];
+    const chars = Array.from(suffix ?? trimmed);
+    const ch = chars[0] ?? "?";
     initials.set(f.id, ch);
+    charMap.set(f.id, chars);
     counts.set(ch, (counts.get(ch) ?? 0) + 1);
   }
   const labels = new Map<string, string>();
+  const twoCharGroups = new Map<string, string[]>();
   for (const f of friends) {
     if (f.id === DESTINATION_ID) continue;
     const ch = initials.get(f.id) ?? "?";
@@ -37,10 +59,23 @@ export function avatarLabels(friends: Friend[]): Map<string, string> {
       labels.set(f.id, ch);
       continue;
     }
-    const trimmed = f.name.trim();
-    const suffix = DEFAULT_NAME.exec(trimmed)?.[1];
-    const chars = Array.from(suffix ?? trimmed);
-    labels.set(f.id, chars.slice(0, 2).join("") || ch);
+    const chars = charMap.get(f.id) ?? [];
+    const two = chars.slice(0, 2).join("") || ch;
+    labels.set(f.id, two);
+    const group = twoCharGroups.get(two);
+    if (group) group.push(f.id);
+    else twoCharGroups.set(two, [f.id]);
+  }
+  for (const ids of twoCharGroups.values()) {
+    if (ids.length < 2) continue;
+    const prefixLen = commonPrefixLength(ids.map((id) => charMap.get(id) ?? []));
+    for (const id of ids) {
+      const chars = charMap.get(id) ?? [];
+      const remainder = chars.slice(prefixLen).join("").replace(LEADING_SEPARATORS, "");
+      const alnum = ASCII_ALNUM_RUN.exec(remainder);
+      const diff = alnum ? alnum[0].slice(0, 3) : Array.from(remainder).slice(0, 2).join("");
+      if (diff) labels.set(id, diff);
+    }
   }
   return labels;
 }
@@ -295,7 +330,11 @@ export class FriendMarkers {
           el.classList.toggle("friend-marker--compact", Array.from(label).length > 1);
           el.textContent = label;
         }
-        if (!prev || prev.title !== title) el.title = title;
+        if (!prev || prev.title !== title) {
+          el.title = title;
+          el.setAttribute("role", "img");
+          el.setAttribute("aria-label", title);
+        }
         this.visuals.set(f.id, { color: f.color, label, title, isDestination, warn, locked: isLocked, offline, self });
       }
     }

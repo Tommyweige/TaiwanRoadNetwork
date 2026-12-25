@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
 
+import { useLayoutEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Friend } from "../components/friends";
-import type { MetroRoute } from "../types/api";
-import MapView from "./MapView";
+import type { MetroRoute, SolveOk } from "../types/api";
+import { Player } from "../animation/player";
+import { emptyPreparedRun, prepareRun } from "./prepare";
+import MapView, { type MapRun } from "./MapView";
 
 const overlayCalls = vi.hoisted(() => ({
   props: [] as { layers?: { id: string; props: { parameters?: Record<string, unknown> } }[] }[],
@@ -25,11 +28,17 @@ const mapCalls = vi.hoisted(() => ({
     id: string;
     type?: string;
     beforeId?: string;
-    layout?: { visibility?: string; "text-field"?: unknown };
-    paint?: { "line-color"?: unknown };
+    layout?: { visibility?: string; "text-field"?: unknown; "line-cap"?: unknown; "line-join"?: unknown };
+    paint?: {
+      "line-color"?: unknown;
+      "line-dasharray"?: unknown;
+      "line-opacity"?: unknown;
+      "text-opacity"?: unknown;
+    };
   }[],
   sources: {} as Record<string, { type: string; data: unknown }>,
   layout: [] as { id: string; name: string; value: unknown }[],
+  paint: [] as { id: string; name: string; value: unknown }[],
   options: null as null | { maxBounds?: [[number, number], [number, number]] },
   minZoom: 0,
   styles: [] as string[],
@@ -133,8 +142,14 @@ vi.mock("./maplibreSetup", () => {
     addLayer(layer: (typeof mapCalls.added)[number], beforeId?: string) {
       mapCalls.added.push({ ...layer, beforeId });
     }
+    getLayer(id: string) {
+      return mapCalls.added.find((layer) => layer.id === id);
+    }
     setLayoutProperty(id: string, name: string, value: unknown) {
       mapCalls.layout.push({ id, name, value });
+    }
+    setPaintProperty(id: string, name: string, value: unknown) {
+      mapCalls.paint.push({ id, name, value });
     }
     project(point: [number, number]) {
       return { x: point[0], y: point[1] };
@@ -294,6 +309,7 @@ describe("map capsule", () => {
     mapCalls.minZoom = 0;
     mapCalls.added.length = 0;
     mapCalls.layout.length = 0;
+    mapCalls.paint.length = 0;
     mapCalls.styles.length = 0;
     for (const key of Object.keys(mapCalls.sources)) delete mapCalls.sources[key];
     cameraCalls.easeTo.length = 0;
@@ -539,6 +555,7 @@ describe("捷運 layer", () => {
     mapCalls.minZoom = 0;
     mapCalls.added.length = 0;
     mapCalls.layout.length = 0;
+    mapCalls.paint.length = 0;
     mapCalls.styles.length = 0;
     for (const key of Object.keys(mapCalls.sources)) delete mapCalls.sources[key];
   });
@@ -636,5 +653,184 @@ describe("捷運 layer", () => {
       name: "visibility",
       value: "none",
     });
+  });
+
+  it("dims MRT line and station opacity when a run is active and restores them when cleared", () => {
+    const emptyRoads = {
+      nodeLon: Float64Array.from([]),
+      nodeLat: Float64Array.from([]),
+      edgeFrom: Int32Array.from([]),
+      edgeTo: Int32Array.from([]),
+      coordOffsets: Uint32Array.from([0]),
+      coords: Float64Array.from([]),
+    };
+    const result: SolveOk = {
+      status: "ok",
+      run_id: "r1",
+      objective: "min_sum",
+      region_bbox: [121.5, 25.0, 121.6, 25.1],
+      meeting: { node_id: 1, lon: 121.55, lat: 25.05, county: "臺北市", district: "信義區" },
+      total_distance_m: 1000,
+      max_distance_m: 500,
+      tie_note: "",
+      friends: [],
+      nearby_places: [],
+      notes: [],
+    };
+    const activeRun: MapRun = {
+      result,
+      prepared: prepareRun(emptyRoads, []),
+      player: new Player([], 1000),
+      animated: false,
+    };
+    const named = {
+      ...wenhu,
+      stations: [{ name: "動物園", lon: 121.565, lat: 25.033 }],
+    };
+
+    const { rerender, unmount } = render(
+      <MapView markers={[]} run={null} onMapClick={() => {}} onMoveMarker={() => {}} metroRoutes={[named]} />,
+    );
+    fireStyleLoad();
+
+    expect(mapCalls.added.find((l) => l.id === "metro-routes")?.paint).toMatchObject({
+      "line-dasharray": [2.5, 1.5],
+      "line-opacity": 0.5,
+    });
+    expect(mapCalls.added.find((l) => l.id === "metro-stations")?.paint).toMatchObject({
+      "text-opacity": 0.95,
+    });
+
+    rerender(
+      <MapView markers={[]} run={activeRun} onMapClick={() => {}} onMoveMarker={() => {}} metroRoutes={[named]} />,
+    );
+    expect(mapCalls.paint.filter((c) => c.id === "metro-routes" && c.name === "line-opacity").at(-1)?.value).toBe(0.3);
+    expect(mapCalls.paint.filter((c) => c.id === "metro-stations" && c.name === "text-opacity").at(-1)?.value).toBe(0.78);
+
+    rerender(
+      <MapView markers={[]} run={null} onMapClick={() => {}} onMoveMarker={() => {}} metroRoutes={[named]} />,
+    );
+    expect(mapCalls.paint.filter((c) => c.id === "metro-routes" && c.name === "line-opacity").at(-1)?.value).toBe(0.5);
+    expect(mapCalls.paint.filter((c) => c.id === "metro-stations" && c.name === "text-opacity").at(-1)?.value).toBe(0.95);
+
+    unmount();
+
+    // Also verify style.load while run is already active does not use a stale closure.
+    mapCalls.added.length = 0;
+    for (const key of Object.keys(mapCalls.sources)) delete mapCalls.sources[key];
+    render(
+      <MapView markers={[]} run={activeRun} onMapClick={() => {}} onMoveMarker={() => {}} metroRoutes={[named]} />,
+    );
+    fireStyleLoad();
+    expect(mapCalls.added.find((l) => l.id === "metro-routes")?.paint?.["line-opacity"]).toBe(0.3);
+    expect(mapCalls.added.find((l) => l.id === "metro-stations")?.paint?.["text-opacity"]).toBe(0.78);
+  });
+
+  it("ignores stale reveal rAF callbacks fired between render commit and useEffect cleanup on run upgrade", async () => {
+    overlayCalls.props.length = 0;
+    reducedMotion(false);
+    const origRaf = window.requestAnimationFrame;
+    const origCaf = window.cancelAnimationFrame;
+    let nextId = 1;
+    const rafQueue = new Map<number, FrameRequestCallback>();
+    window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      const id = nextId++;
+      rafQueue.set(id, cb);
+      return id;
+    }) as typeof window.requestAnimationFrame;
+    window.cancelAnimationFrame = ((id: number) => {
+      rafQueue.delete(id);
+    }) as typeof window.cancelAnimationFrame;
+
+    try {
+      const roads = {
+        nodeLon: Float64Array.of(121.5, 121.55),
+        nodeLat: Float64Array.of(25.0, 25.05),
+        edgeFrom: Int32Array.of(0),
+        edgeTo: Int32Array.of(1),
+        coordOffsets: Uint32Array.of(0, 2),
+        coords: Float64Array.of(121.5, 25.0, 121.55, 25.05),
+      };
+      const result: SolveOk = {
+        status: "ok",
+        run_id: "r-upgrade",
+        objective: "min_sum",
+        region_bbox: [121.5, 25.0, 121.6, 25.1],
+        meeting: { node_id: 1, lon: 121.55, lat: 25.05, county: "臺北市", district: "信義區" },
+        total_distance_m: 1000,
+        max_distance_m: 500,
+        tie_note: "",
+        friends: [],
+        nearby_places: [],
+        notes: [],
+      };
+      const initialPlayer = new Player([], 6000);
+      initialPlayer.skipToEnd();
+      const resultOnlyRun: MapRun = {
+        result,
+        prepared: emptyPreparedRun(),
+        player: initialPlayer,
+        animated: false,
+        keepResultVisible: false,
+      };
+
+      const playback = [
+        {
+          friendId: "friend-2",
+          color: "#FF2BD6",
+          stepCount: 2,
+          settleNode: Int32Array.of(0, 1),
+          settleStep: Int32Array.of(0, 1),
+          settleDist: Float64Array.of(0, 500),
+          settlePredEdge: Int32Array.of(-1, 0),
+          discoverNode: Int32Array.of(0, 1),
+          discoverStep: Int32Array.of(0, 1),
+        },
+      ];
+      const upgradedPlayer = new Player(playback, 6000);
+      upgradedPlayer.play(performance.now());
+      const upgradedRun: MapRun = {
+        result,
+        prepared: prepareRun(roads, playback),
+        player: upgradedPlayer,
+        animated: true,
+        keepResultVisible: true,
+        timeSliced: true,
+      };
+
+      let staleCbs: FrameRequestCallback[] = [];
+      let propsBeforeStale = 0;
+      let propsAfterStale = 0;
+      let queuedDuringStale = 0;
+      let ranStaleCheck = false;
+
+      function Host({ run }: { run: MapRun }) {
+        useLayoutEffect(() => {
+          if (run !== upgradedRun) return;
+          ranStaleCheck = true;
+          propsBeforeStale = overlayCalls.props.length;
+          const beforeQueueSize = rafQueue.size;
+          for (const cb of staleCbs) cb(performance.now());
+          propsAfterStale = overlayCalls.props.length;
+          queuedDuringStale = rafQueue.size - beforeQueueSize;
+        }, [run]);
+        return <MapView markers={[]} run={run} onMapClick={() => {}} onMoveMarker={() => {}} />;
+      }
+
+      const { rerender } = render(<Host run={resultOnlyRun} />);
+      await waitFor(() => expect(rafQueue.size).toBeGreaterThan(0));
+
+      staleCbs = [...rafQueue.values()];
+      rafQueue.clear();
+
+      rerender(<Host run={upgradedRun} />);
+
+      expect(ranStaleCheck).toBe(true);
+      expect(propsAfterStale).toBe(propsBeforeStale);
+      expect(queuedDuringStale).toBe(0);
+    } finally {
+      window.requestAnimationFrame = origRaf;
+      window.cancelAnimationFrame = origCaf;
+    }
   });
 });

@@ -3,7 +3,14 @@
 import pytest
 import requests
 from app.coverage import bbox_string
-from app.geocode import NOMINATIM_URL, PHOTON_URL, Geocoder, GeocodeUnavailable
+from app.geocode import (
+    HOUSE_NUMBER,
+    NOMINATIM_URL,
+    PHOTON_URL,
+    Geocoder,
+    GeocodeUnavailable,
+    name_relevance_bucket,
+)
 from app.main import app, get_geocoder
 from fastapi.testclient import TestClient
 
@@ -574,3 +581,84 @@ def test_endpoint_accepts_a_viewbox_on_the_range_boundary(client):
     r = client.get("/api/geocode", params={"q": "台北車站", "viewbox": "100,10,140,35"})
     assert r.status_code == 200
     assert stub.viewboxes == [(100.0, 10.0, 140.0, 35.0)]
+
+
+# --- relevance ranking & highway guards (R4.3) ----------------------------------------
+
+
+def test_national_freeway_1_ranks_above_unrelated_museum_and_construction():
+    items = [
+        nominatim_item("國立臺灣文學館", 22.992, 120.204, category="tourism", type="museum"),
+        placed("國道一號甲線", 25.08, "highway:construction"),
+        placed("國道一號", 25.05, "highway:motorway"),
+        placed("國道1號說明牌", 25.03, "information:board"),
+    ]
+    names = [r["name"] for r in make(FakeFetch(nominatim={"國道1號": items})).search("國道1號")]
+    assert names == ["國道一號", "國道一號甲線", "國道1號說明牌", "國立臺灣文學館"]
+
+
+def test_prefix_highway_construction_still_outranks_unrelated_tier0_museum():
+    items = [
+        nominatim_item("國立臺灣文學館", 22.992, 120.204, category="tourism", type="museum"),
+        placed("國道一號甲線", 25.08, "highway:construction"),
+    ]
+    names = [r["name"] for r in make(FakeFetch(nominatim={"國道1號": items})).search("國道1號")]
+    assert names[0] == "國道一號甲線"
+
+
+def test_chinese_and_arabic_numerals_are_normalized_while_preserving_arabic_digits():
+    assert name_relevance_bucket("國道一號", "國道1號") == 0
+    assert name_relevance_bucket("國道十一號", "國道11號") == 0
+    assert name_relevance_bucket("國道十號", "國道10號") == 0
+    assert name_relevance_bucket("國道二十號", "國道20號") == 0
+    assert name_relevance_bucket("國道二十三號", "國道23號") == 0
+    assert name_relevance_bucket("國道九十九號", "國道99號") == 0
+    assert name_relevance_bucket("國 道 1 號", "國道一號") == 0
+
+    # Existing Arabic digits stay intact so "101" stays "101" and "1" != "11".
+    assert name_relevance_bucket("臺北101", "台北 101") == 0
+    assert name_relevance_bucket("101", "101") == 0
+    assert name_relevance_bucket("國道11號", "國道1號") == 3
+    assert name_relevance_bucket("國立臺灣文學館", "國道1號") == 3
+    # One-character queries do not match random substrings.
+    assert name_relevance_bucket("台北車站", "北") == 3
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "國道1號",
+        "國道99號",
+        "國道 99號",
+        "省道9號",
+        "縣道102號",
+        "鄉道1號",
+        "台9號",
+        "臺11號",
+    ],
+)
+def test_highway_and_road_numbers_are_not_stripped_by_house_number_guard(query):
+    assert HOUSE_NUMBER.sub("", "國道99號") == "國道99號"
+    fetch = FakeFetch()
+    assert make(fetch).search(query) == []
+    queried = [params["q"] for _, params in fetch.calls]
+    assert "國道" not in queried
+    assert "省道" not in queried
+    assert "縣道" not in queried
+    assert "鄉道" not in queried
+    assert "台" not in queried
+    assert "臺" not in queried
+
+
+@pytest.mark.parametrize(
+    "demoted_kind",
+    ["highway:construction", "highway:proposed", "information:board"],
+)
+def test_construction_proposed_and_board_are_demoted_to_tier2(demoted_kind):
+    items = [
+        placed("次要項目", 25.01, demoted_kind),
+        placed("主幹道", 25.02, "highway:primary"),
+        placed("車站", 25.03, "railway:station"),
+    ]
+    names = [r["name"] for r in make(FakeFetch(nominatim={"q": items})).search("q")]
+    assert names == ["車站", "主幹道", "次要項目"]

@@ -1,22 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
-import { Check, ChevronDown, Ellipsis, Navigation, Share } from "lucide-react";
-import { destinationName } from "../components/destination";
+import { ChevronDown, ChevronUp, Ellipsis, Users } from "lucide-react";
+import RoomPanel from "../components/RoomPanel";
 import { markDismissTap } from "../map/dismissGuard";
 import { motionDuration } from "../map/motion";
-import { selectedPointLabel } from "../map/pointLabel";
 import type { SheetAction, SheetSize } from "../components/sheet";
-import { resultSummary } from "./resultSummary";
 import type { ChromeModel } from "./model";
 import {
-  AlgoBlock,
+  EditView,
   Footnote,
-  Lead,
-  ModeBody,
   ModeSegments,
-  PlaybackBlock,
+  PhoneTopNotices,
   PrimaryAction,
-  ResultBlock,
-  RoomBlock,
+  ResultView,
   SearchBlock,
   StatusRail,
 } from "./sections";
@@ -79,127 +74,10 @@ function Grabber({ size, onSheet }: { size: SheetSize; onSheet: (action: SheetAc
   );
 }
 
-/** Shares the place with the system sheet, or copies the link where there is none. */
-async function sharePlace(title: string, text: string, url: string): Promise<"shared" | "copied" | "failed"> {
-  if (navigator.share) {
-    try {
-      await navigator.share({ title, text, url });
-      return "shared";
-    } catch (e) {
-      if (e instanceof DOMException && e.name === "AbortError") return "failed";
-    }
-  }
-  try {
-    await navigator.clipboard.writeText(`${text}\n${url}`);
-    return "copied";
-  } catch {
-    try {
-      const area = document.createElement("textarea");
-      area.value = `${text}\n${url}`;
-      area.setAttribute("readonly", "");
-      area.style.position = "fixed";
-      area.style.opacity = "0";
-      document.body.appendChild(area);
-      area.select();
-      const ok = document.execCommand("copy");
-      area.remove();
-      return ok ? "copied" : "failed";
-    } catch {
-      return "failed";
-    }
-  }
-}
-
-/** 導航 and 分享 on the result card, so the place is one tap away without hunting for it on the map. */
-function ResultActions({ title, who, href }: { title: string; who: string; href: string }) {
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = window.setTimeout(() => setCopied(false), 2000);
-    return () => window.clearTimeout(timer);
-  }, [copied]);
-  return (
-    <div className="chrome-result__actions">
-      <a className="link-button" href={href} target="_blank" rel="noopener noreferrer">
-        <Navigation size={18} aria-hidden />
-        導航
-      </a>
-      <button
-        type="button"
-        className="link"
-        onClick={() => {
-          void sharePlace(title, who ? `${title}（${who}）` : title, href).then((outcome) => {
-            if (outcome === "copied") setCopied(true);
-          });
-        }}
-      >
-        {copied ? <Check size={18} aria-hidden /> : <Share size={18} aria-hidden />}
-        {copied ? "已複製" : "分享"}
-      </button>
-      {copied && (
-        <span className="chrome-result__copied" role="status">
-          已複製連結
-        </span>
-      )}
-    </div>
-  );
-}
-
-function ResultSummary({ model }: { model: ChromeModel }) {
-  const [open, setOpen] = useState(false);
-  const runId = model.run?.result.run_id ?? null;
-  useEffect(() => {
-    setOpen(false);
-  }, [runId]);
-
-  if (!model.run || !model.shownResult) return null;
-  if (!model.finished && !model.run.keepResultVisible) return <ResultBlock model={model} />;
-
-  const parts = resultSummary({
-    kind: model.isFixed ? "fixed" : "meeting",
-    result: model.shownResult,
-    destinationName: destinationName(model.destination),
-  });
-
-  return (
-    <div ref={model.resultRef} className={open ? "chrome-result is-open" : "chrome-result"}>
-      <button type="button" className="chrome-summary" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-        <span className="chrome-summary__title">{parts.title}</span>
-        {parts.who && (
-          <span className="chrome-summary__who">
-            {parts.who.split("、").map((segment, i, all) => (
-              <span key={i} className="chrome-summary__item">
-                {segment}
-                {i < all.length - 1 ? "、" : ""}
-              </span>
-            ))}
-          </span>
-        )}
-        {parts.time && <span className="chrome-summary__time">{parts.time}</span>}
-        <ChevronDown size={18} aria-hidden className="chrome-result__chevron" />
-      </button>
-      <ResultActions title={parts.title} who={parts.who} href={selectedPointLabel(model.shownResult.meeting).href} />
-      <div
-        className="chrome-result__full"
-        aria-hidden={open ? undefined : true}
-        ref={(el) => {
-          if (!el) return;
-          if (open) el.removeAttribute("inert");
-          else el.setAttribute("inert", "");
-        }}
-      >
-        <div>
-          <ResultBlock model={model} attachRef={false} />
-          <AlgoBlock model={model} />
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function MapMenu({ onHost }: { onHost: (el: HTMLElement | null) => void }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
   const host = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
@@ -214,13 +92,24 @@ function MapMenu({ onHost }: { onHost: (el: HTMLElement | null) => void }) {
       markDismissTap();
       setOpen(false);
     };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      setOpen(false);
+      buttonRef.current?.focus();
+    };
     document.addEventListener("pointerdown", onDown);
-    return () => document.removeEventListener("pointerdown", onDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
   }, [open]);
 
   return (
     <div ref={root} className="chrome-more">
       <button
+        ref={buttonRef}
         type="button"
         className="chrome-more__button"
         aria-label="更多"
@@ -236,7 +125,7 @@ function MapMenu({ onHost }: { onHost: (el: HTMLElement | null) => void }) {
   );
 }
 
-/** Phone chrome: a search capsule on top, and one sheet with the mode switch, the next step and the main button. */
+/** Phone chrome: a search capsule on top, and one sheet with the mode switch, two-phase views, and the main button. */
 export default function PhoneChrome({
   model,
   onControlsHost,
@@ -244,9 +133,12 @@ export default function PhoneChrome({
   model: ChromeModel;
   onControlsHost: (el: HTMLElement | null) => void;
 }) {
-  const showResult = model.run !== null && model.shownResult !== null;
   const cardRef = useRef<HTMLElement>(null);
   const prevHeightRef = useRef<number | null>(null);
+  const roomToggleRef = useRef<HTMLButtonElement>(null);
+  const showRoomButton = model.mode === "meeting";
+  const inRoom = model.room.selfId !== null && model.room.code !== null;
+  const showRoomSheet = showRoomButton && model.roomOpen;
 
   // FLIP slide via GPU-composited transform instead of transitioning CSS height (avoids ~60 layouts per toggle).
   useLayoutEffect(() => {
@@ -265,6 +157,18 @@ export default function PhoneChrome({
     });
   }, [model.sheetSize]);
 
+  useEffect(() => {
+    if (!showRoomSheet) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      model.onRoomOpenChange(false);
+      roomToggleRef.current?.focus();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [showRoomSheet, model]);
+
   return (
     <>
       <div className="chrome-capsule chrome-glass" role="group" aria-label="搜尋">
@@ -281,19 +185,65 @@ export default function PhoneChrome({
         <Grabber size={model.sheetSize} onSheet={model.onSheet} />
         <div className="sheet-header">
           <ModeSegments model={model} />
+          {showRoomButton && (
+            <button
+              ref={roomToggleRef}
+              type="button"
+              className={inRoom ? "sheet-room-trigger is-in-room" : "sheet-room-trigger"}
+              aria-expanded={model.roomOpen}
+              onClick={() => model.onRoomOpenChange(!model.roomOpen)}
+            >
+              <Users size={15} aria-hidden />
+              <span>{inRoom ? `${model.room.code} · ${model.roomMembers}人` : "房間"}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="sheet-collapse-btn"
+            aria-label={model.sheetSize === "collapsed" ? "展開控制面板" : "收合控制面板"}
+            aria-expanded={model.sheetSize !== "collapsed"}
+            onClick={() =>
+              model.onSheet(
+                model.sheetSize === "collapsed"
+                  ? { type: "set", size: model.view === "result" ? "half" : "expanded" }
+                  : { type: "set", size: "collapsed" },
+              )
+            }
+          >
+            {model.sheetSize === "collapsed" ? <ChevronUp size={18} aria-hidden /> : <ChevronDown size={18} aria-hidden />}
+          </button>
         </div>
         <div className="chrome-scroll">
-          {showResult && <ResultSummary model={model} />}
-          <Lead model={model} phone />
+          <PhoneTopNotices model={model} />
           <div className="sheet-body">
-            <ModeBody model={model} phone />
-            <PlaybackBlock model={model} />
+            {model.view === "result" ? <ResultView model={model} phone /> : <EditView model={model} phone />}
             <Footnote model={model} />
-            <RoomBlock model={model} />
           </div>
         </div>
         <PrimaryAction model={model} />
       </section>
+      {showRoomSheet && (
+        <>
+          <div
+            className="room-sheet-backdrop"
+            aria-hidden="true"
+            onClick={() => {
+              model.onRoomOpenChange(false);
+              roomToggleRef.current?.focus();
+            }}
+          />
+          <div className="room-sheet-dialog" role="dialog" aria-modal="true" aria-label="房間">
+            <RoomPanel
+              room={model.room}
+              embedded
+              onClose={() => {
+                model.onRoomOpenChange(false);
+                roomToggleRef.current?.focus();
+              }}
+            />
+          </div>
+        </>
+      )}
     </>
   );
 }

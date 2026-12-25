@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, X } from "lucide-react";
 import { ROOM_LINK_HOME_LABEL, roomInviteCopyText } from "../rooms/roomLink";
 import type { RoomPanelModel } from "../rooms/useRoom";
 
@@ -30,31 +30,46 @@ function digitsOnly(text: string): string {
     .slice(0, 4);
 }
 
-/** Create or join a shared map room. The form stays collapsed until one click opens it. */
-export default function RoomPanel({ room }: { room: RoomPanelModel }) {
+/** Create or join a shared map room. The form stays collapsed until one click opens it (unless embedded in a popover/sheet). */
+export default function RoomPanel({
+  room,
+  embedded = false,
+  onClose,
+}: {
+  room: RoomPanelModel;
+  embedded?: boolean;
+  onClose?: () => void;
+}) {
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
-  const [open, setOpen] = useState(() => readOpen() || room.preferOpen);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 2000);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  const [open, setOpen] = useState(() => embedded || readOpen() || room.preferOpen);
   const [code, setCode] = useState(() => room.pathCode ?? "");
   const busy = room.phase === "connecting";
   const inRoom = room.selfId !== null && room.code !== null;
   const prevInRoom = useRef(inRoom);
   useEffect(() => {
+    if (embedded) return;
     // Entering a room from the form collapses the bottom section so only the top room badge shows 複製連結.
     if (!prevInRoom.current && inRoom) {
       setOpen(false);
       writeOpen(false);
     }
     prevInRoom.current = inRoom;
-  }, [inRoom]);
+  }, [embedded, inRoom]);
   // A dead room or a bad link has the callout at the top of the panel instead.
   const banner = room.linkError !== null || room.roomExpired ? null : room.needsHomeLink ? room.error : null;
 
   const sectionRef = useRef<HTMLElement>(null);
   const errorRef = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
+    if (embedded) return;
     if (room.openNonce > 0) {
       setOpen(true);
       writeOpen(true);
@@ -62,13 +77,13 @@ export default function RoomPanel({ room }: { room: RoomPanelModel }) {
       const timer = setTimeout(() => sectionRef.current?.scrollIntoView?.({ block: "end", behavior: "smooth" }), 380);
       return () => clearTimeout(timer);
     }
-  }, [room.openNonce]);
+  }, [embedded, room.openNonce]);
 
   useEffect(() => {
-    if (open && room.error && !room.needsHomeLink) {
+    if ((embedded || open) && room.error && !room.needsHomeLink) {
       errorRef.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
     }
-  }, [open, room.error, room.needsHomeLink]);
+  }, [embedded, open, room.error, room.needsHomeLink]);
 
   function toggle() {
     setOpen((value) => {
@@ -76,6 +91,135 @@ export default function RoomPanel({ room }: { room: RoomPanelModel }) {
       writeOpen(next);
       return next;
     });
+  }
+
+  const body = (
+    <div id={embedded ? undefined : "room-panel-body"} className="room-panel__body" hidden={embedded ? false : !open}>
+      {busy && !room.reconnecting && (
+        <p className="room-connecting" role="status">
+          連線中…
+        </p>
+      )}
+      {room.reconnectMessage && <p className="room-connecting">{room.reconnectMessage}</p>}
+      {inRoom ? (
+        <>
+          <p className="hint">你只能移動自己的朋友。其他人的位置會即時更新。找集合點在你這台裝置上計算。</p>
+          <div className="room-actions">
+            <button
+              type="button"
+              onClick={() => {
+                const url =
+                  room.shareUrl && room.code
+                    ? roomInviteCopyText(window.location.origin, room.code)
+                    : room.shareUrl ?? room.code ?? "";
+                void room.onCopy(url).then((ok) => {
+                  setCopied(ok);
+                  setCopyFailed(!ok);
+                });
+              }}
+            >
+              {copied ? "已複製" : "複製連結"}
+            </button>
+            <button type="button" onClick={room.onLeave}>
+              離開房間
+            </button>
+          </div>
+          {copyFailed && room.shareUrl && (
+            <p className="warn">
+              請自己選取連結：<span className="room-code">{room.shareUrl}</span>
+            </p>
+          )}
+        </>
+      ) : (
+        <>
+          <p className="hint">開一個 4 位數房間，或加入朋友的房間。不填密碼表示知道代碼就能加入。不開房間時，也可以自己在地圖上放朋友。</p>
+          <label>
+            你的名字
+            <input value={name} maxLength={20} onChange={(event) => setName(event.target.value)} />
+          </label>
+          <label>
+            密碼（可不填）
+            <input
+              type="password"
+              value={password}
+              maxLength={64}
+              autoComplete="off"
+              onChange={(event) => setPassword(event.target.value)}
+            />
+          </label>
+          <button type="button" className="primary" disabled={busy} onClick={() => room.onCreate(name, password)}>
+            {busy ? "連線中…" : "開房間"}
+          </button>
+          {/* A form, so the keyboard's Go key joins too. The button is never silently disabled:
+              a short code gets a message instead of a dead tap. */}
+          <form
+            className="room-join"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!busy) room.onJoin(code, password, name);
+            }}
+          >
+            <label>
+              房間代碼
+              <input
+                inputMode="numeric"
+                autoComplete="off"
+                enterKeyHint="go"
+                value={code}
+                placeholder="4 位數"
+                onChange={(event) => setCode(digitsOnly(event.target.value))}
+              />
+            </label>
+            <button type="submit" className={code.length === 4 ? "bordered" : undefined} disabled={busy}>
+              {busy ? "連線中…" : "加入房間"}
+            </button>
+          </form>
+        </>
+      )}
+      {banner && !room.roomExpired && (
+        <p className="warn" role="alert">
+          {banner}
+          {room.needsHomeLink && (
+            <>
+              {" "}
+              <button type="button" className="link" onClick={room.onGoHome}>
+                {ROOM_LINK_HOME_LABEL}
+              </button>
+            </>
+          )}
+        </p>
+      )}
+      {room.error && !room.needsHomeLink && (
+        <p ref={errorRef} className="warn" role="alert">
+          {room.error}
+        </p>
+      )}
+    </div>
+  );
+
+  if (embedded) {
+    return (
+      <div className="room-panel room-panel--embedded">
+        <div className="room-panel__header">
+          <h2 className="room-panel__title">
+            {inRoom ? (
+              <>
+                房間 <span className="room-code">{room.code}</span>
+                {room.reconnecting && <span className="room-panel__state"> · 重新連線中</span>}
+              </>
+            ) : (
+              "一起看地圖"
+            )}
+          </h2>
+          {onClose && (
+            <button type="button" className="room-panel__close" aria-label="關閉房間面板" title="關閉" onClick={onClose}>
+              <X size={16} aria-hidden />
+            </button>
+          )}
+        </div>
+        {body}
+      </div>
+    );
   }
 
   return (
@@ -101,108 +245,7 @@ export default function RoomPanel({ room }: { room: RoomPanelModel }) {
           <ChevronDown size={18} aria-hidden className="room-panel__chevron" />
         </button>
       </h2>
-      <div id="room-panel-body" className="room-panel__body" hidden={!open}>
-        {busy && !room.reconnecting && (
-          <p className="room-connecting" role="status">
-            連線中…
-          </p>
-        )}
-        {room.reconnectMessage && <p className="room-connecting">{room.reconnectMessage}</p>}
-        {inRoom ? (
-          <>
-            <p className="hint">你只能移動自己的朋友。其他人的位置會即時更新。找集合點在你這台裝置上計算。</p>
-            <div className="room-actions">
-              <button
-                type="button"
-                onClick={() => {
-                  const url =
-                    room.shareUrl && room.code
-                      ? roomInviteCopyText(window.location.origin, room.code)
-                      : room.shareUrl ?? room.code ?? "";
-                  void room.onCopy(url).then((ok) => {
-                    setCopied(ok);
-                    setCopyFailed(!ok);
-                  });
-                }}
-              >
-                {copied ? "已複製" : "複製連結"}
-              </button>
-              <button type="button" onClick={room.onLeave}>
-                離開房間
-              </button>
-            </div>
-            {copyFailed && room.shareUrl && (
-              <p className="warn">
-                請自己選取連結：<span className="room-code">{room.shareUrl}</span>
-              </p>
-            )}
-          </>
-        ) : (
-          <>
-            <p className="hint">開一個 4 位數房間，或加入朋友的房間。不填密碼表示知道代碼就能加入。不開房間時，也可以自己在地圖上放朋友。</p>
-            <label>
-              你的名字
-              <input value={name} maxLength={20} onChange={(event) => setName(event.target.value)} />
-            </label>
-            <label>
-              密碼（可不填）
-              <input
-                type="password"
-                value={password}
-                maxLength={64}
-                autoComplete="off"
-                onChange={(event) => setPassword(event.target.value)}
-              />
-            </label>
-            <button type="button" className="primary" disabled={busy} onClick={() => room.onCreate(name, password)}>
-              {busy ? "連線中…" : "開房間"}
-            </button>
-            {/* A form, so the keyboard's Go key joins too. The button is never silently disabled:
-                a short code gets a message instead of a dead tap. */}
-            <form
-              className="room-join"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (!busy) room.onJoin(code, password, name);
-              }}
-            >
-              <label>
-                房間代碼
-                <input
-                  inputMode="numeric"
-                  autoComplete="off"
-                  enterKeyHint="go"
-                  maxLength={4}
-                  value={code}
-                  placeholder="4 位數"
-                  onChange={(event) => setCode(digitsOnly(event.target.value))}
-                />
-              </label>
-              <button type="submit" className={code.length === 4 ? "bordered" : undefined} disabled={busy}>
-                {busy ? "連線中…" : "加入房間"}
-              </button>
-            </form>
-          </>
-        )}
-        {banner && !room.roomExpired && (
-          <p className="warn" role="alert">
-            {banner}
-            {room.needsHomeLink && (
-              <>
-                {" "}
-                <button type="button" className="link" onClick={room.onGoHome}>
-                  {ROOM_LINK_HOME_LABEL}
-                </button>
-              </>
-            )}
-          </p>
-        )}
-        {room.error && !room.needsHomeLink && (
-          <p ref={errorRef} className="warn" role="alert">
-            {room.error}
-          </p>
-        )}
-      </div>
+      {body}
     </section>
   );
 }

@@ -285,14 +285,20 @@ function cachedMetroStations(routes: MetroRoute[]): FeatureCollection {
 }
 
 /** Add or refresh the 捷運 lines and their station names. */
-function syncMetro(map: maplibregl.Map, choice: BaseLayerChoice, routes: MetroRoute[], scheme: ColorScheme): void {
+function syncMetro(
+  map: maplibregl.Map,
+  choice: BaseLayerChoice,
+  routes: MetroRoute[],
+  scheme: ColorScheme,
+  hasActiveRoutes: boolean,
+): void {
   const lineVisibility = choice.metro ? "visible" : "none";
   const nameVisibility = choice.metro && choice.metroStationNames ? "visible" : "none";
   upsertGeoJSON(map, METRO_SOURCE_ID, cachedMetroLines(routes), () => {
-    map.addLayer(metroLayerSpec(lineVisibility), metroBeforeId(map.getStyle().layers));
+    map.addLayer(metroLayerSpec(lineVisibility, hasActiveRoutes), metroBeforeId(map.getStyle().layers));
   });
   upsertGeoJSON(map, METRO_STATION_SOURCE_ID, cachedMetroStations(routes), () => {
-    map.addLayer(metroStationLayerSpec(nameVisibility, scheme));
+    map.addLayer(metroStationLayerSpec(nameVisibility, scheme, hasActiveRoutes));
   });
 }
 
@@ -425,7 +431,7 @@ export default function MapView({
       styleReadyRef.current = true;
       applyLocalNames(map);
       applyChoice(map, choiceRef.current);
-      syncMetro(map, choiceRef.current, metroRef.current, schemeRef.current);
+      syncMetro(map, choiceRef.current, metroRef.current, schemeRef.current, runDataRef.current !== null);
     });
     map.on("load", () => {
       if (alive) setMapLoaded(true);
@@ -681,7 +687,7 @@ export default function MapView({
     const map = mapRef.current;
     if (map && styleReadyRef.current) {
       applyChoice(map, choice);
-      syncMetro(map, choice, metroRef.current, schemeRef.current);
+      syncMetro(map, choice, metroRef.current, schemeRef.current, runDataRef.current !== null);
     }
   }, [choice]);
 
@@ -691,6 +697,13 @@ export default function MapView({
     if (!map || !styleReadyRef.current) return;
     applyChoice(map, choiceRef.current);
     setMetroVisibility(map, choiceRef.current);
+    const active = run !== null;
+    if (map.getLayer?.(METRO_LAYER_ID)) {
+      map.setPaintProperty?.(METRO_LAYER_ID, "line-opacity", active ? 0.3 : 0.5);
+    }
+    if (map.getLayer?.(METRO_STATION_LAYER_ID)) {
+      map.setPaintProperty?.(METRO_STATION_LAYER_ID, "text-opacity", active ? 0.78 : 0.95);
+    }
   }, [run]);
 
   // Resize when chrome panels grow or shrink, only when dimensions actually changed.
@@ -727,7 +740,9 @@ export default function MapView({
   // Routes often arrive after the style. Draw them without waiting for another toggle.
   useEffect(() => {
     const map = mapRef.current;
-    if (map && styleReadyRef.current) syncMetro(map, choiceRef.current, metroRoutes, schemeRef.current);
+    if (map && styleReadyRef.current) {
+      syncMetro(map, choiceRef.current, metroRoutes, schemeRef.current, runDataRef.current !== null);
+    }
   }, [metroRoutes]);
 
   useEffect(() => {
@@ -748,6 +763,8 @@ export default function MapView({
       overlay.setProps({ layers: [] });
       return;
     }
+    let disposed = false;
+    const isStale = () => disposed || runDataRef.current !== run;
     const { player, prepared, result } = run;
     const projectToScreen = (p: [number, number]): [number, number] => {
       const q = mapRef.current?.project(p);
@@ -794,6 +811,7 @@ export default function MapView({
       return [...shown].sort().join("|");
     };
     const paintLayers = (force = false) => {
+      if (isStale()) return;
       const now = performance.now();
       const playing = player.status === "playing";
       const justFinished = wasPlaying && player.status === "finished";
@@ -842,6 +860,7 @@ export default function MapView({
     const onMove = () => {
       moveFrame ||= requestAnimationFrame(() => {
         moveFrame = 0;
+        if (isStale()) return;
         if (player.status === "playing") return;
         if (player.status === "finished" && reveal >= 1 && exploreFade >= 1 && lastLabelKey !== null) {
           if (labelKeyNow() === lastLabelKey) return;
@@ -857,6 +876,7 @@ export default function MapView({
       onDrawingRef.current?.(next);
     };
     const tick = (now: number) => {
+      if (isStale()) return;
       watchFrame(now);
       revealStart ??= now;
       const ms = motionDuration(REVEAL_MS);
@@ -864,7 +884,7 @@ export default function MapView({
       announce(shouldAnnounceRouteDraw(true, reveal, ms));
       render(true);
       const fadeDone = motionDuration(EXPLORE_FADE_MS) <= 0 || exploreFade >= 1;
-      frame = reveal < 1 || !fadeDone ? requestAnimationFrame(tick) : 0;
+      frame = !isStale() && (reveal < 1 || !fadeDone) ? requestAnimationFrame(tick) : 0;
     };
     const cancelReveal = () => {
       if (frame) cancelAnimationFrame(frame);
@@ -899,6 +919,10 @@ export default function MapView({
     let exploreFrame = 0;
     let routesFramed = false;
     const runExploreFade = () => {
+      if (isStale()) {
+        exploreFrame = 0;
+        return;
+      }
       if (player.status !== "finished" || frame !== 0) {
         exploreFrame = 0;
         return;
@@ -908,9 +932,10 @@ export default function MapView({
       exploreStart ??= now;
       const fadeMs = motionDuration(EXPLORE_FADE_MS);
       const done = fadeMs <= 0 || now - exploreStart >= fadeMs;
-      exploreFrame = done ? 0 : requestAnimationFrame(runExploreFade);
+      exploreFrame = !isStale() && !done ? requestAnimationFrame(runExploreFade) : 0;
     };
     const draw = () => {
+      if (isStale()) return;
       const ms = run.keepResultVisible ? 0 : motionDuration(REVEAL_MS);
       if (player.status !== "finished") cancelReveal();
       else if (ms <= 0) {
@@ -942,10 +967,14 @@ export default function MapView({
     else if (run.keepResultVisible) {
       // Result is already visible; frame the search region and yield one frame so React paints controls first.
       fitTo(result.region_bbox, 600);
-      const startFrame = requestAnimationFrame(() => draw());
+      const startFrame = requestAnimationFrame(() => {
+        if (isStale()) return;
+        draw();
+      });
       const unsubscribe = player.subscribe(draw);
       drawRef.current = draw;
       return () => {
+        disposed = true;
         cancelAnimationFrame(startFrame);
         document.removeEventListener("visibilitychange", onShow);
         window.removeEventListener("pageshow", onShow);
@@ -963,6 +992,7 @@ export default function MapView({
     const unsubscribe = player.subscribe(draw);
     drawRef.current = draw;
     return () => {
+      disposed = true;
       document.removeEventListener("visibilitychange", onShow);
       window.removeEventListener("pageshow", onShow);
       drawRef.current = null;
@@ -1174,20 +1204,36 @@ function BaseLayerControl({
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
 
-  // Close on a press anywhere outside the control.
+  // Close on a press anywhere outside the control or on Escape.
   useEffect(() => {
     if (!open) return;
     const onDown = (e: PointerEvent) => {
-      if (!root.current?.contains(e.target as Node)) setOpen(false);
+      if (!root.current?.contains(e.target as Node)) {
+        markDismissTap();
+        setOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+      buttonRef.current?.focus();
     };
     document.addEventListener("pointerdown", onDown);
-    return () => document.removeEventListener("pointerdown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
   }, [open]);
 
   return (
     <div ref={root} className={hosted ? "map-layers map-layers--hosted" : "map-layers"}>
       <button
+        ref={buttonRef}
         type="button"
         className="map-layers__button"
         aria-expanded={open}
@@ -1212,10 +1258,17 @@ function BaseLayerControl({
                   <input type="checkbox" checked={choice.metro} onChange={(e) => onToggle("metro", e.target.checked)} />
                   {g.label}
                 </label>
-                <label className="map-layers__item map-layers__item--child">
+                <label
+                  className={
+                    choice.metro
+                      ? "map-layers__item map-layers__item--child"
+                      : "map-layers__item map-layers__item--child is-disabled"
+                  }
+                >
                   <input
                     type="checkbox"
                     checked={choice.metroStationNames}
+                    disabled={!choice.metro}
                     onChange={(e) => onToggle("metroStationNames", e.target.checked)}
                   />
                   站名

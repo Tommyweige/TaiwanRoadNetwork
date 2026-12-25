@@ -5,7 +5,7 @@ import type { SolveOk, SolveRequest } from "../types/api";
 
 /** Marker id for the destination; matches the friend_id the backend uses in snap_failed. */
 export const DESTINATION_ID = "destination";
-export const DESTINATION_COLOR = "#FF383C";
+export const DESTINATION_COLOR = "#e0242c";
 export const DESTINATION_NAME = "目的地";
 export const DESTINATION_FIRST_HINT = "先在地圖上點一下放目的地，再點其他位置加入出發的人。";
 

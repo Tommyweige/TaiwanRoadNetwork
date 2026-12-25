@@ -120,7 +120,7 @@ export interface MapThemeTokens {
 const LIGHT_MAP_TOKENS: MapThemeTokens = {
   roadsRgb: [71, 85, 105],
   roadsAlpha: 60,
-  routeCasing: [255, 255, 255, 240],
+  routeCasing: [255, 255, 255, 250],
   chipBg: [255, 255, 255, 242],
   meetingLabelText: [17, 19, 24, 255],
   meetingFill: [255, 204, 0, 255],
@@ -134,7 +134,7 @@ const LIGHT_MAP_TOKENS: MapThemeTokens = {
 const DARK_MAP_TOKENS: MapThemeTokens = {
   roadsRgb: [90, 110, 140],
   roadsAlpha: 40,
-  routeCasing: [12, 14, 20, 225],
+  routeCasing: [10, 12, 18, 245],
   chipBg: [28, 28, 30, 235],
   meetingLabelText: [255, 255, 255, 255],
   meetingFill: [255, 214, 0, 255],

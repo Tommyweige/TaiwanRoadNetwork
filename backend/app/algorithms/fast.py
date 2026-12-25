@@ -327,3 +327,248 @@ def warm_up() -> None:
     g = SearchGraph.build(np.array([1, 2]), np.array([0]), np.array([0]), np.array([1]),
                           np.array([1.0]))
     search(g, 0)
+
+
+@njit(cache=True, nogil=True)
+def _heap_push(heap_d, heap_i, heap_p, size, d, vid, pos):
+    k = size
+    size += 1
+    while k > 0:
+        p = (k - 1) // 2
+        if _less(d, vid, heap_d[p], heap_i[p]):
+            heap_d[k] = heap_d[p]
+            heap_i[k] = heap_i[p]
+            heap_p[k] = heap_p[p]
+            k = p
+        else:
+            break
+    heap_d[k] = d
+    heap_i[k] = vid
+    heap_p[k] = pos
+    return size
+
+
+@njit(cache=True, nogil=True)
+def _heap_pop(heap_d, heap_i, heap_p, size):
+    d = heap_d[0]
+    u = heap_p[0]
+    size -= 1
+    if size > 0:
+        ld = heap_d[size]
+        li = heap_i[size]
+        lp = heap_p[size]
+        k = 0
+        while True:
+            c = 2 * k + 1
+            if c >= size:
+                break
+            r = c + 1
+            if r < size and _less(heap_d[r], heap_i[r], heap_d[c], heap_i[c]):
+                c = r
+            if _less(heap_d[c], heap_i[c], ld, li):
+                heap_d[k] = heap_d[c]
+                heap_i[k] = heap_i[c]
+                heap_p[k] = heap_p[c]
+                k = c
+            else:
+                break
+        heap_d[k] = ld
+        heap_i[k] = li
+        heap_p[k] = lp
+    return d, u, size
+
+
+@njit(cache=True, nogil=True)
+def _search_meeting_bounded(node_ids, indptr, csr_to, csr_len, sources, is_minimax):
+    """Synchronized lockstep min-frontier Dijkstra with exact lower-bound pruning.
+
+    ``is_minimax=True`` minimises ``max_f d(f, v)`` (ties: total, then node id);
+    ``is_minimax=False`` minimises ``sum_f d(f, v)`` (ties: max, then node id).
+    Returns ``(best_node_pos, best_total, best_max, pops_per_friend, total_pops)``.
+    """
+    k_friends = len(sources)
+    n = len(node_ids)
+    m = len(csr_to)
+    inf = np.inf
+    cap = m + 1
+
+    tentative = np.full((k_friends, n), inf, dtype=np.float64)
+    settled = np.zeros((k_friends, n), dtype=np.bool_)
+    heap_d = np.empty((k_friends, cap), dtype=np.float64)
+    heap_i = np.empty((k_friends, cap), dtype=np.int64)
+    heap_p = np.empty((k_friends, cap), dtype=np.int64)
+    heap_size = np.zeros(k_friends, dtype=np.int64)
+    pops = np.zeros(k_friends, dtype=np.int64)
+    front_d = np.full(k_friends, inf, dtype=np.float64)
+    active = np.ones(k_friends, dtype=np.bool_)
+
+    # Per-node aggregate state for nodes settled by >= 1 friend
+    settled_count = np.zeros(n, dtype=np.int64)
+    partial_sum = np.zeros(n, dtype=np.float64)
+    partial_max = np.zeros(n, dtype=np.float64)
+    touched = np.empty(n, dtype=np.int64)
+    n_touched = 0
+
+    for f in range(k_friends):
+        src = sources[f]
+        tentative[f, src] = 0.0
+        heap_size[f] = _heap_push(heap_d[f], heap_i[f], heap_p[f], 0, 0.0, node_ids[src], src)
+        front_d[f] = 0.0
+
+    best_pos = -1
+    best_id = 0
+    best_total = inf
+    best_max = inf
+    total_pops = 0
+    check_interval = 64
+
+    while True:
+        # Pick active friend with smallest frontier distance (ties by index)
+        chosen = -1
+        min_front = inf
+        for f in range(k_friends):
+            if not active[f]:
+                continue
+            # Discard stale heap entries at top so front_d[f] is always exact
+            while heap_size[f] > 0 and settled[f, heap_p[f, 0]]:
+                _, _, heap_size[f] = _heap_pop(heap_d[f], heap_i[f], heap_p[f], heap_size[f])
+            if heap_size[f] == 0:
+                active[f] = False
+                front_d[f] = inf
+                continue
+            fd = heap_d[f, 0]
+            front_d[f] = fd
+            if chosen == -1 or fd < min_front:
+                min_front = fd
+                chosen = f
+
+        if chosen == -1:
+            break
+
+        # Exact early stopping
+        if best_pos >= 0:
+            if is_minimax:
+                if min_front > best_max:
+                    break
+            else:
+                # Per-friend safe upper bound: any friend with top > best_sum cannot improve best_sum
+                for f in range(k_friends):
+                    if active[f] and front_d[f] > best_sum_guard(best_total):
+                        active[f] = False
+                        front_d[f] = inf
+                if not active[chosen]:
+                    continue
+                if total_pops % check_interval == 0:
+                    all_top_sum = 0.0
+                    for f in range(k_friends):
+                        if not active[f]:
+                            all_top_sum = inf
+                            break
+                        all_top_sum += front_d[f]
+                    can_improve = all_top_sum <= best_total
+                    if not can_improve:
+                        for ti in range(n_touched):
+                            v = touched[ti]
+                            if settled_count[v] >= k_friends or node_ids[v] <= 0:
+                                continue
+                            lb = partial_sum[v]
+                            for f in range(k_friends):
+                                if not settled[f, v]:
+                                    if not active[f]:
+                                        lb = inf
+                                        break
+                                    lb += front_d[f]
+                            if lb <= best_total:
+                                can_improve = True
+                                break
+                    if not can_improve:
+                        break
+
+        d, u, heap_size[chosen] = _heap_pop(
+            heap_d[chosen], heap_i[chosen], heap_p[chosen], heap_size[chosen]
+        )
+        if settled[chosen, u]:
+            continue
+        settled[chosen, u] = True
+        pops[chosen] += 1
+        total_pops += 1
+
+        prev_cnt = settled_count[u]
+        if prev_cnt == 0:
+            touched[n_touched] = u
+            n_touched += 1
+            partial_sum[u] = d
+            partial_max[u] = d
+        else:
+            partial_sum[u] += d
+            partial_max[u] = max(partial_max[u], d)
+        cnt = prev_cnt + 1
+        settled_count[u] = cnt
+
+        if cnt == k_friends and node_ids[u] > 0:
+            tot = partial_sum[u]
+            mx = partial_max[u]
+            uid = node_ids[u]
+            better = False
+            if best_pos == -1:
+                better = True
+            elif is_minimax:
+                if mx < best_max or (mx == best_max and (tot < best_total or (tot == best_total and uid < best_id))):
+                    better = True
+            else:
+                if tot < best_total or (tot == best_total and (mx < best_max or (mx == best_max and uid < best_id))):
+                    better = True
+            if better:
+                best_pos = u
+                best_id = uid
+                best_total = tot
+                best_max = mx
+
+        lo = indptr[u]
+        hi = indptr[u + 1]
+        for s in range(lo, hi):
+            v = csr_to[s]
+            if settled[chosen, v]:
+                continue
+            nd = d + csr_len[s]
+            if nd < tentative[chosen, v]:
+                tentative[chosen, v] = nd
+                heap_size[chosen] = _heap_push(
+                    heap_d[chosen], heap_i[chosen], heap_p[chosen],
+                    heap_size[chosen], nd, node_ids[v], v,
+                )
+
+    return best_pos, best_total, best_max, pops, total_pops
+
+
+@njit(cache=True, nogil=True)
+def best_sum_guard(best_total):
+    return best_total
+
+
+def search_meeting_bounded(
+    graph: SearchGraph,
+    source_positions: list[int] | np.ndarray,
+    objective: str = "minimax",
+) -> tuple[int, float, float, np.ndarray, int] | None:
+    """Find the exact optimal meeting node using lower-bound early stopping.
+
+    Matches ``meeting_from_results`` tie-breaking exactly:
+    - ``minimax``: minimise max distance, then total, then node id.
+    - ``min_sum``: minimise total distance, then max, then node id.
+
+    Returns ``(meeting_node_id, total_distance, max_distance, pops_per_friend, total_pops)``
+    or ``None`` if no real intersection (``node_id > 0``) is reachable by all friends.
+    """
+    if len(source_positions) < 2:
+        raise ValueError("need at least 2 friends")
+    if objective not in ("min_sum", "minimax"):
+        raise ValueError(f"unknown objective {objective!r}")
+    sources = np.ascontiguousarray(source_positions, dtype=np.int64)
+    best_pos, best_total, best_max, pops, total_pops = _search_meeting_bounded(
+        graph.node_ids, graph.indptr, graph.csr_to, graph.csr_len,
+        sources, objective == "minimax",
+    )
+    if best_pos < 0:
+        return None
+    return int(graph.node_ids[best_pos]), float(best_total), float(best_max), pops, int(total_pops)

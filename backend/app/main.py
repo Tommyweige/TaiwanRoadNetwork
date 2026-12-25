@@ -27,6 +27,7 @@ from app.service import (
     PREPROCESS_HINT,
     PlaygroundService,
     RunNotFoundError,
+    has_exact_local_match,
     load_service,
 )
 
@@ -390,19 +391,28 @@ async def geocode(
         raise HTTPException(status_code=422, detail=GEOCODE_EMPTY_QUERY)
     box = _parse_viewbox(viewbox)
     service = getattr(request.app.state, "service", None)
+    local: list[dict] = []
     if service is not None:
         if box is not None:
             center_lon = (box[0] + box[2]) / 2
             center_lat = (box[1] + box[3]) / 2
         else:
             center_lon, center_lat = 120.96, 23.7
-        local = service.local_geocode(query, center_lon, center_lat)
-        if local:
+        if hasattr(service, "search_local_geocode"):
+            local, exact_local = service.search_local_geocode(query, center_lon, center_lat)
+        else:
+            local = service.local_geocode(query, center_lon, center_lat)
+            exact_local = has_exact_local_match(query, local)
+        if exact_local:
             return GeocodeResponse(results=[GeocodeResult(**r) for r in local])
     try:
         results = await run_in_threadpool(geocoder.search, query, box)
     except GeocodeUnavailable:
+        if local:
+            return GeocodeResponse(results=[GeocodeResult(**r) for r in local])
         raise HTTPException(status_code=502, detail=GEOCODE_UNAVAILABLE) from None
+    if not results and local:
+        return GeocodeResponse(results=[GeocodeResult(**r) for r in local])
     return GeocodeResponse(results=[GeocodeResult(**r) for r in results])
 
 

@@ -2,7 +2,7 @@ import { useId } from "react";
 import type { Objective } from "../types/api";
 import { SHOP_CATEGORIES, type ShopCategoryId } from "./shopCategories";
 import { solveProgressPercent, type SolvePhase } from "./solveProgress";
-import { OBJECTIVE_HELP, OBJECTIVE_LABEL, TWO_FRIEND_OBJECTIVE_NOTE, showObjectivePicker } from "./objective";
+import { OBJECTIVE_HELP, OBJECTIVE_LABEL, showObjectivePicker } from "./objective";
 
 interface Props {
   categories: readonly ShopCategoryId[];
@@ -24,6 +24,9 @@ interface Props {
   showAction?: boolean;
   /** When false, category chips are rendered elsewhere (phone collapsed footer). */
   showCategories?: boolean;
+  /** Show secondary button to jump back to an existing result from Edit view. */
+  canShowResult?: boolean;
+  onShowResult?: () => void;
 }
 
 export { OBJECTIVE_LABEL } from "./objective";
@@ -86,9 +89,7 @@ export default function SolveControls(p: Props) {
             {OBJECTIVE_HELP[p.objective]}
           </p>
         </div>
-      ) : (
-        p.friendCount === 2 && <p className="hint">{TWO_FRIEND_OBJECTIVE_NOTE}</p>
-      )}
+      ) : null}
       {/* Chosen before solving: the search looks for these shops around the meeting point. */}
       {p.showCategories !== false && (
         <>
@@ -122,9 +123,16 @@ export default function SolveControls(p: Props) {
         </div>
       )}
       {p.showAction !== false && (
-        <button type="button" className="primary" disabled={!p.canSolve || p.solving} onClick={p.onSolve}>
-          {p.solving ? "計算中…" : "找集合點"}
-        </button>
+        <>
+          <button type="button" className="primary" disabled={!p.canSolve || p.solving} onClick={p.onSolve}>
+            {p.solving ? "計算中…" : "找集合點"}
+          </button>
+          {p.canShowResult && p.onShowResult && (
+            <button type="button" className="bordered" onClick={p.onShowResult}>
+              查看結果
+            </button>
+          )}
+        </>
       )}
     </div>
   );

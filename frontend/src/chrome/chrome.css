@@ -6,8 +6,8 @@
 .chrome-inspector,
 .chrome-capsule,
 .chrome-card {
-  font-size: 1.0625rem;
-  line-height: 1.375rem;
+  font-size: 0.9375rem;
+  line-height: 1.4;
   color: var(--text);
 }
 
@@ -113,6 +113,10 @@
   top: 12px;
   color: var(--muted);
   pointer-events: none;
+}
+
+.chrome-search:has(.search-row[aria-busy="true"]) .chrome-search__glyph {
+  opacity: 0;
 }
 
 .chrome-search .search-row {
@@ -292,8 +296,8 @@
   z-index: 25;
   top: 12px;
   left: 12px;
-  /* Clear of the map control column (376px from the right) and the inspector. */
-  right: 432px;
+  /* Clear of the map control column (382px from the right) and the inspector. */
+  right: 438px;
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
@@ -301,6 +305,22 @@
   padding: 8px;
   border-radius: 30px;
   contain: layout style;
+}
+
+.chrome-toolbar.is-panel-collapsed,
+.chrome-toolbar[data-panel-open="false"] {
+  right: 64px;
+}
+
+.chrome-brand {
+  flex: 0 0 auto;
+  align-self: center;
+  padding: 0 4px 0 12px;
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--text);
+  white-space: nowrap;
 }
 
 
@@ -335,7 +355,10 @@
 
 .chrome-inspector__toggle,
 .chrome-panel-toggle {
-  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
   background: var(--field);
   color: var(--text);
   font-size: 1rem;
@@ -343,10 +366,42 @@
   white-space: nowrap;
 }
 
+.chrome-panel-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 16px 8px;
+}
+
+.chrome-room-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--field);
+  color: var(--text);
+  font-size: 0.875rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chrome-room-trigger.is-in-room,
+.sheet-room-trigger.is-in-room {
+  background: var(--tint-soft);
+  color: var(--tint-text);
+}
+
 .chrome-inspector__toggle {
-  align-self: flex-end;
-  margin: 12px 12px 0;
-  padding: 6px 14px;
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
 }
 
 .chrome-collapsed-alert {
@@ -359,7 +414,10 @@
 .chrome-toolbar .chrome-panel-toggle {
   flex: 0 0 auto;
   align-self: center;
-  padding: 8px 16px;
+  width: 40px;
+  height: 40px;
+  min-height: 40px;
+  padding: 0;
 }
 
 .chrome-inspector {
@@ -367,9 +425,10 @@
   z-index: 20;
   top: 12px;
   right: 12px;
-  bottom: 12px;
+  bottom: auto;
+  max-height: calc(100dvh - 24px);
   width: 352px;
-  border-radius: 26px;
+  border-radius: var(--radius-sheet);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -378,11 +437,63 @@
 
 .chrome-scroll {
   flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 4px 16px 16px;
+}
+
+.view-edit,
+.view-result {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+
+.section-header h2 {
+  margin: 0;
+}
+
+.section-locate-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--tint-text);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.chrome-inspector__footer {
+  flex: 0 0 auto;
+  padding: 8px 16px 12px;
+  border-top: 0.5px solid var(--line);
+  background: var(--sheet-bg-solid);
+}
+
+.chrome-inspector__footer .playback {
+  margin-top: 0;
+}
+
+.chrome-inspector__footer .playback input.progress {
+  height: 32px;
 }
 
 /* ---------- Phone: search capsule ---------- */
@@ -453,7 +564,19 @@
 /* On phones the bottom sheet covers half the WebGL map canvas; full-area backdrop-filter
    blur forces an expensive GPU readback and dual-pass blur on every pan, zoom, and drag frame.
    Also skip CSS height transitions (animated via compositor-only FLIP transform in PhoneChrome). */
-@media (max-width: 767px) {
+@media (max-width: 960px) {
+  .chrome-search .search-row input {
+    font-size: 1rem;
+    padding: 0 12px 0 38px;
+  }
+  .chrome-search__glyph {
+    left: 10px;
+  }
+  .chrome-segments button {
+    font-size: 0.875rem;
+    padding: 6px 10px;
+    min-height: 38px;
+  }
   .chrome-card {
     transition: none;
   }
@@ -478,11 +601,13 @@
 }
 
 .chrome-card[data-size="half"] {
-  height: 46dvh;
+  height: auto;
+  max-height: 48dvh;
 }
 
 .chrome-card[data-size="expanded"] {
-  height: 62dvh;
+  height: auto;
+  max-height: 70dvh;
   background: var(--sheet-bg-solid);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
@@ -494,7 +619,7 @@
   padding: 6px 16px 24px;
 }
 
-@media (min-width: 768px) {
+@media (min-width: 961px) {
   .chrome-card .chrome-scroll {
     -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent 100%);
     mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent 100%);
@@ -539,22 +664,109 @@
   width: 36px;
   height: 5px;
   border-radius: 3px;
-  background: light-dark(rgba(60, 60, 67, 0.3), rgba(235, 235, 245, 0.3));
+  background: light-dark(rgba(60, 60, 67, 0.42), rgba(235, 235, 245, 0.36));
 }
 
 /* The segmented control sits above the grabber's bottom overlap, so its taps stay its own. */
 .sheet-header {
   position: relative;
   z-index: 1;
-}
-
-.sheet-header {
   flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   padding: 0 16px 12px;
 }
 
 .sheet-header .chrome-segments {
   display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.sheet-room-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 112px;
+  min-height: 38px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--field);
+  color: var(--text);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.sheet-room-trigger span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sheet-collapse-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  min-height: 38px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  background: var(--field);
+  color: var(--text);
+}
+
+.sheet-top-notices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sheet-top-notices:empty {
+  display: none;
+}
+
+.phone-result-peek {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--grouped);
+}
+
+.phone-result-peek__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.phone-result-peek__btn {
+  flex: 0 0 auto;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--tint-soft);
+  color: var(--tint-text);
+  font-weight: 600;
+}
+
+.sheet-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
 }
 
 
@@ -659,11 +871,26 @@
   display: none;
 }
 
-.sheet-action .primary {
-  width: 100%;
-  min-height: 50px;
-  border-radius: var(--radius-md);
-  font-size: 1.0625rem;
+.sheet-action__buttons {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sheet-action__buttons .primary {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 48px;
+  border-radius: var(--radius-sm);
+  font-size: 1rem;
+}
+
+.sheet-action__buttons .bordered {
+  flex: 0 0 auto;
+  min-height: 48px;
+  padding: 0 16px;
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
 }
 
 .solve-wait {
@@ -904,7 +1131,7 @@
 .room-reconnecting {
   margin: 8px 0 0;
   padding: 10px 14px;
-  border-radius: 12px;
+  border-radius: var(--radius-sm);
   font-size: 1rem;
   background: var(--tint-soft);
 }
@@ -1024,7 +1251,7 @@
 
 .chrome-card .friend-list,
 .chrome-inspector .friend-list {
-  padding: 0 4px 0 14px;
+  padding: 0 6px 0 14px;
   border-radius: var(--radius-md);
   background: var(--grouped);
 }
@@ -1035,27 +1262,41 @@
   gap: 10px;
   min-height: 48px;
   margin: 0;
+  padding: 2px 0;
 }
 
-/* Hairline divider, inset to the text like iOS lists. */
+.chrome-card .friend-list .swatch,
+.chrome-inspector .friend-list .swatch {
+  margin-right: 0;
+}
+
+/* Hairline divider, inset past the color dot like iOS lists. */
 .chrome-card .friend-list li + li::before,
 .chrome-inspector .friend-list li + li::before {
   content: "";
   position: absolute;
   top: 0;
-  left: 22px;
+  left: 36px;
   right: 0;
-  border-top: 0.5px solid var(--line);
+  border-top: 0.5px solid var(--line-soft);
 }
 
-/* Names read as text at rest; the field shows only while editing. */
+/* Names read as text at rest; the field shows on hover or while editing. */
 .chrome-card .friend-list input,
 .chrome-inspector .friend-list input {
-  min-height: 44px;
+  min-height: 40px;
   padding: 0 8px;
   margin-left: -8px;
+  border: none;
   border-radius: 8px;
   background: transparent;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .chrome-card .friend-list input:hover,
+  .chrome-inspector .friend-list input:hover {
+    background: var(--field);
+  }
 }
 
 .chrome-card .friend-list input:focus,
@@ -1063,29 +1304,166 @@
   background: var(--field);
 }
 
-.hint,
-.muted,
-.result-card h2 {
-  text-wrap: pretty;
+.friend-list__remove {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
 }
 
-.result-card h2 {
-  font-size: 1.375rem;
-  line-height: 1.75rem;
-  font-weight: 700;
+@media (hover: hover) and (pointer: fine) {
+  .friend-list__remove:hover:not(:disabled) {
+    background: var(--error-bg);
+    color: var(--error);
+  }
 }
 
-.result-card .ranked li,
-.chrome-summary__who {
+/* ---------- Result summary bar & bottom links ---------- */
+
+.result-summary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  background: var(--grouped);
+}
+
+.result-summary-bar__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.875rem;
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 
-/* The summary above already names the place; the expanded card's own title would repeat it. */
-.chrome-result__full .result-card > h2 {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
+.result-summary-bar__edit {
+  flex: 0 0 auto;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--tint-soft);
+  color: var(--tint-text);
+  font-size: 0.8125rem;
+  font-weight: 600;
   white-space: nowrap;
+}
+
+.result-bottom-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 12px;
+}
+
+.result-bottom-links__anim {
+  min-height: 36px;
+  padding: 4px 8px;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.result-bottom-links__sep {
+  color: var(--line);
+  font-size: 0.875rem;
+}
+
+.result-bottom-links .algo-details {
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.result-bottom-links .algo-details summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 6px 4px;
+  color: var(--tint-text);
+  font-weight: 500;
+  text-align: center;
+}
+
+.result-bottom-links .algo-details[open] {
+  flex: 1 0 100%;
+  color: var(--text);
+}
+
+.result-bottom-links .algo-details[open] summary {
+  text-align: left;
+}
+
+.chrome-meta-footer {
+  margin: 0;
+  text-align: center;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Unclipped Room Popover (desktop) & Sheet Dialog (mobile) ---------- */
+
+.room-popover {
+  position: fixed;
+  top: 64px;
+  right: 12px;
+  width: 352px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - 80px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  z-index: 30;
+  padding: 16px;
+  border-radius: var(--radius-md);
+  background: light-dark(rgba(255, 255, 255, 0.96), rgba(44, 44, 46, 0.96));
+  box-shadow: inset 0 0 0 0.5px var(--glass-rim), var(--glass-shadow);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+}
+
+.room-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 34;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.room-sheet-dialog {
+  position: fixed;
+  inset: auto 12px calc(env(safe-area-inset-bottom, 0px) + 12px);
+  max-height: calc(100dvh - 96px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  z-index: 35;
+  padding: 16px;
+  border-radius: var(--radius-md);
+  background: light-dark(rgba(255, 255, 255, 0.96), rgba(44, 44, 46, 0.96));
+  box-shadow: inset 0 0 0 0.5px var(--glass-rim), var(--glass-shadow);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .room-popover,
+  .room-sheet-dialog {
+    background: light-dark(#ffffff, #2c2c2e);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+.hint,
+.muted {
+  text-wrap: pretty;
 }

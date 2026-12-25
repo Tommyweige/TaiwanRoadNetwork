@@ -75,8 +75,10 @@ describe("targetLabel", () => {
 });
 
 describe("targetPlaceholder", () => {
-  it("tells the user what the search will place", () => {
+  it("tells the user what the search will place without overflowing 390px capsules", () => {
     expect(targetPlaceholder("friend")).toBe("搜尋地點，例如 台北車站");
+    expect([...targetPlaceholder("friend", false)].length).toBeLessThanOrEqual(12);
+    expect(targetPlaceholder("friend", true)).toBe("搜尋你的位置，例如 台北車站");
     expect(targetPlaceholder("destination")).toBe("搜尋目的地，例如 台北車站");
     expect(targetPlaceholder("person")).toBe("搜尋出發地點，例如 台北車站");
   });

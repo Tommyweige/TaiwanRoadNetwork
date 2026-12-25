@@ -10,14 +10,15 @@ import numpy as np
 import pytest
 from app.algorithms.dijkstra import Dijkstra
 from app.bundle import decode_bundle
+from app.geocode import GeocodeUnavailable
 from app.graph.build import build_graph
 from app.graph.snap import road_name_at, snap_friends
 from app.graph.store import RoadGraph
-from app.main import app
+from app.main import app, get_geocoder
 from app.optimization.meeting_point import TIE_NOTE, solve_meeting
 from app.places.build import save_admin_areas, save_places, snap_places_to_nodes
 from app.runcodec import decode_playback, decode_roads
-from app.service import PlaygroundService
+from app.service import PlaygroundService, has_exact_local_match
 from fastapi.testclient import TestClient
 from shapely.geometry import LineString, Point, box
 
@@ -1118,3 +1119,191 @@ def test_frontend_bundle_fixture_is_current(client):
     for a, b in zip(stored.pop("dists"), fixture.pop("dists"), strict=True):
         assert a == pytest.approx(b, abs=1e-6)
     assert stored == fixture
+
+
+# --- local_geocode short-circuit precision & upstream fallback (R4.4) ----------------
+
+
+class _StubGeocoder:
+    def __init__(self, results=None, error=None):
+        self.results = results if results is not None else []
+        self.error = error
+        self.queries = []
+
+    def search(self, q, viewbox=None):
+        self.queries.append(q)
+        if self.error is not None:
+            raise self.error
+        return self.results
+
+
+def test_has_exact_local_match_allows_canonical_sources_only():
+    # Canonical sources match exact forms (including metro & admin area variants).
+    assert has_exact_local_match("台北車站", [{"name": "臺北車站", "category": "捷運站"}])
+    assert has_exact_local_match("西門", [{"name": "西門站", "category": "捷運站"}])
+    assert has_exact_local_match("信義區", [{"name": "臺北市信義區", "category": "區域"}])
+    assert has_exact_local_match("象山", [{"name": "象山", "category": "景點"}])
+    assert has_exact_local_match("大安森林公園", [{"name": "大安森林公園", "category": "公園"}])
+    assert has_exact_local_match("公館", [{"name": "公館", "category": "地標"}])
+
+    # Partial / substring canonical hits must NOT short-circuit.
+    assert not has_exact_local_match(
+        "台中車站", [{"name": "臺中車站機關車庫遺構", "category": "景點"}]
+    )
+    assert not has_exact_local_match(
+        "桃園機場", [{"name": "桃園機場塔台園區", "category": "公園"}]
+    )
+    assert not has_exact_local_match("台北", [{"name": "臺北車站", "category": "捷運站"}])
+    assert not has_exact_local_match("義區", [{"name": "臺北市信義區", "category": "區域"}])
+
+    # Generic shops and restaurants NEVER short-circuit, even on exact name match.
+    for shop_cat in ("餐廳", "咖啡廳", "咖啡店", "便利商店", "火鍋", "燒肉"):
+        assert not has_exact_local_match("西門町", [{"name": "西門町", "category": shop_cat}])
+
+
+def test_local_geocode_evaluates_exact_match_before_limit_cap(cache, monkeypatch):
+    import app.service as service_mod
+
+    svc = PlaygroundService(cache[0])
+    six_stations = [
+        {"name": f"中山分站{i}站", "category": "捷運站", "lng": 121.0 + i * 0.001, "lat": 25.0}
+        for i in range(6)
+    ]
+    monkeypatch.setattr(service_mod, "suggest_landmarks", lambda *a, **kw: [])
+    monkeypatch.setattr(service_mod, "suggest_metro_stations", lambda *a, **kw: six_stations)
+    monkeypatch.setattr(service_mod, "rank_admin_areas", lambda *a, **kw: [])
+    monkeypatch.setattr(
+        service_mod,
+        "rank_places",
+        lambda *a, **kw: [{"name": "中山", "category": "景點", "lng": 121.005, "lat": 25.005}],
+    )
+    local, exact = svc.search_local_geocode("中山", 121.005, 25.005)
+    assert exact is True
+    assert len(local) == 5
+    assert local[0]["name"] == "中山"
+
+
+def _use_geocoder(stub):
+    app.dependency_overrides[get_geocoder] = lambda: stub
+
+
+def test_geocode_endpoint_short_circuits_only_for_exact_canonical_local_match(tmp_path, monkeypatch):
+    path = tmp_path / "canonical_cache"
+    _write_cache(path)
+    places = gpd.read_parquet(path / "places.parquet")
+    on_island_park = gpd.GeoDataFrame(
+        {
+            "place_id": ["node/998"],
+            "name": ["測試公園"],
+            "category": ["公園"],
+            "category_ids": [""],
+            "lon": [121.535],
+            "lat": [25.030],
+            "node_id": [-1],
+        },
+        geometry=[Point(121.535, 25.030)],
+        crs="EPSG:4326",
+    )
+    save_places(gpd.pd.concat([places, on_island_park], ignore_index=True), path / "places.parquet")
+    monkeypatch.setenv("TRN_CACHE_DIR", str(path))
+
+    stub = _StubGeocoder(
+        [{"name": "不該被呼叫", "address": "", "lat": 25.0, "lng": 121.0, "kind": None}]
+    )
+    _use_geocoder(stub)
+    try:
+        with TestClient(app) as c:
+            for query, expected_name in (
+                ("象山", "象山"),
+                ("測試公園", "測試公園"),
+                ("信義區", "臺北市信義區"),
+                ("台北車站", "臺北車站"),
+            ):
+                r = c.get("/api/geocode", params={"q": query})
+                assert r.status_code == 200
+                assert r.json()["results"][0]["name"] == expected_name
+                assert stub.queries == []
+    finally:
+        app.dependency_overrides.pop(get_geocoder, None)
+
+
+@pytest.mark.parametrize("query", ["海岸", "公園", "台中車站"])
+def test_geocode_endpoint_calls_upstream_for_shops_and_substrings(tmp_path, monkeypatch, query):
+    path = tmp_path / "shop_cache"
+    _write_cache(path)
+    places = gpd.read_parquet(path / "places.parquet")
+    on_island_shop = gpd.GeoDataFrame(
+        {
+            "place_id": ["node/999"],
+            "name": ["測試咖啡廳"],
+            "category": ["咖啡廳"],
+            "category_ids": ["cafe"],
+            "lon": [121.5645],
+            "lat": [25.0340],
+            "node_id": [-1],
+        },
+        geometry=[Point(121.5645, 25.0340)],
+        crs="EPSG:4326",
+    )
+    save_places(gpd.pd.concat([places, on_island_shop], ignore_index=True), path / "places.parquet")
+    monkeypatch.setenv("TRN_CACHE_DIR", str(path))
+
+    upstream = [
+        {"name": "上游結果", "address": "臺北市", "lat": 25.04, "lng": 121.51, "kind": "railway:station"}
+    ]
+    stub = _StubGeocoder(results=upstream)
+    _use_geocoder(stub)
+    try:
+        with TestClient(app) as c:
+            for q in (query, "測試咖啡廳"):
+                stub.queries.clear()
+                r = c.get("/api/geocode", params={"q": q})
+                assert r.status_code == 200
+                assert r.json()["results"] == upstream
+                assert stub.queries == [q]
+    finally:
+        app.dependency_overrides.pop(get_geocoder, None)
+
+
+def test_geocode_endpoint_falls_back_to_local_on_upstream_unavailable_or_empty(tmp_path, monkeypatch):
+    path = tmp_path / "fallback_cache"
+    _write_cache(path)
+    places = gpd.read_parquet(path / "places.parquet")
+    on_island_shop = gpd.GeoDataFrame(
+        {
+            "place_id": ["node/999"],
+            "name": ["測試咖啡廳"],
+            "category": ["咖啡廳"],
+            "category_ids": ["cafe"],
+            "lon": [121.5645],
+            "lat": [25.0340],
+            "node_id": [-1],
+        },
+        geometry=[Point(121.5645, 25.0340)],
+        crs="EPSG:4326",
+    )
+    save_places(gpd.pd.concat([places, on_island_shop], ignore_index=True), path / "places.parquet")
+    monkeypatch.setenv("TRN_CACHE_DIR", str(path))
+
+    with TestClient(app) as c:
+        # Exact shop name ("測試咖啡廳") and substring attraction ("海岸") fall back on
+        # GeocodeUnavailable or empty upstream [].
+        for query, expected in (("測試咖啡廳", "測試咖啡廳"), ("海岸", "北海岸")):
+            for stub in (_StubGeocoder(error=GeocodeUnavailable()), _StubGeocoder(results=[])):
+                _use_geocoder(stub)
+                try:
+                    r = c.get("/api/geocode", params={"q": query})
+                    assert r.status_code == 200
+                    assert [item["name"] for item in r.json()["results"]] == [expected]
+                    assert stub.queries == [query]
+                finally:
+                    app.dependency_overrides.pop(get_geocoder, None)
+
+        # When both upstream fails and local is empty, still returns 502.
+        stub = _StubGeocoder(error=GeocodeUnavailable())
+        _use_geocoder(stub)
+        try:
+            r = c.get("/api/geocode", params={"q": "完全不存在的地方"})
+            assert r.status_code == 502
+        finally:
+            app.dependency_overrides.pop(get_geocoder, None)

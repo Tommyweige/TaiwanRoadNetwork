@@ -512,18 +512,16 @@ describe("confirmPending and cancelPending", () => {
     expect(next.fixed.stale).toBe(true);
   });
 
-  it("confirmPending places a destination when that is what the click would do", () => {
+  it("places a destination immediately after resetDestination clears the stale run", () => {
     let s = fixedReady();
     s = sessionReducer(s, { type: "resetDestination" });
+    expect(s.fixed.run).toBeNull();
+    expect(s.fixed.stale).toBe(false);
     s = sessionReducer(s, { type: "setMode", mode: "fixed" });
     s = sessionReducer(s, { type: "fixedClick", lng: 122, lat: 24 });
-    expect(s.fixed.destination).toBeNull();
-    const next = sessionReducer(s, { type: "confirmPending" });
-    expect(next.fixed.destination).toEqual({ lng: 122, lat: 24 });
-    expect(next.fixed.friends).toBe(s.fixed.friends);
-    expect(next.fixed.pending).toBeNull();
-    expect(next.fixed.run).toBe(FIXED_RUN);
-    expect(next.fixed.stale).toBe(true);
+    expect(s.fixed.destination).toEqual({ lng: 122, lat: 24 });
+    expect(s.fixed.friends).toBe(s.fixed.friends);
+    expect(s.fixed.pending).toBeNull();
   });
 
   it("cancelPending drops the point and leaves the run", () => {
@@ -621,8 +619,8 @@ describe("edits against a finished run", () => {
     const reset = sessionReducer(before, { type: "resetDestination" });
     expect(reset.fixed.destination).toBeNull();
     expect(reset.fixed.friends).toBe(before.fixed.friends);
-    expect(reset.fixed.run).toBe(FIXED_RUN);
-    expect(reset.fixed.stale).toBe(true);
+    expect(reset.fixed.run).toBeNull();
+    expect(reset.fixed.stale).toBe(false);
   });
 
   it("drops an in-flight solve when the run has not been stored", () => {
@@ -663,6 +661,25 @@ describe("edits against a finished run", () => {
     expect(next.meeting.stale).toBe(false);
     expect(next.meeting.pending).toBeNull();
   });
+
+  it("toggleCategory keeps a finished run and marks it stale, but drops an in-flight run", () => {
+    let finished = meetingReady();
+    finished = sessionReducer(finished, { type: "addFriend", lng: 122, lat: 26 });
+    expect(finished.meeting.pending).toEqual({ lng: 122, lat: 26 });
+    const toggled = sessionReducer(finished, { type: "toggleCategory", id: "hotpot" });
+    expect(toggled.meeting.categories).toEqual(["hotpot"]);
+    expect(toggled.meeting.run).toBe(MEETING_RUN);
+    expect(toggled.meeting.stale).toBe(true);
+    expect(toggled.meeting.error).toBeNull();
+    expect(toggled.meeting.pending).toBeNull();
+    expect(toggled.fixed).toBe(finished.fixed);
+
+    const inFlight = loaded();
+    const toggledInFlight = sessionReducer(inFlight, { type: "toggleCategory", id: "hotpot" });
+    expect(toggledInFlight.meeting.categories).toEqual(["hotpot"]);
+    expectInvalidated(toggledInFlight.meeting);
+    expect(toggledInFlight.meeting.previous).toBeNull();
+  });
 });
 
 describe("objective comparison", () => {
@@ -672,7 +689,8 @@ describe("objective comparison", () => {
     expect(before.meeting.objective).toBe("minimax");
     expect(next.meeting.objective).toBe("min_sum");
     expect(next.meeting.previous).toEqual({ objective: "minimax", ...COMPARE });
-    expect(next.meeting.run).toBeNull();
+    expect(next.meeting.run).toBe(MEETING_RUN);
+    expect(next.meeting.stale).toBe(true);
     expect(next.meeting.friends).toBe(before.meeting.friends);
     expect(next.fixed).toBe(before.fixed);
 
@@ -697,12 +715,14 @@ describe("objective comparison", () => {
     });
     const fromStale = sessionReducer(stale, { type: "setObjective", objective: "min_sum", summary: COMPARE });
     expect(fromStale.meeting.previous).toBeNull();
-    expect(fromStale.meeting.run).toBeNull();
+    expect(fromStale.meeting.run).toBe(MEETING_RUN);
+    expect(fromStale.meeting.stale).toBe(true);
     expect(fromStale.meeting.objective).toBe("min_sum");
 
     const noSummary = sessionReducer(fresh, { type: "setObjective", objective: "min_sum" });
     expect(noSummary.meeting.previous).toBeNull();
-    expect(noSummary.meeting.run).toBeNull();
+    expect(noSummary.meeting.run).toBe(MEETING_RUN);
+    expect(noSummary.meeting.stale).toBe(true);
 
     const noRun = sessionReducer(initialSession<Run>(), {
       type: "setObjective",
@@ -710,6 +730,34 @@ describe("objective comparison", () => {
       summary: COMPARE,
     });
     expect(noRun.meeting.previous).toBeNull();
+  });
+
+  it("preserves previous across stale category edits and clears it when switching back to previous.objective", () => {
+    const fresh = meetingReady();
+    const switched = sessionReducer(fresh, {
+      type: "setObjective",
+      objective: "min_sum",
+      summary: COMPARE,
+    });
+    expect(switched.meeting.run).toBe(MEETING_RUN);
+    expect(switched.meeting.stale).toBe(true);
+    expect(switched.meeting.previous).toEqual({ objective: "minimax", ...COMPARE });
+
+    const withCat = sessionReducer(switched, { type: "toggleCategory", id: "cafe" });
+    expect(withCat.meeting.categories).toEqual(["cafe"]);
+    expect(withCat.meeting.run).toBe(MEETING_RUN);
+    expect(withCat.meeting.stale).toBe(true);
+    expect(withCat.meeting.previous).toEqual({ objective: "minimax", ...COMPARE });
+
+    const switchedBack = sessionReducer(withCat, {
+      type: "setObjective",
+      objective: "minimax",
+      summary: COMPARE,
+    });
+    expect(switchedBack.meeting.objective).toBe("minimax");
+    expect(switchedBack.meeting.run).toBe(MEETING_RUN);
+    expect(switchedBack.meeting.stale).toBe(true);
+    expect(switchedBack.meeting.previous).toBeNull();
   });
 
   it("clears the comparison when a meeting point changes", () => {
@@ -728,7 +776,11 @@ describe("objective comparison", () => {
     expect(moved.meeting.previous).toBeNull();
     expect(moved.meeting.friends[0]).toMatchObject({ lng: 120, lat: 23 });
 
-    const added = sessionReducer(compared, { type: "addFriend", lng: 122, lat: 26 });
+    const held = sessionReducer(compared, { type: "addFriend", lng: 122, lat: 26 });
+    expect(held.meeting.pending).toEqual({ lng: 122, lat: 26 });
+    expect(held.meeting.previous).toEqual(compared.meeting.previous);
+
+    const added = sessionReducer(compared, { type: "addFriend", lng: 122, lat: 26, direct: true });
     expect(added.meeting.previous).toBeNull();
   });
 
@@ -1043,11 +1095,10 @@ describe("runStarted", () => {
     expect(meeting.meeting.friends).toHaveLength(2);
 
     let fixed = fixedReady();
-    fixed = sessionReducer(fixed, { type: "resetDestination" });
+    fixed = sessionReducer(fixed, { type: "moveFixed", id: fixed.fixed.friends[0]!.id, lng: 120.5, lat: 24.5 });
     fixed = sessionReducer(fixed, { type: "fixedClick", lng: 122, lat: 26 });
     expect(fixed.fixed.stale).toBe(true);
     expect(fixed.fixed.pending).toEqual({ lng: 122, lat: 26 });
-    expect(fixed.fixed.destination).toBeNull();
     fixed = sessionReducer(fixed, { type: "runStarted", tab: "fixed", token: 10 });
     expect(fixed.fixed.stale).toBe(false);
     expect(fixed.fixed.pending).toBeNull();

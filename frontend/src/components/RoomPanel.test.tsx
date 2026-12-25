@@ -169,4 +169,32 @@ describe("RoomPanel", () => {
     render(<RoomPanel room={model} />);
     expect(screen.queryByRole("alert")).toBeNull();
   });
+
+  it("renders body directly without a duplicate toggle when embedded, and wires the close button", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(<RoomPanel room={room()} embedded onClose={onClose} />);
+
+    expect(screen.queryByRole("button", { name: "一起看地圖" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "一起看地圖" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "開房間" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "加入房間" })).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "關閉房間面板" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows room code in embedded header when already in a room", () => {
+    const model = room({
+      code: "0042",
+      selfId: "me",
+      phase: "in",
+      shareUrl: "https://taiwannetworkroad.tommypan.com/r/0042",
+    });
+    render(<RoomPanel room={model} embedded onClose={vi.fn()} />);
+
+    expect(screen.getByRole("heading", { name: /房間 0042/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "複製連結" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "離開房間" })).toBeTruthy();
+  });
 });

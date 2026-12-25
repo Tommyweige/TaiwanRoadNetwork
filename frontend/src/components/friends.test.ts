@@ -27,7 +27,19 @@ describe("friend allocation", () => {
     expect(addN(3).map((f) => f.name)).toEqual(["朋友A", "朋友B", "朋友C"]);
   });
 
-  it("has 10 distinct colours and gives 10 friends distinct colours", () => {
+  it("has 10 distinct colours and avoids MRT orange/green/red in primary slots 0..2", () => {
+    expect(FRIEND_COLORS).toEqual([
+      "#00C3D0",
+      "#6155F5",
+      "#FF2D55",
+      "#FF8D28",
+      "#34C759",
+      "#B02FC2",
+      "#AC7F5E",
+      "#00C0E8",
+      "#00C8B3",
+      "#0088FF",
+    ]);
     expect(new Set(FRIEND_COLORS).size).toBe(10);
     expect(new Set(addN(10).map((f) => f.color)).size).toBe(10);
   });

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 
 import { ArrowLeftRight } from "lucide-react";
 import { getApi } from "../api/client";
 import { ApiError, runErrorMessage } from "../api/errors";
+import { markDismissTap } from "../map/dismissGuard";
 import { onTaiwanIsland } from "../map/island";
 import type { GeocodeResult, PlaceSuggestion, ViewBox } from "../types/api";
 import {
@@ -65,6 +66,7 @@ export default function PlaceSearch({ mode, points, onPick, onOffIsland, getView
   /** Bumped when a newer suggestion request starts, or when the list is closed. */
   const suggestSeq = useRef(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const suggestTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -103,6 +105,19 @@ export default function PlaceSearch({ mode, points, onPick, onOffIsland, getView
     cancelSuggest();
     setState(IDLE);
   };
+
+  const dismissablePopover = state.kind === "results" || state.kind === "empty" || state.kind === "error";
+  useEffect(() => {
+    if (!dismissablePopover) return;
+    const onPointerDown = (event: Event) => {
+      if (rootRef.current?.contains(event.target as Node)) return;
+      markDismissTap();
+      close();
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- close only touches refs and state setters
+  }, [dismissablePopover]);
 
   const pickPlace = (lng: number, lat: number, name: string) => {
     void (async () => {
@@ -166,10 +181,10 @@ export default function PlaceSearch({ mode, points, onPick, onOffIsland, getView
   };
 
   const onFocus = () => {
-    if (normalizeQuery(text) !== null) return;
+    if (state.kind !== "idle" || placing) return;
     suggestSeq.current += 1;
     const seq = suggestSeq.current;
-    void fetchSuggestions("", seq);
+    void fetchSuggestions(normalizeQuery(text) ?? "", seq);
   };
 
   const onBlur = () => {
@@ -227,6 +242,7 @@ export default function PlaceSearch({ mode, points, onPick, onOffIsland, getView
   const showSuggest = suggestOpen && suggestions.length > 0 && !online;
 
   const onKeyDown = (e: KeyboardEvent) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === "Escape" && (state.kind !== "idle" || showSuggest)) {
       e.preventDefault();
       close();
@@ -251,6 +267,9 @@ export default function PlaceSearch({ mode, points, onPick, onOffIsland, getView
     setText(value);
     setHighlight(null);
     setSuggestOpen(false);
+    if (normalizeQuery(value) === null) {
+      onOffIsland?.(false);
+    }
     if (state.kind !== "idle") {
       requestId.current++;
       lastQuery.current = null;
@@ -264,10 +283,12 @@ export default function PlaceSearch({ mode, points, onPick, onOffIsland, getView
   const hint = nextPointHint(target, points);
 
   return (
-    <div className="place-search" onKeyDown={onKeyDown}>
+    <div ref={rootRef} className="place-search" onKeyDown={onKeyDown}>
       <form role="search" className="search-row" onSubmit={onSubmit} aria-busy={loading || undefined}>
         <input
           type="search"
+          role="combobox"
+          aria-autocomplete="list"
           aria-label="搜尋地點或地址"
           aria-expanded={showSuggest}
           aria-controls={showSuggest ? "place-suggestions" : undefined}
@@ -324,6 +345,7 @@ export default function PlaceSearch({ mode, points, onPick, onOffIsland, getView
               >
                 <span className="search-results__label">{s.name}</span>
                 {subtitle ? <span className="search-results__place">{subtitle}</span> : null}
+                {hint ? <span className="search-results__hint">{hint}</span> : null}
               </li>
             );
           })}

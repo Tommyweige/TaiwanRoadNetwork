@@ -8,10 +8,10 @@ const LETTERS = "ABCDEFGHIJ";
 /** One fixed Apple system colour per slot (slot = letter index). */
 export const FRIEND_COLORS: readonly string[] = [
   "#00C3D0",
-  "#FF8D28",
   "#6155F5",
-  "#34C759",
   "#FF2D55",
+  "#FF8D28",
+  "#34C759",
   "#B02FC2",
   "#AC7F5E",
   "#00C0E8",

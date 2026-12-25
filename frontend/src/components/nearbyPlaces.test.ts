@@ -53,15 +53,42 @@ describe("placesNearestFirst", () => {
 });
 
 describe("googleMapsPlaceUrl", () => {
-  it("opens Google Maps at the latitude and longitude", () => {
+  it("targets the resolved place name when named", () => {
     expect(googleMapsPlaceUrl({ name: "近的咖啡", lat: 25.041, lon: 121.551 })).toBe(
-      "https://www.google.com/maps/search/?api=1&query=25.041,121.551",
+      `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent("近的咖啡")}`,
     );
   });
 
-  it("keeps the coordinates when the name contains characters a URL would split on", () => {
+  it("encodes special characters in the place name", () => {
     expect(googleMapsPlaceUrl({ name: "A&B 咖啡", lat: 25.1, lon: 121.5 })).toBe(
-      "https://www.google.com/maps/search/?api=1&query=25.1,121.5",
+      `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent("A&B 咖啡")}`,
     );
+  });
+
+  it("appends county and district context unless already in the name (台/臺 equivalent)", () => {
+    expect(
+      googleMapsPlaceUrl({ name: "紅鍋", county: "臺北市", district: "信義區", lat: 25.04, lon: 121.55 }),
+    ).toBe(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent("紅鍋 臺北市信義區")}`);
+
+    expect(
+      googleMapsPlaceUrl({ name: "台北市信義區公所", county: "臺北市", district: "信義區", lat: 25.03, lon: 121.56 }),
+    ).toBe(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent("台北市信義區公所")}`);
+  });
+
+  it("falls back to coordinates for unnamed road points and synthetic placeholders", () => {
+    for (const name of [undefined, null, "", "   ", "目的地", "我的位置"]) {
+      expect(googleMapsPlaceUrl({ name, lat: 25.041, lon: 121.551 })).toBe(
+        "https://www.google.com/maps/search/?api=1&query=25.041,121.551",
+      );
+    }
+  });
+
+  it("includes query_place_id only when googlePlaceId is given, never OSM place_id", () => {
+    const withOsmId = { name: "紅鍋", lat: 25.04, lon: 121.55, place_id: "node/12345" };
+    expect(googleMapsPlaceUrl(withOsmId)).not.toContain("query_place_id");
+
+    expect(
+      googleMapsPlaceUrl({ name: "紅鍋", lat: 25.04, lon: 121.55, googlePlaceId: "ChIJ123" }),
+    ).toBe(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent("紅鍋")}&query_place_id=ChIJ123`);
   });
 });

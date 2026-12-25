@@ -59,12 +59,18 @@ describe("metroBeforeId", () => {
 });
 
 describe("metroLayerSpec", () => {
-  it("reads each feature's color and starts hidden when the toggle is off", () => {
+  it("reads each feature's color, uses dashed subdued styling, and reduces opacity when routes are active", () => {
     const spec = metroLayerSpec("none");
     expect(spec.id).toBe(METRO_LAYER_ID);
     expect(spec.paint["line-color"]).toEqual(["to-color", ["get", "color"]]);
     expect(spec.layout.visibility).toBe("none");
+    expect(spec.layout["line-cap"]).toBe("butt");
+    expect(spec.layout["line-join"]).toBe("round");
+    expect(spec.paint["line-dasharray"]).toEqual([2.5, 1.5]);
+    expect(spec.paint["line-width"]).toEqual(["interpolate", ["linear"], ["zoom"], 7, 1, 11, 1.6, 14, 2.4, 16, 3.0]);
+    expect(spec.paint["line-opacity"]).toBe(0.5);
     expect(metroLayerSpec("visible").layout.visibility).toBe("visible");
+    expect(metroLayerSpec("visible", true).paint["line-opacity"]).toBe(0.3);
   });
 });
 
@@ -86,12 +92,14 @@ describe("metro station names", () => {
     expect(collection.features[0]?.geometry.coordinates).toEqual([121.56, 25.03]);
   });
 
-  it("labels each station with its name and follows the requested visibility", () => {
+  it("labels each station with its name, visibility, and active-route text opacity", () => {
     const hidden = metroStationLayerSpec("none");
     expect(hidden.id).toBe(METRO_STATION_LAYER_ID);
     expect(hidden.type).toBe("symbol");
     expect(hidden.layout.visibility).toBe("none");
     expect(hidden.layout["text-field"]).toEqual(["get", "name"]);
+    expect(hidden.paint["text-opacity"]).toBe(0.95);
     expect(metroStationLayerSpec("visible").layout.visibility).toBe("visible");
+    expect(metroStationLayerSpec("visible", "dark", true).paint["text-opacity"]).toBe(0.78);
   });
 });

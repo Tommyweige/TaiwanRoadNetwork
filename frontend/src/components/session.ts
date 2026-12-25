@@ -2,7 +2,7 @@ import type { Objective } from "../types/api";
 import type { ShopCategoryId } from "./shopCategories";
 import { fixedCheckPoints, meetingCheckPoints, type Checks } from "./checks";
 import { isDestinationId, type Destination } from "./destination";
-import { addFriend, moveFriend, removeFriend, renameFriend, type Friend } from "./friends";
+import { addFriend, friendPlaced, moveFriend, removeFriend, renameFriend, type Friend } from "./friends";
 import { placeFriendName } from "./search";
 
 export type Mode = "meeting" | "fixed";
@@ -314,7 +314,27 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
       const friends = removeFriend(s[a.tab].friends, a.id);
       const lastRemoved = { friend: picked.friend, index: picked.index };
       if (a.tab === "meeting") {
+        if (friends.filter(friendPlaced).length < 2) {
+          return {
+            ...s,
+            meeting: {
+              ...invalidate(s.meeting),
+              friends,
+              notice: null,
+              lastRemoved,
+              stale: false,
+              pending: null,
+              previous: null,
+            },
+          };
+        }
         return { ...s, meeting: editMeeting(s.meeting, { friends, notice: null, lastRemoved }) };
+      }
+      if (s.fixed.destination === null || friends.filter(friendPlaced).length === 0) {
+        return {
+          ...s,
+          fixed: { ...invalidate(s.fixed), friends, notice: null, lastRemoved, stale: false, pending: null },
+        };
       }
       return { ...s, fixed: editFixed(s.fixed, { friends, notice: null, lastRemoved }) };
     }
@@ -325,7 +345,20 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
       if (last === null) return s;
       const friends = insertFriend(s[a.tab].friends, last.index, last.friend);
       if (a.tab === "meeting") {
-        return { ...s, meeting: editMeeting(s.meeting, { friends, lastRemoved: null }) };
+        if (friends.filter(friendPlaced).length < 2) {
+        return {
+          ...s,
+          meeting: {
+            ...invalidate(s.meeting),
+            friends,
+            lastRemoved: null,
+            stale: false,
+            pending: null,
+            previous: null,
+          },
+        };
+      }
+      return { ...s, meeting: editMeeting(s.meeting, { friends, lastRemoved: null }) };
       }
       return { ...s, fixed: editFixed(s.fixed, { friends, lastRemoved: null }) };
     }
@@ -355,20 +388,30 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
       const categories = current.includes(a.id)
         ? current.filter((id) => id !== a.id)
         : [...current, a.id];
+      const nextMeeting = edited(s.meeting);
       return {
         ...s,
-        meeting: { ...invalidate(s.meeting), categories, previous: null, stale: false, pending: null },
+        meeting: {
+          ...nextMeeting,
+          categories,
+          previous: nextMeeting.run !== null ? s.meeting.previous : null,
+        },
       };
     }
 
     case "setObjective": {
       if (a.objective === s.meeting.objective) return s;
       const meeting = s.meeting;
-      const previous: ObjectiveSummary | null =
-        a.summary !== undefined && meeting.run !== null && !meeting.stale
-          ? { objective: meeting.objective, ...a.summary }
-          : null;
-      return { ...s, meeting: { ...invalidate(meeting), objective: a.objective, previous } };
+      const nextMeeting = edited(meeting);
+      let previous: ObjectiveSummary | null = null;
+      if (nextMeeting.run !== null) {
+        if (a.summary !== undefined && !meeting.stale) {
+          previous = { objective: meeting.objective, ...a.summary };
+        } else if (meeting.stale && meeting.previous !== null && a.objective !== meeting.previous.objective) {
+          previous = meeting.previous;
+        }
+      }
+      return { ...s, meeting: { ...nextMeeting, objective: a.objective, previous } };
     }
 
     case "fixedClick": {
@@ -405,7 +448,10 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
     }
 
     case "resetDestination":
-      return { ...s, fixed: editFixed(s.fixed, { destination: null }) };
+      return {
+        ...s,
+        fixed: { ...invalidate(s.fixed), destination: null, stale: false, pending: null },
+      };
 
     case "confirmPending": {
       const tab = s.mode;
@@ -491,6 +537,19 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
         // Only who is online changed: show it, keep the result fresh.
         if (sameOnline(friends, s.meeting.friends)) return s;
         return { ...s, meeting: { ...s.meeting, friends } };
+      }
+      if (friends.filter(friendPlaced).length < 2) {
+        return {
+          ...s,
+          meeting: {
+            ...invalidate(s.meeting),
+            friends,
+            lastRemoved: null,
+            stale: false,
+            pending: null,
+            previous: null,
+          },
+        };
       }
       return { ...s, meeting: editMeeting(s.meeting, { friends, lastRemoved: null }) };
     }

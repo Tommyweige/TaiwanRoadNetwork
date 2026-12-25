@@ -412,14 +412,14 @@ function routeLayers(
         getFilterValue: CONSTANT_FILTER_1,
       }
     : { extensions: [pathOffset] };
-  // Contrasting casing under a solid 4 px core so routes stay legible on both light and dark basemaps.
+  // Contrasting 9 px casing under a solid 4.5 px core so routes stay legible on both light and dark basemaps.
   return [
     new PathLayer<DrawnRoute>({
       id: "route-casing",
       data: drawn,
       getPath: (d) => d.path,
       getColor: tokens.routeCasing,
-      getWidth: 7,
+      getWidth: 9,
       widthUnits: "pixels",
       capRounded: true,
       jointRounded: true,
@@ -432,7 +432,7 @@ function routeLayers(
       data: drawn,
       getPath: (d) => d.path,
       getColor: (d) => [...d.color, 255],
-      getWidth: 4,
+      getWidth: 4.5,
       widthUnits: "pixels",
       capRounded: true,
       jointRounded: true,

@@ -58,6 +58,22 @@ describe("avatarInitial", () => {
     expect(labels.get("2")).toBe("小美");
     expect(labels.get("3")).toBe("阿");
   });
+
+  it("keeps 101 intact and trims leading separators when shared prefixes collide", () => {
+    const labels = avatarLabels([
+      { id: "1", slot: 0, name: "臺北車站", color: "#00C3D0", lng: 121.517, lat: 25.047 },
+      { id: "2", slot: 1, name: "臺北101/世貿站", color: "#6155F5", lng: 121.563, lat: 25.033 },
+    ]);
+    expect(labels.get("1")).toBe("車站");
+    expect(labels.get("2")).toBe("101");
+
+    const sepLabels = avatarLabels([
+      { id: "1", slot: 0, name: "中山/雙連", color: "#00C3D0", lng: 121.52, lat: 25.05 },
+      { id: "2", slot: 1, name: "中山-ABCD", color: "#6155F5", lng: 121.52, lat: 25.06 },
+    ]);
+    expect(sepLabels.get("1")).toBe("雙連");
+    expect(sepLabels.get("2")).toBe("ABC");
+  });
 });
 
 describe("markerTextColor", () => {

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Friend } from "./friends";
 import FriendList from "./FriendList";
@@ -32,5 +33,31 @@ describe("FriendList", () => {
       <FriendList friends={[mine, { ...theirs, online: false }]} onRename={vi.fn()} onRemove={vi.fn()} ownFriendId="me" />,
     );
     expect(screen.getByText("離線中")).toBeTruthy();
+  });
+
+  it("supports inline name editing, compact × remove button, and row warnings", async () => {
+    const user = userEvent.setup();
+    const onRename = vi.fn();
+    const onRemove = vi.fn();
+    render(
+      <FriendList
+        friends={[mine, theirs]}
+        onRename={onRename}
+        onRemove={onRemove}
+        warnings={{ you: "位置不在路邊" }}
+      />,
+    );
+
+    const removeBtn = screen.getByRole("button", { name: "移除 小明" });
+    expect(removeBtn.getAttribute("title")).toBe("移除");
+    await user.click(removeBtn);
+    expect(onRemove).toHaveBeenCalledWith("me");
+
+    const inputs = screen.getAllByRole("textbox");
+    await user.type(inputs[0]!, "2");
+    expect(onRename).toHaveBeenCalledWith("me", "小明2");
+
+    const flaggedRow = screen.getByRole("img", { name: "位置不在路邊" }).closest("li");
+    expect(flaggedRow?.classList.contains("has-warning")).toBe(true);
   });
 });

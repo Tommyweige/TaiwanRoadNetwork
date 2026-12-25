@@ -44,10 +44,9 @@
 
 .map-loading {
   position: absolute;
-  top: calc(env(safe-area-inset-top, 0px) + 12px);
-  left: 50%;
+  top: calc(env(safe-area-inset-top, 0px) + 76px);
+  left: max(12px, env(safe-area-inset-left, 0px));
   z-index: 5;
-  transform: translateX(-50%);
   margin: 0;
   padding: 6px 14px;
   border: none;
@@ -57,7 +56,7 @@
   backdrop-filter: var(--glass-blur);
   box-shadow: inset 0 0 0 0.5px var(--glass-rim), var(--glass-shadow);
   color: var(--text);
-  font-size: 1rem;
+  font-size: 0.875rem;
   line-height: 1.3;
   white-space: nowrap;
 }
@@ -65,7 +64,7 @@
 /* One glass capsule, top-right: zoom, layers, locate, attribution.
    Below the card (z 10) and the bottom sheet (z 20), above the canvas. */
 .map-capsule {
-  --ctrl: 32px;
+  --ctrl: 38px;
   position: absolute;
   z-index: 26;
   top: calc(env(safe-area-inset-top, 0px) + 12px);
@@ -137,8 +136,8 @@
 }
 .map-capsule svg,
 .map-layers--hosted svg {
-  width: 18px;
-  height: 18px;
+  width: 19px;
+  height: 19px;
 }
 
 .map-attrib {
@@ -267,16 +266,32 @@
   height: 16px;
   accent-color: var(--accent);
 }
+.map-layers__item input:disabled {
+  cursor: not-allowed;
+}
+.map-layers__item:has(input:disabled) {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 
-/* Desktop: sit just left of the inspector panel (12px gap + 352px panel + 12px gap). */
-@media (min-width: 768px) {
+/* Desktop: sit just left of the inspector panel (12px gap + 352px panel + 12px gap),
+   or hug the right edge when the inspector is collapsed. */
+@media (min-width: 961px) {
   .map-capsule {
     right: calc(env(safe-area-inset-right, 0px) + 376px);
   }
+  .app:has(.chrome-toolbar.is-panel-collapsed) .map-capsule,
+  .app:has([data-panel-open="false"]) .map-capsule {
+    right: calc(env(safe-area-inset-right, 0px) + 12px);
+  }
 }
 
-/* Phones: 44px targets. The checklist stays two columns so it ends above the sheet. */
-@media (max-width: 767px) {
+/* Phones & portrait tablets: 44px targets. The checklist stays two columns with a full-width metro row. */
+@media (max-width: 960px) {
+  .map-loading {
+    left: 50%;
+    transform: translateX(-50%);
+  }
   /* Below the search capsule, which spans the top of the screen (also when it shows a note). */
   .map-capsule {
     --ctrl: 44px;
@@ -290,11 +305,23 @@
   .map-layers__panel {
     display: grid;
     grid-template-columns: auto auto;
-    max-width: calc(100vw - 72px);
+    max-width: min(320px, calc(100vw - 24px));
+    background: light-dark(#ffffff, #2c2c2e);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .map-layers__nest {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+  }
+  .map-layers__nest .map-layers__item--child {
+    padding-left: 12px;
   }
   .map-layers__item {
     min-height: 44px;
-    font-size: 1.0625rem;
+    font-size: 0.9375rem;
   }
 }
 
@@ -333,6 +360,9 @@
   top: calc(100% + 8px);
   right: 0;
   bottom: auto;
+  background: light-dark(#ffffff, #2c2c2e);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {

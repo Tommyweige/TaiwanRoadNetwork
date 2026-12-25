@@ -41,7 +41,7 @@ function fixedResult(over: Partial<SolveOk> = {}): SolveOk {
 describe("constants", () => {
   it("has the fixed id, colour, name and hint", () => {
     expect(DESTINATION_ID).toBe("destination");
-    expect(DESTINATION_COLOR).toBe("#FF383C");
+    expect(DESTINATION_COLOR).toBe("#e0242c");
     expect(DESTINATION_NAME).toBe("目的地");
     expect(DESTINATION_FIRST_HINT).toBe("先在地圖上點一下放目的地，再點其他位置加入出發的人。");
   });

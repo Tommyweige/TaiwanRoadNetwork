@@ -88,7 +88,11 @@ export function metroStationGeoJSON(routes: MetroRoute[]): FeatureCollection<Poi
   return { type: "FeatureCollection", features };
 }
 
-export function metroStationLayerSpec(visibility: "visible" | "none", scheme: ColorScheme = "dark") {
+export function metroStationLayerSpec(
+  visibility: "visible" | "none",
+  scheme: ColorScheme = "dark",
+  hasActiveRoutes = false,
+) {
   const tokens = mapThemeTokens(scheme);
   return {
     id: METRO_STATION_LAYER_ID,
@@ -114,28 +118,31 @@ export function metroStationLayerSpec(visibility: "visible" | "none", scheme: Co
       "text-halo-color": tokens.metroStationHalo,
       "text-halo-width": 1.25,
       "text-halo-blur": 0.2,
+      "text-opacity": hasActiveRoutes ? 0.78 : 0.95,
     },
   };
 }
 
-export function metroLayerSpec(visibility: "visible" | "none") {
+export function metroLayerSpec(visibility: "visible" | "none", hasActiveRoutes = false) {
   return {
     id: METRO_LAYER_ID,
     type: "line" as const,
     source: METRO_SOURCE_ID,
     layout: {
       visibility,
-      "line-cap": "round" as const,
+      "line-cap": "butt" as const,
       "line-join": "round" as const,
     },
     paint: {
       "line-color": ["to-color", ["get", "color"]] as ["to-color", ["get", string]],
-      "line-width": ["interpolate", ["linear"], ["zoom"], 7, 1.25, 11, 2.25, 14, 3.5, 16, 5] as [
+      "line-dasharray": [2.5, 1.5],
+      "line-width": ["interpolate", ["linear"], ["zoom"], 7, 1, 11, 1.6, 14, 2.4, 16, 3.0] as [
         "interpolate",
         ["linear"],
         ["zoom"],
         ...number[],
       ],
+      "line-opacity": hasActiveRoutes ? 0.3 : 0.5,
     },
   };
 }

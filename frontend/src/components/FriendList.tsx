@@ -1,4 +1,5 @@
-import { TriangleAlert } from "lucide-react";
+import { TriangleAlert, X } from "lucide-react";
+import { schemeRouteColor, useColorScheme } from "../theme";
 import type { Friend } from "./friends";
 
 interface Props {
@@ -35,6 +36,7 @@ export default function FriendList({
   warnings,
   ownFriendId = null,
 }: Props) {
+  const scheme = useColorScheme();
   if (friends.length === 0) {
     return emptyHint ? <p className="hint">{emptyHint}</p> : null;
   }
@@ -44,12 +46,13 @@ export default function FriendList({
       {friends.map((f) => {
         const warning = warnings?.[f.id];
         const mine = !shared || f.id === ownFriendId;
+        const [r, g, b] = schemeRouteColor(f.color, scheme);
         return (
           <li
             key={f.id}
             className={[warning ? "has-warning" : "", f.online === false ? "is-offline" : ""].join(" ").trim() || undefined}
           >
-            <span className="swatch" style={{ background: f.color }} aria-hidden />
+            <span className="swatch" style={{ background: `rgb(${r}, ${g}, ${b})` }} aria-hidden />
             {mine ? (
               <input aria-label={nameLabel} value={f.name} maxLength={20} onChange={(e) => onRename(f.id, e.target.value)} />
             ) : (
@@ -62,11 +65,12 @@ export default function FriendList({
             {!shared && (
               <button
                 type="button"
-                className="link link--danger"
+                className="friend-list__remove"
                 aria-label={`移除 ${f.name.trim() || "這位"}`}
+                title="移除"
                 onClick={() => onRemove(f.id)}
               >
-                移除
+                <X size={16} aria-hidden />
               </button>
             )}
           </li>
