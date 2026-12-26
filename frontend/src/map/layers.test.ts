@@ -529,11 +529,12 @@ describe("spotlight mode (> 10 friends)", () => {
     })),
   };
 
-  it("stays off for <= 10 friends and highlights farthest 2 + own + hovered above 10", () => {
+  it("stays off for <= 10 friends and highlights only own + hovered above 10", () => {
     expect(spotlightFriendIds(result)).toBeNull();
+    expect([...spotlightFriendIds(twelveResult)!]).toEqual([]);
     const ids = spotlightFriendIds(twelveResult, "f2", "f5");
     expect(ids).not.toBeNull();
-    expect([...ids!].sort()).toEqual(["f10", "f11", "f2", "f5"]);
+    expect([...ids!].sort()).toEqual(["f2", "f5"]);
   });
 
   it("emits route-dim under route-casing/route-core and only labels spotlighted friends", () => {
@@ -549,8 +550,8 @@ describe("spotlight mode (> 10 friends)", () => {
     expect(ids).toContain("route-dim");
     const dimCount = (props(all, "route-dim").data as unknown[]).length;
     const focusCount = (props(all, "route-core").data as unknown[]).length;
-    expect(dimCount).toBe(9);
-    expect(focusCount).toBe(3);
-    expect(mapData<string>(all, "route-labels", "getText")).toHaveLength(3);
+    expect(dimCount).toBe(11);
+    expect(focusCount).toBe(1);
+    expect(mapData<string>(all, "route-labels", "getText")).toHaveLength(1);
   });
 });

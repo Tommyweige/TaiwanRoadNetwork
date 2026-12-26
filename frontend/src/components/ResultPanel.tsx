@@ -172,7 +172,7 @@ export default function ResultPanel({
                 {ranked.map((f) => {
                   const [r, g, b] = schemeRouteColor(f.color, scheme);
                   const pct = Math.max(2, Math.min(98, (f.distance_m / barScale) * 100));
-                  const active = highlightedFriendId === f.friend_id || f.farthest;
+                  const active = highlightedFriendId === f.friend_id;
                   return (
                     <span
                       key={f.friend_id}
@@ -237,7 +237,7 @@ export default function ResultPanel({
           )}
           <p className="hint result-legs__caption">
             {ranked.length > 10
-              ? "超過 10 位時地圖進入聚光燈模式，移到或點選名字可高亮路線。時間以平均時速 40 公里粗估。"
+              ? "超過 10 位時路線先以柔和灰線顯示，移到或點選名字可高亮路線。時間以平均時速 40 公里粗估。"
               : "開車時間以平均時速 40 公里粗估，不是導航時間"}
           </p>
         </div>

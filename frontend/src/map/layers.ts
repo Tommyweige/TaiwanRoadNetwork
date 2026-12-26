@@ -106,7 +106,7 @@ export const SPOTLIGHT_THRESHOLD = 10;
 
 /**
  * Friend ids to keep vividly highlighted in spotlight mode (> 10 friends):
- * the farthest 2 bottleneck friends, `ownFriendId` (if present), and `highlightedFriendId` (if present).
+ * only `ownFriendId` (if in a room) and `highlightedFriendId` (hovered/clicked in the list).
  * Returns `null` when `result.friends.length <= SPOTLIGHT_THRESHOLD` (all friends highlighted).
  */
 export function spotlightFriendIds(
@@ -116,8 +116,6 @@ export function spotlightFriendIds(
 ): Set<string> | null {
   if (result.friends.length <= SPOTLIGHT_THRESHOLD) return null;
   const ids = new Set<string>();
-  const byDist = [...result.friends].sort((a, b) => b.distance_m - a.distance_m);
-  for (const f of byDist.slice(0, 2)) ids.add(f.friend_id);
   if (ownFriendId && result.friends.some((f) => f.friend_id === ownFriendId)) ids.add(ownFriendId);
   if (highlightedFriendId && result.friends.some((f) => f.friend_id === highlightedFriendId)) {
     ids.add(highlightedFriendId);
@@ -453,7 +451,8 @@ function routeLayers(
   const ROUTE_CORE_WIDTH = 4.5;
   const casingOffsetScale = ROUTE_CORE_WIDTH / ROUTE_CASING_WIDTH;
   if (spotlight) {
-    const dimColor: RGBA = scheme === "dark" ? [148, 163, 184, 92] : [71, 85, 105, 76];
+    const dimColor: RGBA = scheme === "dark" ? [180, 194, 212, 138] : [71, 85, 105, 128];
+    const dimWidth = 2.6;
     const backgroundRoutes = drawn.filter((d) => !spotlight.has(d.friendId));
     const focusRoutes = drawn.filter((d) => spotlight.has(d.friendId));
     const focusKey = `${spotlight.size}:${[...spotlight].join(",")}:${highlightedFriendId ?? ""}`;
@@ -463,13 +462,13 @@ function routeLayers(
         data: backgroundRoutes,
         getPath: (d) => d.path,
         getColor: dimColor,
-        getWidth: 2.2,
+        getWidth: dimWidth,
         widthUnits: "pixels",
         capRounded: true,
         jointRounded: true,
         updateTriggers: { getPath: `${reveal >= 1 ? result.run_id : reveal}:${focusKey}`, getColor: scheme },
         ...shared,
-        ...({ getOffset: (d: DrawnRoute) => d.offset * (ROUTE_CORE_WIDTH / 2.2) } as object),
+        ...({ getOffset: (d: DrawnRoute) => d.offset * (ROUTE_CORE_WIDTH / dimWidth) } as object),
       }),
       new PathLayer<DrawnRoute>({
         id: "route-casing",
