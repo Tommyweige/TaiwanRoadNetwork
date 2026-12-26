@@ -5,9 +5,19 @@ export interface ChangelogEntry {
   items: string[];
 }
 
-export const APP_VERSION: string = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "1.4.0";
+export const APP_VERSION: string = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "1.4.1";
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
+  {
+    version: "1.4.1",
+    date: "2026-12-26",
+    headline: "新增房主可切換「自由拖曳／僅限 GPS」房間模式",
+    items: [
+      "開房時與房間內可由房主隨時切換「自由拖曳」或「僅限 GPS」模式（房主離開自動順位給下一位成員）。",
+      "「僅限 GPS」模式下鎖定手動點地圖、搜尋與拖曳，改以「用我的位置」同步定位。",
+      "最佳化多人房間：未放點成員不再顯示預設圓點、離線後快速自動清除，同瀏覽器重開連結直接接管原座位。",
+    ],
+  },
   {
     version: "1.4.0",
     date: "2026-12-26",
