@@ -5,9 +5,19 @@ export interface ChangelogEntry {
   items: string[];
 }
 
-export const APP_VERSION: string = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "1.3.0";
+export const APP_VERSION: string = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "1.4.0";
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
+  {
+    version: "1.4.0",
+    date: "2026-12-26",
+    headline: "串接即時 Google 地圖店家搜尋，排除已歇業店家",
+    items: [
+      "附近店家改為即時查詢 Google Places（Text Search Pro），再接回台灣真實路網依實際車程公平排序，自動剔除永久歇業與暫停營業店家。",
+      "大幅改善店家數量與準確率（例如高雄燒肉範例從 4 間提升至 18 間營業中店家），並過濾燒肉飯／便當／包裹櫃／誤標小吃等非聚餐雜訊。",
+      "內建每日與每月免費額度硬上限保護，超額時自動無縫退回本地 OpenStreetMap 資料。",
+    ],
+  },
   {
     version: "1.3.0",
     date: "2026-12-26",
