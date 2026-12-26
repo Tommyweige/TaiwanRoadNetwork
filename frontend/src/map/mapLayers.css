@@ -514,13 +514,15 @@
   backdrop-filter: none;
 }
 
-/* Short landscape phones: open submenus to the left of the … menu so they never clip below 390px. */
+/* Short landscape phones: anchor submenus below the search bar so they fit completely above 375–390px. */
 @media (max-height: 500px) {
   .map-capsule--menu .map-layers__panel,
   .map-capsule--menu .map-attrib__body {
-    top: 0;
-    right: calc(100% + 8px);
-    max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 100px);
+    position: fixed;
+    top: calc(env(safe-area-inset-top, 0px) + 68px);
+    right: calc(env(safe-area-inset-right, 0px) + 168px);
+    max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 84px);
+    overflow-y: auto;
   }
 }
 

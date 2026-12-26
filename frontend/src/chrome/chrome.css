@@ -986,6 +986,17 @@
 }
 
 /* Inside the phone ... menu, stack 外觀主題 cleanly inside 地圖圖層 AND keep popover right-aligned. */
+@media (max-width: 360px) {
+  .chrome-segments button {
+    font-size: 0.8125rem;
+    padding: 6px 7px;
+  }
+  .sheet-room-trigger {
+    padding: 0 8px;
+    gap: 4px;
+    font-size: 0.8125rem;
+  }
+}
 @media (max-width: 960px) {
   .map-layers__panel {
     grid-template-columns: 1fr 1fr;
