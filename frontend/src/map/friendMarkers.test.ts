@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { FRIEND_COLORS } from "../components/friends";
-import { SPREAD_PX, avatarInitial, avatarLabels, markerTextColor, markerTitle, spreadOffsets } from "./friendMarkers";
+import {
+  MULTI_TOUCH_COOLDOWN_MS,
+  SPREAD_PX,
+  avatarInitial,
+  avatarLabels,
+  isMultiTouchSuppressed,
+  markerTextColor,
+  markerTitle,
+  spreadOffsets,
+} from "./friendMarkers";
 
 const DARK_TEXT = "#111318";
 const WHITE_TEXT = "#ffffff";
@@ -99,6 +108,20 @@ describe("markerTextColor", () => {
         expect(ratio, background).toBeGreaterThanOrEqual(4.5);
       }
     }
+  });
+});
+
+describe("isMultiTouchSuppressed", () => {
+  it("suppresses marker drags during 2+ touches and within the release cooldown", () => {
+    expect(isMultiTouchSuppressed(0, -1, 1000)).toBe(false);
+    expect(isMultiTouchSuppressed(1, -1, 1000)).toBe(false);
+    expect(isMultiTouchSuppressed(2, -1, 1000)).toBe(true);
+    expect(isMultiTouchSuppressed(3, 900, 1000)).toBe(true);
+    // Right after lifting one finger, still suppressed during cooldown.
+    expect(isMultiTouchSuppressed(1, 1000, 1000 + MULTI_TOUCH_COOLDOWN_MS - 1)).toBe(true);
+    // Once cooldown expires with < 2 touches, single-finger dragging works again.
+    expect(isMultiTouchSuppressed(1, 1000, 1000 + MULTI_TOUCH_COOLDOWN_MS)).toBe(false);
+    expect(isMultiTouchSuppressed(0, 1000, 1000 + MULTI_TOUCH_COOLDOWN_MS)).toBe(false);
   });
 });
 
