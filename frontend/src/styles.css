@@ -1355,9 +1355,10 @@ button.outline.solve-cancel {
 }
 .map-attrib__version {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 4px 10px;
   margin-top: 6px;
   padding-top: 6px;
   border-top: 1px solid var(--line-soft);
@@ -1369,6 +1370,7 @@ button.outline.solve-cancel {
   display: inline-flex;
   align-items: center;
   gap: 10px;
+  white-space: nowrap;
 }
 .map-attrib__changelog {
   padding: 0;

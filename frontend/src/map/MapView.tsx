@@ -1317,34 +1317,40 @@ export default function MapView({
             </p>
             <div className="map-attrib__version">
               <span>約哪見 v{APP_VERSION}</span>
-              {(onOpenOnboarding || onOpenChangelog) && (
-                <span className="map-attrib__links">
-                  {onOpenOnboarding && (
-                    <button
-                      type="button"
-                      className="map-attrib__changelog"
-                      onClick={() => {
-                        setAttribOpen(false);
-                        onOpenOnboarding();
-                      }}
-                    >
-                      使用說明
-                    </button>
-                  )}
-                  {onOpenChangelog && (
-                    <button
-                      type="button"
-                      className="map-attrib__changelog"
-                      onClick={() => {
-                        setAttribOpen(false);
-                        onOpenChangelog();
-                      }}
-                    >
-                      更新紀錄
-                    </button>
-                  )}
-                </span>
-              )}
+              <span className="map-attrib__links">
+                {onOpenOnboarding && (
+                  <button
+                    type="button"
+                    className="map-attrib__changelog"
+                    onClick={() => {
+                      setAttribOpen(false);
+                      onOpenOnboarding();
+                    }}
+                  >
+                    使用說明
+                  </button>
+                )}
+                {onOpenChangelog && (
+                  <button
+                    type="button"
+                    className="map-attrib__changelog"
+                    onClick={() => {
+                      setAttribOpen(false);
+                      onOpenChangelog();
+                    }}
+                  >
+                    更新紀錄
+                  </button>
+                )}
+                <a
+                  className="map-attrib__changelog"
+                  href="https://forms.gle/UAqCehRz3uKode969"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  問題回報 ↗
+                </a>
+              </span>
             </div>
           </div>
         </div>
