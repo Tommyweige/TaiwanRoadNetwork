@@ -993,7 +993,7 @@ button.outline.solve-cancel {
   top: -2px;
   bottom: -2px;
   width: 2px;
-  background: var(--ink-2);
+  background: var(--text);
   transform: translateX(-50%);
   border-radius: 1px;
 }
@@ -1043,21 +1043,28 @@ button.outline.solve-cancel {
 }
 .shop-list__tabs button {
   flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
   min-height: 32px;
-  padding: 4px 10px;
+  padding: 4px 12px;
   border: 1px solid var(--line);
   border-radius: 999px;
   background: transparent;
-  color: var(--ink-2);
+  color: var(--muted);
   font-size: 0.8125rem;
   font-weight: 500;
+  line-height: 1.2;
   cursor: pointer;
   white-space: nowrap;
+  box-shadow: none;
 }
 .shop-list__tabs button.is-active {
-  border-color: var(--ink);
-  background: var(--ink);
+  border-color: var(--text);
+  background: var(--text);
   color: var(--surface);
+  font-weight: 600;
 }
 .shop-list__summary {
   display: block;
@@ -1075,22 +1082,27 @@ button.outline.solve-cancel {
 }
 .shop-list__more-btn {
   flex: 1 1 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
   min-height: 40px;
   padding: 8px 14px;
   border: 1px solid var(--line);
   border-radius: var(--radius-xs, 6px);
   background: var(--field);
-  color: var(--ink);
+  color: var(--text);
   font-size: 0.875rem;
   font-weight: 500;
   cursor: pointer;
+  box-shadow: none;
 }
 .shop-list__more-btn:hover {
-  border-color: var(--ink-2);
+  border-color: var(--text);
 }
 .shop-list__collapse-btn {
+  width: auto;
   min-height: 36px;
-  font-size: 0.875rem;
   color: var(--muted);
 }
 .result-bottom-links__note {
@@ -1120,7 +1132,7 @@ button.outline.solve-cancel {
 .shop-list li + li {
   margin-top: 0;
 }
-.shop-list button {
+.shop-list > ul button {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -1135,13 +1147,13 @@ button.outline.solve-cancel {
   transition: background-color 140ms var(--ease);
 }
 @media (hover: hover) and (pointer: fine) {
-  .shop-list button:hover:not([aria-pressed="true"]) {
+  .shop-list > ul button:hover:not([aria-pressed="true"]) {
     background: var(--field);
     box-shadow: none;
   }
 }
-.shop-list button.is-pressing,
-.shop-list button[aria-pressed="true"] {
+.shop-list > ul button.is-pressing,
+.shop-list > ul button[aria-pressed="true"] {
   background: var(--accent-soft);
   color: var(--text);
   box-shadow: inset 3px 0 0 var(--accent);
@@ -1452,11 +1464,11 @@ button.outline.solve-cancel {
   border: 1px solid var(--line);
   border-radius: var(--radius-xs, 6px);
   background: var(--field);
-  color: var(--ink-2);
+  color: var(--muted);
   cursor: pointer;
 }
 .room-name-shuffle:hover {
-  color: var(--ink);
+  color: var(--text);
   border-color: var(--line-strong, var(--line));
   background: var(--surface-2, var(--field));
 }
