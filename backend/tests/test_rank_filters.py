@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pandas as pd
-
 from app.places.rank import rank_shops
 
 

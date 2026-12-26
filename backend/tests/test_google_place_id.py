@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import httpx
-from fastapi.testclient import TestClient
-
 from app.main import app
 from app.places.google_place_id import (
     GOOGLE_PLACES_FIELD_MASK,
     GOOGLE_PLACES_TEXT_SEARCH_URL,
     GooglePlaceIdResolver,
 )
+from fastapi.testclient import TestClient
 
 
 def test_field_mask_is_strictly_locked_to_ids_only() -> None:
