@@ -14,6 +14,9 @@ function moveStep(player: Player, mode: StepMode, direction: 1 | -1): void {
 
 function ignoresPlaybackKey(event: KeyboardEvent): boolean {
   if (event.metaKey || event.ctrlKey || event.altKey) return true;
+  if (typeof document !== "undefined" && document.querySelector("[role='dialog'][aria-modal='true']") !== null) {
+    return true;
+  }
   const target = event.target;
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName;

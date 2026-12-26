@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import { ChevronDown, ChevronUp, Ellipsis, Users } from "lucide-react";
 import RoomPanel from "../components/RoomPanel";
+import { useDialogFocus } from "../components/useDialogFocus";
 import { markDismissTap } from "../map/dismissGuard";
 import { motionDuration } from "../map/motion";
 import type { SheetAction, SheetSize } from "../components/sheet";
@@ -139,9 +140,11 @@ export default function PhoneChrome({
   const cardRef = useRef<HTMLElement>(null);
   const prevHeightRef = useRef<number | null>(null);
   const roomToggleRef = useRef<HTMLButtonElement>(null);
+  const roomDialogRef = useRef<HTMLDivElement>(null);
   const showRoomButton = model.mode === "meeting";
   const inRoom = model.room.selfId !== null && model.room.code !== null;
   const showRoomSheet = showRoomButton && model.roomOpen;
+  useDialogFocus(showRoomSheet, roomDialogRef);
   const compactResultHalf = model.view === "result" && model.sheetSize === "half";
 
   // FLIP slide via GPU-composited transform instead of transitioning CSS height (avoids ~60 layouts per toggle).
@@ -280,7 +283,7 @@ export default function PhoneChrome({
               roomToggleRef.current?.focus();
             }}
           />
-          <div className="room-sheet-dialog" role="dialog" aria-modal="true" aria-label="房間">
+          <div ref={roomDialogRef} className="room-sheet-dialog" role="dialog" aria-modal="true" aria-label="房間" tabIndex={-1}>
             <RoomPanel
               room={model.room}
               embedded

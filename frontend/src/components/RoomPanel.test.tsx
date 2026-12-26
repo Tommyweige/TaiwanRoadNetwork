@@ -177,7 +177,11 @@ describe("RoomPanel", () => {
     expect(screen.queryByRole("button", { name: "離開房間" })).toBeNull();
 
     await user.click(toggle);
-    expect(screen.getByText("你只能移動自己的朋友。其他人的位置會即時更新。找集合點在你這台裝置上計算。")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "你只能移動自己的朋友。其他人的位置會即時更新。按「找集合點」只會顯示在你自己的畫面，不會覆蓋別人的結果。",
+      ),
+    ).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "複製連結" }));
     expect(model.onCopy).toHaveBeenCalledWith(
       roomInviteCopyText("http://localhost:3000", "0042"),
@@ -210,7 +214,7 @@ describe("RoomPanel", () => {
     expect(screen.getByRole("button", { name: "開房間" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "加入房間" })).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: "關閉房間面板" }));
+    await user.click(screen.getByRole("button", { name: "關閉「一起看地圖」" }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 

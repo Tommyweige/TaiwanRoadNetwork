@@ -9,11 +9,31 @@ from app.places.google_text_search import GoogleProTextSearch
 from app.ratelimit import SlidingWindowLimiter, client_ip
 
 
-def test_client_ip_prefers_cf_then_xff_then_fallback() -> None:
-    assert client_ip({"cf-connecting-ip": "1.2.3.4", "x-forwarded-for": "5.6.7.8"}, "9.9.9.9") == "1.2.3.4"
-    assert client_ip({"x-forwarded-for": "5.6.7.8, 10.0.0.1"}, "9.9.9.9") == "5.6.7.8"
+def test_client_ip_ignores_cf_unless_trusted_and_uses_rightmost_xff() -> None:
+    # Default: CF-Connecting-IP is ignored (grey-cloud DNS) so clients cannot spoof it.
+    assert client_ip({"cf-connecting-ip": "1.2.3.4", "x-forwarded-for": "5.6.7.8"}, "9.9.9.9") == "5.6.7.8"
+    assert client_ip({"cf-connecting-ip": "1.2.3.4"}, "9.9.9.9") == "9.9.9.9"
+    # Rightmost XFF entry is the one written by the trusted reverse proxy.
+    assert client_ip({"x-forwarded-for": "spoofed, 10.0.0.1"}, "9.9.9.9") == "10.0.0.1"
+    # When TRN_TRUST_CF=1 (explicitly enabled), CF-Connecting-IP takes precedence.
+    assert (
+        client_ip({"cf-connecting-ip": "1.2.3.4", "x-forwarded-for": "5.6.7.8"}, "9.9.9.9", trust_cf=True)
+        == "1.2.3.4"
+    )
     assert client_ip({}, "127.0.0.1") == "127.0.0.1"
     assert client_ip({}, None) == "unknown"
+
+
+def test_sliding_window_limiter_is_limited_and_evicts_keys() -> None:
+    now = 100.0
+    limiter = SlidingWindowLimiter(limit=2, window_s=60.0, clock=lambda: now, max_keys=16)
+    assert limiter.is_limited("a") == (False, 0)
+    assert limiter.allow("a") == (True, 0)
+    assert limiter.allow("a") == (True, 0)
+    assert limiter.is_limited("a")[0] is True
+    for i in range(25):
+        limiter.allow(f"k{i}")
+    assert len(limiter._hits) <= 16
 
 
 def test_sliding_window_limiter_blocks_and_recovers() -> None:

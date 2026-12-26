@@ -23,6 +23,7 @@ import { SHOP_CATEGORIES, type ShopCategoryId } from "../components/shopCategori
 import { solveProgressPercent } from "../components/solveProgress";
 import { DESTINATION_COLOR, DESTINATION_ID, destinationName } from "../components/destination";
 import { OFF_ISLAND_MESSAGE } from "../map/island";
+import { scrollBehavior } from "../map/motion";
 import { resultSummary } from "./resultSummary";
 import type { ChromeModel } from "./model";
 
@@ -106,14 +107,18 @@ export function RoomReconnecting({ model }: { model: ChromeModel }) {
 export function StatusRail({ model, className = "status-rail" }: { model: ChromeModel; className?: string }) {
   const status = model.room.reconnectMessage || model.offIsland || model.searchNote;
   return (
-    <div className={status ? className : `${className} is-empty`} aria-live="polite">
+    <div className={status ? className : `${className} is-empty`}>
       <RoomReconnecting model={model} />
       {model.offIsland && (
         <p className="warn" role="alert">
           {OFF_ISLAND_MESSAGE}
         </p>
       )}
-      {model.searchNote && <p className="hint">{model.searchNote}</p>}
+      {model.searchNote && (
+        <p className="hint" role="status">
+          {model.searchNote}
+        </p>
+      )}
     </div>
   );
 }
@@ -147,8 +152,11 @@ function selfFriend(model: ChromeModel) {
 /** What to do next when there is nothing to compute yet. Null once the main button can run. */
 function nextStep(model: ChromeModel): string | null {
   const inRoom = model.room.selfId !== null;
+  const gpsOnly = inRoom && model.room.locationMode === "gps";
   if (!model.isFixed && selfFriend(model)?.placed === false) {
-    return "拖曳有藍框的標記到你的位置，或搜尋地點設定你在哪裡。";
+    return gpsOnly
+      ? "此房間為「僅限 GPS」模式，請按「用我的位置」放置你的點。"
+      : "拖曳有藍框的標記到你的位置，或搜尋地點設定你在哪裡。";
   }
   if (model.isFixed) {
     if (model.destination === null) return "搜尋或在地圖上點一下，先放目的地。";
@@ -156,7 +164,11 @@ function nextStep(model: ChromeModel): string | null {
     return null;
   }
   if (model.friends.length === 0) {
-    return inRoom ? "等朋友加入，或在地圖上點一下放自己的位置。" : "點地圖或搜尋，加入第一位朋友。";
+    return inRoom
+      ? gpsOnly
+        ? "等朋友加入，或按「用我的位置」放自己的點。"
+        : "等朋友加入，或在地圖上點一下放自己的位置。"
+      : "點地圖或搜尋，加入第一位朋友。";
   }
   if (model.friends.length === 1) return inRoom ? "等另一位朋友加入後就能找集合點。" : "再加一位朋友就能找集合點。";
   return null;
@@ -184,8 +196,8 @@ function PlacementWarning({ model, text }: { model: ChromeModel; text: string })
   );
 }
 
-/** Default seat names the room hands out: 朋友A … 朋友J. */
-const DEFAULT_SEAT_NAME = /^朋友[A-J]$/u;
+/** Default seat names the room hands out: 朋友A … 朋友T. */
+const DEFAULT_SEAT_NAME = /^朋友[A-T]$/u;
 const RENAME_DISMISSED_KEY = "trn.rename-dismissed";
 
 function renameDismissed(code: string | null): boolean {
@@ -517,7 +529,7 @@ export function AlgoBlock({ model }: { model: ChromeModel }) {
       className="algo-details"
       onToggle={(event) => {
         if (event.currentTarget.open) {
-          event.currentTarget.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+          event.currentTarget.scrollIntoView?.({ behavior: scrollBehavior(), block: "nearest" });
         }
       }}
     >
@@ -633,7 +645,7 @@ function DesktopEditLead({ model }: { model: ChromeModel }) {
           )}
           {emptyMeeting && !inRoom && (
             <p className="sheet-lead__privacy">
-              免登入・不儲存定位紀錄・房間 12 小時自動過期。
+              免登入・不長期留存定位紀錄・離線自動清除・房間 12 小時過期。
               {model.onOpenOnboarding && (
                 <>
                   {" "}
@@ -981,7 +993,7 @@ export function ResultView({ model, phone = false }: { model: ChromeModel; phone
             {model.isFixed
               ? `正在播放搜尋動畫（目的地：${resolvedDestName}），播完後會畫出每個人的路線。`
               : model.categories.length > 0
-                ? "搜尋動畫播完後會列出最公平的店，點一家就畫出路線。"
+                ? "搜尋動畫播完後會列出折衷推薦的店，點一家就畫出路線。"
                 : "搜尋動畫播完後會標出集合點和每個人的路線。"}
           </p>
         )}
@@ -1047,7 +1059,7 @@ export function Footnote({ model }: { model: ChromeModel }) {
         </div>
       )}
       <p className="chrome-meta-footer" title={isLoadedSummary ? model.graphText : undefined}>
-        {isLoadedSummary ? "時間以均速 40 公里粗估，未含即時路況" : model.graphText}
+        {isLoadedSummary ? "時間以平均時速 40 公里粗估，未含即時路況" : model.graphText}
       </p>
       <p className="chrome-meta-author">
         由{" "}

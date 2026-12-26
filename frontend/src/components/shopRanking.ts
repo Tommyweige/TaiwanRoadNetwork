@@ -2,7 +2,7 @@ import type { FairShop, Objective } from "../types/api";
 
 export const SHOP_LIST_TITLE: Record<Objective, string> = {
   min_sum: "總車程最短的店",
-  minimax: "最公平的店",
+  minimax: "折衷推薦的店",
 };
 
 /** Shops ranked for display; backend order is trusted but re-sorted when objective differs. */
@@ -17,5 +17,5 @@ export function sortShopsForObjective(shops: readonly FairShop[], objective: Obj
 
 /** Badge on the top-ranked shop for the active objective. */
 export function topShopBadge(objective: Objective): string {
-  return objective === "min_sum" ? "最短總程" : "最公平";
+  return objective === "min_sum" ? "最短總程" : "最折衷";
 }

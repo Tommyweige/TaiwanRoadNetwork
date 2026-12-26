@@ -192,35 +192,40 @@ export default function ResultPanel({
               const pct = Math.max(4, Math.min(100, (f.distance_m / barScale) * 100));
               const isHighlighted = highlightedFriendId === f.friend_id;
               return (
-                <li
-                  key={f.friend_id}
-                  className={isHighlighted ? "is-highlighted" : undefined}
-                  onMouseEnter={() => onHighlightFriend?.(f.friend_id)}
-                  onMouseLeave={() => onHighlightFriend?.(null)}
-                  onClick={() => onHighlightFriend?.(isHighlighted ? null : f.friend_id)}
-                >
-                  <div className="ranked__top">
-                    <span className="swatch" style={{ background: color }} aria-hidden />
-                    <span className="ranked__name">
-                      <strong>{f.name}</strong>
-                      {ranked.length >= 2 && f.farthest && <span className="tag tag--amber">最遠</span>}
-                      {objective === "min_sum" && isNearest && !f.farthest && <span className="tag tag--jade">最近</span>}
-                    </span>
-                    <span className="ranked__metric">
-                      <span className="ranked__drive">開車{f.driveText}</span>
-                      <span className="ranked__dist muted">{f.distanceText}</span>
-                    </span>
-                  </div>
-                  <div className="ranked__bar-track" aria-hidden="true">
-                    <div
-                      className="ranked__bar-fill"
-                      style={{ width: `${pct.toFixed(1)}%`, background: color }}
-                    />
-                    {avgPct !== null && (
-                      <span className="ranked__bar-avg" style={{ left: `${avgPct.toFixed(1)}%` }} />
-                    )}
-                  </div>
-                  {f.snapNote && <span className="ranked__note muted">{f.snapNote}</span>}
+                <li key={f.friend_id} className={isHighlighted ? "is-highlighted" : undefined}>
+                  <button
+                    type="button"
+                    className="ranked__btn"
+                    aria-pressed={isHighlighted}
+                    onMouseEnter={() => onHighlightFriend?.(f.friend_id)}
+                    onMouseLeave={() => onHighlightFriend?.(null)}
+                    onFocus={() => onHighlightFriend?.(f.friend_id)}
+                    onBlur={() => onHighlightFriend?.(null)}
+                    onClick={() => onHighlightFriend?.(isHighlighted ? null : f.friend_id)}
+                  >
+                    <div className="ranked__top">
+                      <span className="swatch" style={{ background: color }} aria-hidden />
+                      <span className="ranked__name">
+                        <strong>{f.name}</strong>
+                        {ranked.length >= 2 && f.farthest && <span className="tag tag--amber">最遠</span>}
+                        {objective === "min_sum" && isNearest && !f.farthest && <span className="tag tag--jade">最近</span>}
+                      </span>
+                      <span className="ranked__metric">
+                        <span className="ranked__drive">開車{f.driveText}</span>
+                        <span className="ranked__dist muted">{f.distanceText}</span>
+                      </span>
+                    </div>
+                    <div className="ranked__bar-track" aria-hidden="true">
+                      <div
+                        className="ranked__bar-fill"
+                        style={{ width: `${pct.toFixed(1)}%`, background: color }}
+                      />
+                      {avgPct !== null && (
+                        <span className="ranked__bar-avg" style={{ left: `${avgPct.toFixed(1)}%` }} />
+                      )}
+                    </div>
+                    {f.snapNote && <span className="ranked__note muted">{f.snapNote}</span>}
+                  </button>
                 </li>
               );
             })}

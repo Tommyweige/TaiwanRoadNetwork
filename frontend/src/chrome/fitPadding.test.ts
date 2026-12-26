@@ -3,7 +3,7 @@ import { fitPadding } from "./fitPadding";
 
 describe("fitPadding", () => {
   it("clears the desktop toolbar and the right inspector at every sheet size", () => {
-    const desktop = { top: 140, bottom: 60, left: 60, right: 424 };
+    const desktop = { top: 140, bottom: 60, left: 60, right: 440 };
     expect(fitPadding(false, "collapsed", 800)).toEqual(desktop);
     expect(fitPadding(false, "half", 800)).toEqual(desktop);
     expect(fitPadding(false, "expanded", 640)).toEqual(desktop);
@@ -15,23 +15,23 @@ describe("fitPadding", () => {
 
   it("clears the search capsule and the sheet at its current height", () => {
     // top 84 clears the capsule. Sheet: collapsed 208 (ready state), half 46% of viewport, expanded 84%.
-    // bottom = that sheet height + its 8px inset + 16. Right matches left: map controls are in the … menu.
-    expect(fitPadding(true, "collapsed", 800)).toEqual({ top: 84, bottom: 232, left: 44, right: 44 });
-    expect(fitPadding(true, "half", 800)).toEqual({ top: 84, bottom: 392, left: 44, right: 44 });
-    expect(fitPadding(true, "expanded", 800)).toEqual({ top: 84, bottom: 696, left: 44, right: 44 });
-    expect(fitPadding(true, "half", 700)).toEqual({ top: 84, bottom: 346, left: 44, right: 44 });
-    expect(fitPadding(true, "expanded", 640)).toEqual({ top: 84, bottom: 562, left: 44, right: 44 });
+    // bottom = that sheet height + 0px inset + 16. Right matches left: map controls are in the … menu.
+    expect(fitPadding(true, "collapsed", 800)).toEqual({ top: 84, bottom: 224, left: 44, right: 44 });
+    expect(fitPadding(true, "half", 800)).toEqual({ top: 84, bottom: 384, left: 44, right: 44 });
+    expect(fitPadding(true, "expanded", 800)).toEqual({ top: 84, bottom: 688, left: 44, right: 44 });
+    expect(fitPadding(true, "half", 700)).toEqual({ top: 84, bottom: 338, left: 44, right: 44 });
+    expect(fitPadding(true, "expanded", 640)).toEqual({ top: 84, bottom: 554, left: 44, right: 44 });
   });
 
   it("clears the two-row 到指定地點 capsule", () => {
-    expect(fitPadding(true, "half", 800, true, true)).toEqual({ top: 134, bottom: 392, left: 44, right: 44 });
+    expect(fitPadding(true, "half", 800, true, true)).toEqual({ top: 134, bottom: 384, left: 44, right: 44 });
   });
 
   it("keeps the expanded phone sheet under the search capsule with the map still showing", () => {
     for (const viewport of [400, 640, 700, 800, 900]) {
       const pad = fitPadding(true, "expanded", viewport);
-      const sheetHeight = pad.bottom - 8 - 16;
-      const sheetTop = viewport - 8 - sheetHeight;
+      const sheetHeight = pad.bottom - 16;
+      const sheetTop = viewport - sheetHeight;
       expect(sheetTop).toBeGreaterThanOrEqual(84);
       expect(sheetHeight).toBeLessThanOrEqual(Math.round(viewport * 0.84));
     }

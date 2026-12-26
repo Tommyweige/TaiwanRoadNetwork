@@ -8,10 +8,10 @@ const PHONE_TOP_TWO_ROW_PX = 134;
 const DESKTOP_TOP_PX = 140;
 const DESKTOP_BOTTOM_PX = 60;
 const DESKTOP_SIDE_PX = 60;
-/** The open inspector covers 12px inset + 352px card; a pin (and its label) needs the side margin past that. */
-const DESKTOP_INSPECTOR_PX = 12 + 352 + DESKTOP_SIDE_PX;
-/** The sheet's inset from the bottom edge. */
-const PHONE_SHEET_INSET_PX = 8;
+/** The open inspector covers 12px inset + 368px card; a pin (and its label) needs the side margin past that. */
+const DESKTOP_INSPECTOR_PX = 12 + 368 + DESKTOP_SIDE_PX;
+/** The sheet sits flush with the bottom edge. */
+const PHONE_SHEET_INSET_PX = 0;
 /** So a fitted point does not sit flush on the card. */
 const PHONE_FIT_GAP_PX = 16;
 /** Collapsed sheet: grabber, mode switch, one status line and the main button (measured at 390px). */

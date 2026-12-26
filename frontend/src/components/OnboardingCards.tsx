@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, ArrowUpRight, ShieldCheck, Users, UtensilsCrossed, X } from "lucide-react";
 import { DEMO_PRESETS, type DemoPreset } from "./demoPresets";
+import { useDialogFocus } from "./useDialogFocus";
 
 const SEEN_ONBOARDING_KEY = "trn.seen-onboarding";
 
@@ -34,6 +35,8 @@ export default function OnboardingCards({
 }) {
   const [step, setStep] = useState(0);
   const swipeStartX = useRef<number | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(open, dialogRef);
 
   useEffect(() => {
     if (open) setStep(0);
@@ -44,15 +47,20 @@ export default function OnboardingCards({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
+        event.stopPropagation();
         onClose();
       } else if (event.key === "ArrowRight") {
+        event.stopPropagation();
         setStep((prev) => Math.min(TOTAL_CARDS - 1, prev + 1));
       } else if (event.key === "ArrowLeft") {
+        event.stopPropagation();
         setStep((prev) => Math.max(0, prev - 1));
+      } else if (event.key === " " || event.key === "Spacebar") {
+        event.stopPropagation();
       }
     };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
   }, [open, onClose]);
 
   if (!open) return null;
@@ -81,10 +89,12 @@ export default function OnboardingCards({
       }}
     >
       <div
+        ref={dialogRef}
         className="onboarding-dialog"
         role="dialog"
         aria-modal="true"
         aria-labelledby="onboarding-title"
+        tabIndex={-1}
         onPointerDown={handlePointerDown}
         onPointerUp={handlePointerUp}
       >
@@ -92,7 +102,12 @@ export default function OnboardingCards({
           <span className="onboarding-step">
             {step + 1} / {TOTAL_CARDS}
           </span>
-          <button type="button" className="onboarding-skip" onClick={onClose}>
+          <button
+            type="button"
+            className="onboarding-skip"
+            aria-label={isLast ? "關閉說明" : "跳過說明"}
+            onClick={onClose}
+          >
             {isLast ? (
               <X size={18} aria-hidden />
             ) : (
@@ -109,7 +124,7 @@ export default function OnboardingCards({
               </div>
               <h2 id="onboarding-title">沿真實道路，找出折衷集合點</h2>
               <p>
-                不是地圖上的直線中點，而是沿著台灣真實道路算出對每個人都折衷的聚餐區。目前以均速 40 公里粗估，未含即時路況。
+                不是地圖上的直線中點，而是沿著台灣真實道路算出對每個人都折衷的聚餐區。目前以平均時速 40 公里粗估，未含即時路況。
               </p>
             </div>
           )}
@@ -126,11 +141,11 @@ export default function OnboardingCards({
                 </div>
                 <div className="ob-shop">
                   <strong>Mo-Mo Paradise 台北衡陽牧場</strong>
-                  <span>最遠 11 分 · 臺北 2 分 / 松山 10 分 / 板橋 11 分</span>
+                  <span>最遠 11 分鐘 · 台北 2 分鐘 / 松山 10 分鐘 / 板橋 11 分鐘</span>
                 </div>
                 <div className="ob-shop is-dim">
                   <strong>旺角石頭火鍋</strong>
-                  <span>最遠 12 分 · 平均 8 分 · 總距 15.1 km</span>
+                  <span>最遠 12 分鐘 · 平均 8 分鐘 · 總距 15.1 公里</span>
                 </div>
               </div>
               <h2 id="onboarding-title">
@@ -138,7 +153,7 @@ export default function OnboardingCards({
                 順便挑好附近店家，一鍵貼 LINE
               </h2>
               <p>
-                一次找回最多 30 間真實店家，支援多選類別與分頁瀏覽，並自動濾掉手搖飲、包裹櫃等雜訊；點開就能直連 Google 地圖分店卡片。
+                一次找回最多 30 間真實店家，支援多選類別與分頁瀏覽，並自動濾掉手搖飲、包裹櫃等雜訊；點開就能直接開啟 Google 地圖分店卡片。
               </p>
             </div>
           )}
@@ -167,7 +182,7 @@ export default function OnboardingCards({
                 </div>
                 <p className="ob-privacy">
                   <ShieldCheck size={14} />
-                  <span>免登入、不存定位紀錄；不開 GPS 也能點地圖放點。</span>
+                  <span>免登入、不長期留存定位紀錄；離線自動清除，房主也能切換「僅限 GPS」模式。</span>
                 </p>
               </div>
               <h2 id="onboarding-title">最多 20 人，開房一起看地圖</h2>

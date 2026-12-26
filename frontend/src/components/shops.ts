@@ -1,6 +1,7 @@
 import type { FairShop, SolveOk } from "../types/api";
 import { formatKm, formatLocation } from "./format";
 import { googleMapsPlaceUrl } from "./nearbyPlaces";
+import { driveTimeText } from "./resultView";
 
 /** The shop to draw. An unknown id falls back to the fairest one. */
 export function selectedShop(shops: readonly FairShop[], placeId: string | null): FairShop | null {
@@ -40,10 +41,12 @@ export function applySelectedShop(result: SolveOk, placeId: string | null): Solv
   };
 }
 
-/** Text for a LINE group: shop, each friend's road distance, and a maps link. */
+/** Text for a LINE group: shop, each friend's drive time & distance, and a maps link. */
 export function shopShareText(shop: FairShop, googlePlaceId?: string | null): string {
   const where = formatLocation(shop.county, shop.district);
   const kind = where === "無法判斷縣市" ? shop.category : `${shop.category}，${where}`;
-  const legs = shop.friends.map((leg) => `${leg.name} ${formatKm(leg.distance_m)}`).join("、");
+  const legs = shop.friends
+    .map((leg) => `${leg.name} ${driveTimeText(leg.distance_m)}（${formatKm(leg.distance_m)}）`)
+    .join("、");
   return `${shop.name}（${kind}）\n${legs}\n${googleMapsPlaceUrl({ ...shop, googlePlaceId })}`;
 }

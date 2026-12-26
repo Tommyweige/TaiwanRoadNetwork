@@ -124,7 +124,7 @@ describe("selectedShop", () => {
 describe("shopShareText", () => {
   it("names the shop, each friend's road distance, and an exact-coordinate Google Maps link", () => {
     expect(shopShareText(HOTPOT)).toBe(
-      "紅鍋（火鍋，臺北市 信義區）\nA 1.00 公里、B 2.00 公里\nhttps://www.google.com/maps/search/?api=1&query=25.04,121.55",
+      "紅鍋（火鍋，臺北市 信義區）\nA 約 2 分鐘（1.00 公里）、B 約 3 分鐘（2.00 公里）\nhttps://www.google.com/maps/search/?api=1&query=25.04,121.55",
     );
     expect(shopShareText(HOTPOT)).not.toContain("query_place_id");
   });

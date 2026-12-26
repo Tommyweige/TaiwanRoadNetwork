@@ -23,6 +23,7 @@ export function httpErrorMessage(status: number, body: unknown): string {
   if (body === null || typeof body !== "object") return NETWORK_MESSAGE;
   const detail = (body as { detail?: unknown }).detail;
   if (typeof detail === "string") return detail;
+  if (status === 429) return "請求過於頻繁，請稍候再試";
   if (status === 422) return "輸入資料有誤";
   return `後端發生錯誤（HTTP ${status}）`;
 }

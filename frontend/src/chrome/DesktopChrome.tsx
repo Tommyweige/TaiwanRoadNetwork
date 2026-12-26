@@ -111,6 +111,7 @@ export default function DesktopChrome({
                 type="button"
                 className={inRoom ? "chrome-room-trigger is-in-room" : "chrome-room-trigger"}
                 aria-expanded={model.roomOpen}
+                aria-controls="desktop-room-popover"
                 onClick={() => model.onRoomOpenChange(!model.roomOpen)}
               >
                 <Users size={16} aria-hidden />
@@ -148,7 +149,7 @@ export default function DesktopChrome({
         </aside>
       ) : null}
       {showRoomPopover && (
-        <div ref={roomPopoverRef} className="room-popover" role="dialog" aria-label="房間">
+        <div id="desktop-room-popover" ref={roomPopoverRef} className="room-popover" role="dialog" aria-label="房間">
           <RoomPanel room={model.room} embedded onClose={() => model.onRoomOpenChange(false)} />
         </div>
       )}

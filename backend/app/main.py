@@ -58,6 +58,10 @@ async def lifespan(app: FastAPI):
     app.state.solve_limiter.reset()
     app.state.geocode_limiter.reset()
     app.state.suggest_limiter.reset()
+    app.state.dijkstra_limiter.reset()
+    app.state.snap_limiter.reset()
+    app.state.google_id_limiter.reset()
+    app.state.runs_limiter.reset()
     if app.state.service is not None:
         app.state.service.google_search = google_search
     yield
@@ -86,6 +90,10 @@ app.state.google_places = GooglePlaceIdResolver()
 app.state.solve_limiter = SlidingWindowLimiter(limit=8, window_s=60.0)
 app.state.geocode_limiter = SlidingWindowLimiter(limit=10, window_s=60.0)
 app.state.suggest_limiter = SlidingWindowLimiter(limit=60, window_s=60.0)
+app.state.dijkstra_limiter = SlidingWindowLimiter(limit=20, window_s=60.0)
+app.state.snap_limiter = SlidingWindowLimiter(limit=30, window_s=60.0)
+app.state.google_id_limiter = SlidingWindowLimiter(limit=30, window_s=60.0)
+app.state.runs_limiter = SlidingWindowLimiter(limit=120, window_s=60.0)
 app.state.solve_slots = threading.BoundedSemaphore(3)
 
 
@@ -105,14 +113,14 @@ def _check_rate(limiter: SlidingWindowLimiter, ip: str, detail: str) -> None:
 class Friend(BaseModel):
     friend_id: str = Field(min_length=1)
     name: str
-    lat: float = Field(ge=-90, le=90)
-    lng: float = Field(ge=-180, le=180)
+    lat: float = Field(ge=-90, le=90, allow_inf_nan=False)
+    lng: float = Field(ge=-180, le=180, allow_inf_nan=False)
     color: str
 
 
 class LatLng(BaseModel):
-    lat: float = Field(ge=-90, le=90)
-    lng: float = Field(ge=-180, le=180)
+    lat: float = Field(ge=-90, le=90, allow_inf_nan=False)
+    lng: float = Field(ge=-180, le=180, allow_inf_nan=False)
 
 
 class SolveRequest(BaseModel):
@@ -529,17 +537,29 @@ def meeting_solve(body: SolveRequest, request: Request, service: Service):
 
 
 @app.post("/api/algorithm/dijkstra", response_model=RouteResponse)
-def algorithm_dijkstra(body: RouteRequest, service: Service):
-    return service.route(body.source.model_dump(), body.target.model_dump())
+def algorithm_dijkstra(body: RouteRequest, request: Request, service: Service):
+    ip = client_ip(request.headers, request.client.host if request.client else None)
+    _check_rate(request.app.state.dijkstra_limiter, ip, "操作太頻繁，請稍候幾秒再試")
+    slots: threading.BoundedSemaphore = request.app.state.solve_slots
+    if not slots.acquire(timeout=0.2):
+        raise HTTPException(status_code=429, detail="目前使用人數較多，請稍候幾秒再試")
+    try:
+        return service.route(body.source.model_dump(), body.target.model_dump())
+    finally:
+        slots.release()
 
 
 @app.post("/api/snap/check", response_model=SnapCheckResponse)
-def snap_check(body: SnapCheckRequest, service: Service):
+def snap_check(body: SnapCheckRequest, request: Request, service: Service):
+    ip = client_ip(request.headers, request.client.host if request.client else None)
+    _check_rate(request.app.state.snap_limiter, ip, "操作太頻繁，請稍候再試")
     return {"points": service.check_points([p.model_dump() for p in body.points])}
 
 
 @app.get("/api/runs/{run_id}/result", response_model=SolveOk | RouteOk)
-def run_result(run_id: str, service: Service):
+def run_result(run_id: str, request: Request, service: Service):
+    ip = client_ip(request.headers, request.client.host if request.client else None)
+    _check_rate(request.app.state.runs_limiter, ip, "請求過於頻繁，請稍候再試")
     try:
         return service.result(run_id)
     except RunNotFoundError as exc:
@@ -547,7 +567,9 @@ def run_result(run_id: str, service: Service):
 
 
 @app.get("/api/runs/{run_id}/roads")
-def run_roads(run_id: str, service: Service) -> JSONResponse:
+def run_roads(run_id: str, request: Request, service: Service) -> JSONResponse:
+    ip = client_ip(request.headers, request.client.host if request.client else None)
+    _check_rate(request.app.state.runs_limiter, ip, "請求過於頻繁，請稍候再試")
     # Large plain number arrays: skip response-model validation.
     try:
         return JSONResponse(service.roads(run_id))
@@ -556,7 +578,9 @@ def run_roads(run_id: str, service: Service) -> JSONResponse:
 
 
 @app.get("/api/runs/{run_id}/playback")
-def run_playback(run_id: str, service: Service) -> JSONResponse:
+def run_playback(run_id: str, request: Request, service: Service) -> JSONResponse:
+    ip = client_ip(request.headers, request.client.host if request.client else None)
+    _check_rate(request.app.state.runs_limiter, ip, "請求過於頻繁，請稍候再試")
     try:
         return JSONResponse(service.playback(run_id))
     except RunNotFoundError as exc:
@@ -578,6 +602,8 @@ def _bundle_response(service, request: Request, run_id: str, name: str) -> Respo
 
 @app.get("/api/runs/{run_id}/roads.bin")
 def run_roads_bin(run_id: str, service: Service, request: Request) -> Response:
+    ip = client_ip(request.headers, request.client.host if request.client else None)
+    _check_rate(request.app.state.runs_limiter, ip, "請求過於頻繁，請稍候再試")
     try:
         return _bundle_response(service, request, run_id, "roads.bin")
     except RunNotFoundError as exc:
@@ -586,6 +612,8 @@ def run_roads_bin(run_id: str, service: Service, request: Request) -> Response:
 
 @app.get("/api/runs/{run_id}/playback.bin")
 def run_playback_bin(run_id: str, service: Service, request: Request) -> Response:
+    ip = client_ip(request.headers, request.client.host if request.client else None)
+    _check_rate(request.app.state.runs_limiter, ip, "請求過於頻繁，請稍候再試")
     try:
         return _bundle_response(service, request, run_id, "playback.bin")
     except RunNotFoundError as exc:
@@ -594,8 +622,8 @@ def run_playback_bin(run_id: str, service: Service, request: Request) -> Respons
 
 class GooglePlaceIdRequest(BaseModel):
     name: str = Field(min_length=1, max_length=200)
-    lat: float = Field(ge=-90, le=90)
-    lon: float = Field(ge=-180, le=180)
+    lat: float = Field(ge=-90, le=90, allow_inf_nan=False)
+    lon: float = Field(ge=-180, le=180, allow_inf_nan=False)
     county: str | None = Field(default=None, max_length=40)
     district: str | None = Field(default=None, max_length=40)
 
@@ -610,6 +638,10 @@ async def resolve_google_place_id(
     req: GooglePlaceIdRequest,
     request: Request,
 ) -> GooglePlaceIdResponse:
+    ip = client_ip(request.headers, request.client.host if request.client else None)
+    _check_rate(request.app.state.google_id_limiter, ip, "查詢太頻繁，請稍候再試")
+    if not coverage.contains(req.lon, req.lat):
+        raise HTTPException(status_code=422, detail=OFF_ISLAND_MESSAGE)
     resolver: GooglePlaceIdResolver = request.app.state.google_places
     result = await run_in_threadpool(
         resolver.resolve,
@@ -628,11 +660,14 @@ async def resolve_google_place_id(
 @app.get("/api/runs/{run_id}/events", response_model=EventsPage)
 def run_events(
     run_id: str,
+    request: Request,
     service: Service,
     friend_id: str,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=MAX_EVENTS_LIMIT)] = 1000,
 ):
+    ip = client_ip(request.headers, request.client.host if request.client else None)
+    _check_rate(request.app.state.runs_limiter, ip, "請求過於頻繁，請稍候再試")
     try:
         return service.events(run_id, friend_id, offset, limit)
     except RunNotFoundError as exc:

@@ -20,9 +20,9 @@ function shop(name: string, total: number, max: number): FairShop {
 describe("shopList", () => {
   it("titles and badges follow the objective", () => {
     expect(SHOP_LIST_TITLE.min_sum).toBe("總車程最短的店");
-    expect(SHOP_LIST_TITLE.minimax).toBe("最公平的店");
+    expect(SHOP_LIST_TITLE.minimax).toBe("折衷推薦的店");
     expect(topShopBadge("min_sum")).toBe("最短總程");
-    expect(topShopBadge("minimax")).toBe("最公平");
+    expect(topShopBadge("minimax")).toBe("最折衷");
   });
 
   it("sorts by total distance in 省時 and by max distance in 公平", () => {

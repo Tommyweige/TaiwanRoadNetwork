@@ -68,6 +68,8 @@ class GooglePlaceIdResolver:
         self._explicit_key = api_key
         self._cache_path = Path(cache_path) if cache_path is not None else None
         self._client = client
+        self._owned_client: httpx.Client | None = None
+        self._client_lock = threading.Lock()
         self._lock = threading.Lock()
         self._conn: sqlite3.Connection | None = None
         self._mem_cache: dict[str, tuple[str | None, float]] = {}
@@ -85,6 +87,7 @@ class GooglePlaceIdResolver:
         try:
             self._cache_path.parent.mkdir(parents=True, exist_ok=True)
             conn = sqlite3.connect(str(self._cache_path), check_same_thread=False)
+            conn.execute("PRAGMA busy_timeout = 5000;")
             conn.execute("PRAGMA journal_mode=WAL;")
             conn.execute(
                 """
@@ -104,10 +107,14 @@ class GooglePlaceIdResolver:
     def _get_cached(self, key: str, now: float) -> tuple[bool, str | None]:
         with self._lock:
             if self._conn is not None:
-                row = self._conn.execute(
-                    "SELECT google_place_id, updated_at FROM place_id_cache WHERE cache_key = ?",
-                    (key,),
-                ).fetchone()
+                try:
+                    row = self._conn.execute(
+                        "SELECT google_place_id, updated_at FROM place_id_cache WHERE cache_key = ?",
+                        (key,),
+                    ).fetchone()
+                except sqlite3.Error:
+                    logger.warning("Google place_id cache read failed.")
+                    return False, None
                 if row is not None:
                     place_id, updated_at = row
                     ttl = HIT_TTL_SECONDS if place_id else MISS_TTL_SECONDS
@@ -123,19 +130,33 @@ class GooglePlaceIdResolver:
     def _set_cached(self, key: str, place_id: str | None, now: float) -> None:
         with self._lock:
             if self._conn is not None:
-                self._conn.execute(
-                    """
-                    INSERT INTO place_id_cache (cache_key, google_place_id, updated_at)
-                    VALUES (?, ?, ?)
-                    ON CONFLICT(cache_key) DO UPDATE SET
-                        google_place_id = excluded.google_place_id,
-                        updated_at = excluded.updated_at
-                    """,
-                    (key, place_id, now),
-                )
-                self._conn.commit()
+                try:
+                    self._conn.execute(
+                        """
+                        INSERT INTO place_id_cache (cache_key, google_place_id, updated_at)
+                        VALUES (?, ?, ?)
+                        ON CONFLICT(cache_key) DO UPDATE SET
+                            google_place_id = excluded.google_place_id,
+                            updated_at = excluded.updated_at
+                        """,
+                        (key, place_id, now),
+                    )
+                    self._conn.commit()
+                except sqlite3.Error:
+                    logger.warning("Google place_id cache write failed.")
             else:
                 self._mem_cache[key] = (place_id, now)
+
+    def _http_client(self) -> httpx.Client:
+        if self._client is not None:
+            return self._client
+        with self._client_lock:
+            if self._owned_client is None:
+                self._owned_client = httpx.Client(
+                    timeout=REQUEST_TIMEOUT_SECONDS,
+                    limits=httpx.Limits(max_connections=8, max_keepalive_connections=4),
+                )
+            return self._owned_client
 
     def resolve(
         self,
@@ -182,20 +203,12 @@ class GooglePlaceIdResolver:
         }
 
         try:
-            if self._client is not None:
-                resp = self._client.post(
-                    GOOGLE_PLACES_TEXT_SEARCH_URL,
-                    headers=headers,
-                    json=payload,
-                    timeout=REQUEST_TIMEOUT_SECONDS,
-                )
-            else:
-                with httpx.Client(timeout=REQUEST_TIMEOUT_SECONDS) as client:
-                    resp = client.post(
-                        GOOGLE_PLACES_TEXT_SEARCH_URL,
-                        headers=headers,
-                        json=payload,
-                    )
+            resp = self._http_client().post(
+                GOOGLE_PLACES_TEXT_SEARCH_URL,
+                headers=headers,
+                json=payload,
+                timeout=REQUEST_TIMEOUT_SECONDS,
+            )
             if resp.status_code != 200:
                 logger.warning("Google Places IDs-Only returned HTTP %s", resp.status_code)
                 return GooglePlaceIdResult(google_place_id=None, source="error")
@@ -217,6 +230,10 @@ class GooglePlaceIdResolver:
         return GooglePlaceIdResult(google_place_id=raw_id, source="api")
 
     def close(self) -> None:
+        with self._client_lock:
+            if self._owned_client is not None:
+                self._owned_client.close()
+                self._owned_client = None
         with self._lock:
             if self._conn is not None:
                 self._conn.close()

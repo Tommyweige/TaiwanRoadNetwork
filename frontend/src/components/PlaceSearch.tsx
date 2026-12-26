@@ -373,7 +373,9 @@ export default function PlaceSearch({ mode, points, onPick, onOffIsland, getView
         </ul>
       )}
       {state.kind === "empty" && (
-        <p className="hint">找不到「{state.q}」。可以試試地標名稱或「市＋區＋路名」，門牌號碼常常查不到。</p>
+        <p className="hint" role="status">
+          找不到「{state.q}」。可以試試地標名稱或「市＋區＋路名」，門牌號碼常常查不到。
+        </p>
       )}
       {state.kind === "error" && (
         <p className="warn" role="alert">

@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ChevronDown, Dices, X } from "lucide-react";
+import { scrollBehavior } from "../map/motion";
 import { pickRandomRoomName } from "../rooms/randomName";
 import { ROOM_LINK_HOME_LABEL, roomInviteCopyText } from "../rooms/roomLink";
 import type { RoomPanelModel } from "../rooms/useRoom";
@@ -77,14 +78,14 @@ export default function RoomPanel({
       setOpen(true);
       writeOpen(true);
       // Asked for from elsewhere (加入或開房間): bring the form into view once the phone sheet has risen.
-      const timer = setTimeout(() => sectionRef.current?.scrollIntoView?.({ block: "end", behavior: "smooth" }), 380);
+      const timer = setTimeout(() => sectionRef.current?.scrollIntoView?.({ block: "end", behavior: scrollBehavior() }), 380);
       return () => clearTimeout(timer);
     }
   }, [embedded, room.openNonce]);
 
   useEffect(() => {
     if ((embedded || open) && room.error && !room.needsHomeLink) {
-      errorRef.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+      errorRef.current?.scrollIntoView?.({ block: "nearest", behavior: scrollBehavior() });
     }
   }, [embedded, open, room.error, room.needsHomeLink]);
 
@@ -103,13 +104,17 @@ export default function RoomPanel({
           連線中…
         </p>
       )}
-      {room.reconnectMessage && <p className="room-connecting">{room.reconnectMessage}</p>}
+      {room.reconnectMessage && (
+        <p className="room-connecting" role="status">
+          {room.reconnectMessage}
+        </p>
+      )}
       {inRoom ? (
         <>
           <p className="hint">
             {room.locationMode === "gps"
               ? "此房間為「僅限 GPS 定位」模式，請按「用我的位置」放置自己的點。"
-              : "你只能移動自己的朋友。其他人的位置會即時更新。找集合點在你這台裝置上計算。"}
+              : "你只能移動自己的朋友。其他人的位置會即時更新。按「找集合點」只會顯示在你自己的畫面，不會覆蓋別人的結果。"}
           </p>
           <div className="room-mode-row">
             <span className="room-mode-label">位置模式</span>
@@ -157,14 +162,14 @@ export default function RoomPanel({
             </button>
           </div>
           {copyFailed && room.shareUrl && (
-            <p className="warn">
+            <p className="warn" role="status">
               請自己選取連結：<span className="room-code">{room.shareUrl}</span>
             </p>
           )}
         </>
       ) : (
         <>
-          <p className="hint">開一個 4 位數房間，或加入朋友的房間。免登入、不寫入資料庫；只有加入房間時位置才會暫時同步給同房成員，12 小時後自動清除。</p>
+          <p className="hint">開一個 4 位數房間，或加入朋友的房間。免登入、不長期留存定位紀錄；只有加入房間時位置才會暫時同步給同房成員，離線後自動清除，12 小時後房間過期。</p>
           <div className="room-field">
             <label htmlFor={nameInputId}>你的名字</label>
             <div className="room-name-row">
@@ -292,7 +297,7 @@ export default function RoomPanel({
             )}
           </h2>
           {onClose && (
-            <button type="button" className="room-panel__close" aria-label="關閉房間面板" title="關閉" onClick={onClose}>
+            <button type="button" className="room-panel__close" aria-label="關閉「一起看地圖」" title="關閉" onClick={onClose}>
               <X size={16} aria-hidden />
             </button>
           )}

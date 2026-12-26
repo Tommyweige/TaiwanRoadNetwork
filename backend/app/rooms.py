@@ -24,6 +24,7 @@ import contextlib
 import hashlib
 import hmac
 import json
+import logging
 import math
 import os
 import re
@@ -33,12 +34,15 @@ from collections.abc import Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlparse
 
 from fastapi import FastAPI, WebSocket
 from starlette.websockets import WebSocketDisconnect
 
 from app.coverage import MAX_LAT, MAX_LNG, MIN_LAT, MIN_LNG, contains
 from app.ratelimit import SlidingWindowLimiter, client_ip
+
+logger = logging.getLogger(__name__)
 
 # Same palette as frontend/src/components/friends.ts. Slot 0 is 朋友A.
 FRIEND_COLORS: tuple[str, ...] = (
@@ -72,13 +76,24 @@ ROOM_CREATE_WINDOW_S = 600.0
 MAX_WS_MSGS_PER_S = 15
 MAX_BAD_PASSWORD_TRIES = 5
 BAD_PASSWORD_WINDOW_S = 60.0
+MAX_BAD_CODE_TRIES = 15
+BAD_CODE_WINDOW_S = 60.0
 MSG_ROOMS_FULL = "目前房間已滿，請稍後再試"
 MSG_CREATE_LIMIT = "開房太頻繁，請稍後再試"
 MSG_TOO_MANY_CONNS = "連線數已達上限，請先關閉其他分頁"
 MSG_PASSWORD_LIMIT = "密碼嘗試次數過多，請稍後再試"
+MSG_CODE_LIMIT = "查詢房間太頻繁，請稍候再試"
 MSG_RATE_LIMIT = "操作太頻繁，請稍候再試"
 MSG_HOST_ONLY = "只有房主可以切換模式"
 MSG_BAD_MODE = "不支援的位置模式"
+MSG_BAD_ORIGIN = "不允許的連線來源"
+_ALLOWED_ORIGINS = frozenset(
+    {
+        "https://meet.tommypan.com",
+        "https://taiwannetworkroad.tommypan.com",
+    }
+)
+_SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 LOCATION_MODES = ("free", "gps")
 NAME_MAX = 20
 PASSWORD_MAX = 64
@@ -208,10 +223,34 @@ def _password_digest(password: str) -> bytes:
     return hashlib.sha256(password.encode("utf-8")).digest()
 
 
+def _password_hex(password: str) -> str:
+    return "" if password == "" else _password_digest(password).hex()
+
+
 def password_matches(stored: str, given: str) -> bool:
     if stored == "":
         return True
     return hmac.compare_digest(_password_digest(stored), _password_digest(given))
+
+
+def password_hash_matches(stored_hash: str, given: str) -> bool:
+    if stored_hash == "":
+        return True
+    return hmac.compare_digest(stored_hash, _password_hex(given))
+
+
+def _is_allowed_origin(origin: str | None) -> bool:
+    if not origin:
+        return True
+    extra = os.environ.get("TRN_ALLOWED_ORIGINS", "")
+    allowed = _ALLOWED_ORIGINS | {item.strip() for item in extra.split(",") if item.strip()}
+    if origin in allowed:
+        return True
+    try:
+        parsed = urlparse(origin)
+    except ValueError:
+        return False
+    return parsed.scheme in {"http", "https"} and parsed.hostname in {"localhost", "127.0.0.1"}
 
 
 @dataclass
@@ -233,7 +272,7 @@ class Member:
 @dataclass
 class Room:
     code: str
-    password: str
+    password_hash: str
     members: dict[str, Member] = field(default_factory=dict)
     by_ws: dict[int, str] = field(default_factory=dict)
     touched: float = 0.0
@@ -312,6 +351,7 @@ class RoomHub:
         self._ip_conns: dict[str, int] = {}
         self._create_limiter = SlidingWindowLimiter(MAX_ROOM_CREATES_PER_IP, ROOM_CREATE_WINDOW_S, clock=now)
         self._bad_pw_limiter = SlidingWindowLimiter(MAX_BAD_PASSWORD_TRIES, BAD_PASSWORD_WINDOW_S, clock=now)
+        self._bad_code_limiter = SlidingWindowLimiter(MAX_BAD_CODE_TRIES, BAD_CODE_WINDOW_S, clock=now)
 
     def sweep(self) -> None:
         expired = [code for code, room in self.rooms.items() if self.now() - room.touched > self.ttl_s]
@@ -322,7 +362,8 @@ class RoomHub:
                     self.socket_room.pop(id(member.ws), None)
 
     async def reap(self) -> None:
-        """Drop seats whose socket has been gone longer than the grace period."""
+        """Drop expired rooms and seats whose socket has been gone past the grace period."""
+        self.sweep()
         now = self.now()
         for code, room in list(self.rooms.items()):
             gone = [
@@ -521,7 +562,12 @@ class RoomHub:
         token = self._chosen_token(msg.get("resume"))
         if token is not None and self._token_in_use(token):
             token = None
-        room = Room(code=code, password=password, touched=self.now(), location_mode=location_mode)
+        room = Room(
+            code=code,
+            password_hash=_password_hex(password),
+            touched=self.now(),
+            location_mode=location_mode,
+        )
         self.rooms[code] = room
         member = self._add_member(room, ws, msg.get("name"), point, token)
         room.host_id = member.member_id
@@ -538,19 +584,26 @@ class RoomHub:
             await self._send(ws, {"op": "error", "message": MSG_CODE})
             return
         room = self.rooms.get(code)
+        ip = self._ws_ip.get(id(ws), "unknown")
         if room is None:
-            await self._send(ws, {"op": "error", "message": MSG_NO_ROOM})
+            allowed, _retry = self._bad_code_limiter.allow(ip)
+            await self._send(ws, {"op": "error", "message": MSG_NO_ROOM if allowed else MSG_CODE_LIMIT})
             return
         password = clean_password(msg.get("password", ""))
         if password is None:
             await self._send(ws, {"op": "error", "message": MSG_PASSWORD_LONG})
             return
-        if not password_matches(room.password, password):
-            ip = self._ws_ip.get(id(ws), "unknown")
-            allowed, _retry = self._bad_pw_limiter.allow(f"{ip}:{code}")
-            err = MSG_PASSWORD if allowed else MSG_PASSWORD_LIMIT
-            await self._send(ws, {"op": "error", "message": err})
-            return
+        if room.password_hash != "":
+            pw_key = f"{ip}:{code}"
+            limited, _retry = self._bad_pw_limiter.is_limited(pw_key)
+            if limited:
+                await self._send(ws, {"op": "error", "message": MSG_PASSWORD_LIMIT})
+                return
+            if not password_hash_matches(room.password_hash, password):
+                allowed, _retry = self._bad_pw_limiter.allow(pw_key)
+                err = MSG_PASSWORD if allowed else MSG_PASSWORD_LIMIT
+                await self._send(ws, {"op": "error", "message": err})
+                return
         point = clean_point(msg)
         member = self._resumable(room, msg.get("resume"))
         if member is not None:
@@ -712,7 +765,7 @@ class RoomHub:
             rooms.append(
                 {
                     "code": room.code,
-                    "password": room.password,
+                    "password_hash": room.password_hash,
                     "idle_s": now - room.touched,
                     "host_id": room.host_id,
                     "location_mode": room.location_mode,
@@ -729,14 +782,23 @@ class RoomHub:
         for item in data["rooms"]:
             try:
                 code = clean_code(item["code"])
-                password = clean_password(item["password"])
-                if code is None or password is None or code in self.rooms:
+                if "password_hash" in item:
+                    raw_hash = item["password_hash"]
+                    if not isinstance(raw_hash, str) or (raw_hash != "" and not _SHA256_HEX.match(raw_hash)):
+                        continue
+                    password_hash = raw_hash
+                else:
+                    password = clean_password(item["password"])
+                    if password is None:
+                        continue
+                    password_hash = _password_hex(password)
+                if code is None or code in self.rooms:
                     continue
                 room_mode = _clean_location_mode(item.get("location_mode")) or "free"
                 host_id = item.get("host_id") if isinstance(item.get("host_id"), str) else ""
                 room = Room(
                     code=code,
-                    password=password,
+                    password_hash=password_hash,
                     touched=now - float(item["idle_s"]),
                     host_id=host_id,
                     location_mode=room_mode,
@@ -786,7 +848,8 @@ def _save_state(hub: RoomHub, path: str | None) -> None:
         return
     tmp = f"{path}.tmp"
     try:
-        with open(tmp, "w", encoding="utf-8") as handle:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(hub.snapshot(), handle, ensure_ascii=False)
         os.replace(tmp, path)
     except OSError:
@@ -803,7 +866,10 @@ async def lifespan(app: FastAPI):
     async def reap_forever() -> None:
         while True:
             await asyncio.sleep(REAP_EVERY_S)
-            await hub.reap()
+            try:
+                await hub.reap()
+            except Exception:
+                logger.exception("Room reaper failed; continuing.")
 
     task = asyncio.create_task(reap_forever())
     try:
@@ -826,6 +892,10 @@ def health() -> dict[str, bool]:
 
 @app.websocket("/rooms/ws")
 async def rooms_ws(websocket: WebSocket) -> None:
+    origin = websocket.headers.get("origin")
+    if not _is_allowed_origin(origin):
+        await websocket.close(code=1008, reason=MSG_BAD_ORIGIN)
+        return
     hub: RoomHub = websocket.app.state.hub
     ip = client_ip(websocket.headers, websocket.client.host if websocket.client else None)
     if hub._ip_conns.get(ip, 0) >= MAX_CONNECTIONS_PER_IP:

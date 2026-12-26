@@ -242,7 +242,9 @@ export default function ShopList({
           </span>
         )}
       </div>
-      <p className="hint small">店家資料來自 OpenStreetMap，出發前可點「Google 地圖導航」確認營業與內用資訊。</p>
+      <p className="hint small">
+        店家資料優先查詢 Google 地圖（額度滿時改用 OpenStreetMap 備援），出發前可點上方「Google 地圖導航」確認營業與內用資訊。
+      </p>
     </section>
   );
 }

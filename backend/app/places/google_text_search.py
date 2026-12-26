@@ -16,6 +16,7 @@ Compliance invariant:
 from __future__ import annotations
 
 import logging
+import math
 import os
 import sqlite3
 import threading
@@ -156,6 +157,7 @@ class GoogleProTextSearch:
         try:
             self._quota_db_path.parent.mkdir(parents=True, exist_ok=True)
             conn = sqlite3.connect(str(self._quota_db_path), check_same_thread=False)
+            conn.execute("PRAGMA busy_timeout = 5000;")
             conn.execute("PRAGMA journal_mode=WAL;")
             conn.execute(
                 """
@@ -182,34 +184,44 @@ class GoogleProTextSearch:
         day_key, month_key = _utc_keys(now)
         with self._lock:
             if self._conn is not None:
-                row_d = self._conn.execute(
-                    "SELECT count FROM pro_search_quota WHERE period_key = ?",
-                    (f"day:{day_key}",),
-                ).fetchone()
-                row_m = self._conn.execute(
-                    "SELECT count FROM pro_search_quota WHERE period_key = ?",
-                    (f"month:{month_key}",),
-                ).fetchone()
-                used_d = int(row_d[0]) if row_d else 0
-                used_m = int(row_m[0]) if row_m else 0
-                if used_d + n > d_cap or used_m + n > m_cap:
+                try:
+                    self._conn.execute("BEGIN IMMEDIATE")
+                    row_d = self._conn.execute(
+                        "SELECT count FROM pro_search_quota WHERE period_key = ?",
+                        (f"day:{day_key}",),
+                    ).fetchone()
+                    row_m = self._conn.execute(
+                        "SELECT count FROM pro_search_quota WHERE period_key = ?",
+                        (f"month:{month_key}",),
+                    ).fetchone()
+                    used_d = int(row_d[0]) if row_d else 0
+                    used_m = int(row_m[0]) if row_m else 0
+                    if used_d + n > d_cap or used_m + n > m_cap:
+                        self._conn.rollback()
+                        return False
+                    self._conn.execute(
+                        """
+                        INSERT INTO pro_search_quota (period_key, count) VALUES (?, ?)
+                        ON CONFLICT(period_key) DO UPDATE SET count = count + excluded.count
+                        """,
+                        (f"day:{day_key}", n),
+                    )
+                    self._conn.execute(
+                        """
+                        INSERT INTO pro_search_quota (period_key, count) VALUES (?, ?)
+                        ON CONFLICT(period_key) DO UPDATE SET count = count + excluded.count
+                        """,
+                        (f"month:{month_key}", n),
+                    )
+                    self._conn.commit()
+                    return True
+                except sqlite3.Error:
+                    try:
+                        self._conn.rollback()
+                    except sqlite3.Error:
+                        pass
+                    logger.warning("Google Pro quota reservation failed; failing closed.")
                     return False
-                self._conn.execute(
-                    """
-                    INSERT INTO pro_search_quota (period_key, count) VALUES (?, ?)
-                    ON CONFLICT(period_key) DO UPDATE SET count = count + excluded.count
-                    """,
-                    (f"day:{day_key}", n),
-                )
-                self._conn.execute(
-                    """
-                    INSERT INTO pro_search_quota (period_key, count) VALUES (?, ?)
-                    ON CONFLICT(period_key) DO UPDATE SET count = count + excluded.count
-                    """,
-                    (f"month:{month_key}", n),
-                )
-                self._conn.commit()
-                return True
 
             used_d = self._mem_counts.get(f"day:{day_key}", 0)
             used_m = self._mem_counts.get(f"month:{month_key}", 0)
@@ -224,16 +236,21 @@ class GoogleProTextSearch:
         day_key, month_key = _utc_keys(time.time() if now is None else now)
         with self._lock:
             if self._conn is not None:
-                row_d = self._conn.execute(
-                    "SELECT count FROM pro_search_quota WHERE period_key = ?",
-                    (f"day:{day_key}",),
-                ).fetchone()
-                row_m = self._conn.execute(
-                    "SELECT count FROM pro_search_quota WHERE period_key = ?",
-                    (f"month:{month_key}",),
-                ).fetchone()
-                used_d = int(row_d[0]) if row_d else 0
-                used_m = int(row_m[0]) if row_m else 0
+                try:
+                    row_d = self._conn.execute(
+                        "SELECT count FROM pro_search_quota WHERE period_key = ?",
+                        (f"day:{day_key}",),
+                    ).fetchone()
+                    row_m = self._conn.execute(
+                        "SELECT count FROM pro_search_quota WHERE period_key = ?",
+                        (f"month:{month_key}",),
+                    ).fetchone()
+                    used_d = int(row_d[0]) if row_d else 0
+                    used_m = int(row_m[0]) if row_m else 0
+                except sqlite3.Error:
+                    logger.warning("Google Pro quota read failed.")
+                    used_d = 0
+                    used_m = 0
             else:
                 used_d = self._mem_counts.get(f"day:{day_key}", 0)
                 used_m = self._mem_counts.get(f"month:{month_key}", 0)
@@ -255,7 +272,7 @@ class GoogleProTextSearch:
                 )
             return self._owned_client
 
-    def _post(self, headers: dict[str, str], payload: dict) -> dict | None:
+    def _post(self, headers: dict[str, str], payload: dict) -> tuple[dict | None, int | None]:
         try:
             resp = self._http_client().post(
                 GOOGLE_PLACES_TEXT_SEARCH_URL,
@@ -265,12 +282,12 @@ class GoogleProTextSearch:
             )
             if resp.status_code != 200:
                 logger.warning("Google Text Search Pro returned HTTP %s", resp.status_code)
-                return None
+                return None, resp.status_code
             body = resp.json()
-            return body if isinstance(body, dict) else None
+            return (body if isinstance(body, dict) else None), 200
         except (httpx.HTTPError, ValueError):
             logger.warning("Google Text Search Pro request failed.")
-            return None
+            return None, None
 
     def search(
         self,
@@ -324,7 +341,9 @@ class GoogleProTextSearch:
                     }
                 },
             }
-            body = self._post(headers, payload)
+            body, status = self._post(headers, payload)
+            if status in {401, 403, 429}:
+                break
             if body is None:
                 continue
             any_ok = True
@@ -347,8 +366,12 @@ class GoogleProTextSearch:
                     or not gid.strip()
                     or not isinstance(name, str)
                     or not name.strip()
+                    or isinstance(lat, bool)
+                    or isinstance(lon, bool)
                     or not isinstance(lat, (int, float))
                     or not isinstance(lon, (int, float))
+                    or not math.isfinite(lat)
+                    or not math.isfinite(lon)
                 ):
                     continue
                 gid_clean = gid.strip()

@@ -151,6 +151,10 @@ def _reset_limiters():
     app.state.solve_limiter.reset()
     app.state.geocode_limiter.reset()
     app.state.suggest_limiter.reset()
+    app.state.dijkstra_limiter.reset()
+    app.state.snap_limiter.reset()
+    app.state.google_id_limiter.reset()
+    app.state.runs_limiter.reset()
 
 
 @pytest.fixture

@@ -3,7 +3,7 @@ import type { RoomLocationMode } from "../rooms/protocol";
 import type { ShopCategoryId } from "./shopCategories";
 import { fixedCheckPoints, meetingCheckPoints, type Checks } from "./checks";
 import { isDestinationId, type Destination } from "./destination";
-import { addFriend, friendPlaced, moveFriend, removeFriend, renameFriend, type Friend } from "./friends";
+import { MAX_FRIENDS, addFriend, friendPlaced, moveFriend, removeFriend, renameFriend, type Friend } from "./friends";
 import { placeFriendName } from "./search";
 
 export type Mode = "meeting" | "fixed";
@@ -505,7 +505,7 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
     case "copyMeetingFriendsToFixed": {
       const placed = s.meeting.friends.filter(friendPlaced);
       if (placed.length === 0) return s;
-      const copied = placed.slice(0, 10).map((f) => ({ ...f, placed: true as const }));
+      const copied = placed.slice(0, MAX_FRIENDS).map((f) => ({ ...f, placed: true as const }));
       return {
         ...s,
         fixed: editFixed(s.fixed, { friends: copied, notice: null }),

@@ -508,3 +508,67 @@ def test_duplicate_long_name_respects_max_length():
     assert len(names[1]) <= 20
     assert names[1].endswith(" 2")
     assert names[0] != names[1]
+
+
+def test_password_bruteforce_blocks_even_correct_password_while_limited():
+    from app.rooms import MAX_BAD_PASSWORD_TRIES, MSG_PASSWORD_LIMIT
+
+    hub = RoomHub()
+    opened = _create(hub, FakeWS(), password="secret")
+    attacker = FakeWS()
+    for _ in range(MAX_BAD_PASSWORD_TRIES):
+        run(hub.handle(attacker, {"op": "join", "code": opened["code"], "password": "wrong"}))
+    # Even the correct password is blocked while rate-limited!
+    run(hub.handle(attacker, {"op": "join", "code": opened["code"], "password": "secret"}))
+    assert attacker.sent[-1] == {"op": "error", "message": MSG_PASSWORD_LIMIT}
+
+
+def test_snapshot_stores_password_hash_not_plaintext():
+    hub = RoomHub()
+    opened = _create(hub, FakeWS(), password="super-secret-password")
+    snap = hub.snapshot()
+    saved = snap["rooms"][0]
+    assert "password" not in saved
+    assert saved["password_hash"] != "super-secret-password"
+    assert len(saved["password_hash"]) == 64
+    # Legacy plaintext snapshot is still accepted on restore.
+    legacy = RoomHub()
+    legacy.restore(
+        {
+            "version": 1,
+            "rooms": [
+                {
+                    "code": opened["code"],
+                    "password": "legacy-pw",
+                    "idle_s": 0,
+                    "members": saved["members"],
+                }
+            ],
+        }
+    )
+    guest = FakeWS()
+    run(legacy.handle(guest, {"op": "join", "code": opened["code"], "password": "legacy-pw"}))
+    assert guest.sent[-1]["op"] == "room"
+
+
+def test_unknown_room_code_probing_is_rate_limited():
+    from app.rooms import MAX_BAD_CODE_TRIES, MSG_CODE_LIMIT
+
+    hub = RoomHub()
+    probe = FakeWS()
+    for _ in range(MAX_BAD_CODE_TRIES):
+        run(hub.handle(probe, {"op": "join", "code": "9999"}))
+    run(hub.handle(probe, {"op": "join", "code": "9998"}))
+    assert probe.sent[-1] == {"op": "error", "message": MSG_CODE_LIMIT}
+
+
+def test_websocket_rejects_disallowed_origin():
+    import pytest
+    from starlette.websockets import WebSocketDisconnect
+
+    with (
+        TestClient(app) as client,
+        pytest.raises(WebSocketDisconnect),
+        client.websocket_connect("/rooms/ws", headers={"origin": "https://evil.example"}),
+    ):
+        pass
