@@ -80,6 +80,11 @@ export type SessionAction<R> =
   | { type: "setObjective"; objective: Objective; summary?: { total_distance_m: number; max_distance_m: number } }
   | { type: "toggleCategory"; id: ShopCategoryId }
   | { type: "setCategories"; categories: ShopCategoryId[] }
+  | {
+      type: "loadDemo";
+      friends: readonly { lng: number; lat: number; name: string }[];
+      categories: ShopCategoryId[];
+    }
   | { type: "copyMeetingFriendsToFixed" }
   | { type: "fixedClick"; lng: number; lat: number; name?: string; direct?: boolean; as?: "destination" | "person" }
   | { type: "moveFixed"; id: string; lng: number; lat: number }
@@ -409,6 +414,25 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
           ...nextMeeting,
           categories: [...a.categories],
           previous: nextMeeting.run !== null ? s.meeting.previous : null,
+        },
+      };
+    }
+
+    case "loadDemo": {
+      if (s.room.selfId !== null) return s;
+      let friends: Friend[] = [];
+      for (const f of a.friends) {
+        const added = friendsAfterAdd(friends, f.lng, f.lat, f.name);
+        if (added.ok) friends = added.friends;
+      }
+      return {
+        ...s,
+        mode: "meeting",
+        meeting: {
+          ...swapMeetingFriends(s.meeting, friends),
+          categories: [...a.categories],
+          objective: "minimax",
+          solveExcluded: [],
         },
       };
     }

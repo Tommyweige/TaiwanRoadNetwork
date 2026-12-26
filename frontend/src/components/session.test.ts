@@ -1258,3 +1258,36 @@ describe("shared room", () => {
     expect(next.room).toBe(s.room);
   });
 });
+
+describe("loadDemo", () => {
+  it("replaces previous friends and categories instead of stacking to six", () => {
+    const first = sessionReducer(initialSession<Run>(), {
+      type: "loadDemo",
+      friends: [
+        { name: "臺北車站", lng: 121.51747, lat: 25.04624 },
+        { name: "板橋車站", lng: 121.4625, lat: 25.0139 },
+        { name: "松山站", lng: 121.57747, lat: 25.05007 },
+      ],
+      categories: ["hotpot"],
+    });
+    expect(first.meeting.friends.map((f) => f.name)).toEqual(["臺北車站", "板橋車站", "松山站"]);
+    expect(first.meeting.categories).toEqual(["hotpot"]);
+
+    const solved = settle(first, "meeting", 1, MEETING_RUN);
+    const second = sessionReducer(solved, {
+      type: "loadDemo",
+      friends: [
+        { name: "高雄車站", lng: 120.30265, lat: 22.63934 },
+        { name: "駁二藝術特區", lng: 120.2816, lat: 22.62 },
+        { name: "巨蛋站", lng: 120.30326, lat: 22.66562 },
+      ],
+      categories: ["yakiniku"],
+    });
+    expect(second.mode).toBe("meeting");
+    expect(second.meeting.friends).toHaveLength(3);
+    expect(second.meeting.friends.map((f) => f.name)).toEqual(["高雄車站", "駁二藝術特區", "巨蛋站"]);
+    expect(second.meeting.categories).toEqual(["yakiniku"]);
+    expect(second.meeting.run).toBeNull();
+    expect(second.meeting.stale).toBe(false);
+  });
+});

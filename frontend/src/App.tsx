@@ -163,24 +163,26 @@ export default function App() {
     markUpdateSeen();
     setUnreadUpdate(false);
   };
-  const pendingDemoRef = useRef(false);
+  const [pendingDemoSeq, setPendingDemoSeq] = useState(0);
   const onLoadDemo = (preset: DemoPreset) => {
+    if (sessionRef.current.room.selfId !== null) return;
     setCategoryDraft(null);
     setShopPick(null);
-    dispatch({ type: "setMode", mode: "meeting" });
-    for (const f of preset.friends) {
-      dispatch({ type: "addFriend", lng: f.lng, lat: f.lat, name: f.name, direct: true });
-    }
-    dispatch({ type: "setCategories", categories: [...preset.categories] });
+    setHighlightedFriendId(null);
+    dispatch({
+      type: "loadDemo",
+      friends: preset.friends,
+      categories: [...preset.categories],
+    });
     if (isPhone) dispatchSheet({ type: "set", size: "half" });
-    pendingDemoRef.current = true;
+    setPendingDemoSeq((seq) => seq + 1);
   };
   useEffect(() => {
-    if (!pendingDemoRef.current) return;
-    if (session.meeting.friends.filter(friendPlaced).length < 2) return;
-    pendingDemoRef.current = false;
+    if (pendingDemoSeq === 0) return;
+    if (sessionRef.current.meeting.friends.filter(friendPlaced).length < 2) return;
     void onSolve();
-  });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fire once per demo click after state commits
+  }, [pendingDemoSeq]);
   const [panelView, setPanelView] = useState<Record<Mode, PanelView>>({ meeting: "edit", fixed: "edit" });
   const viewboxRef = useRef<(() => ViewBox | null) | null>(null);
   const [shopPick, setShopPick] = useState<{ runId: string; placeId: string } | null>(null);
