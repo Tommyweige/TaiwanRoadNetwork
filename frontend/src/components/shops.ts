@@ -28,6 +28,7 @@ export function applySelectedShop(result: SolveOk, placeId: string | null): Solv
       county: shop.county,
       district: shop.district,
       road: first !== undefined && shop.place_id === first.place_id ? result.meeting.road : null,
+      google_place_id: shop.google_place_id ?? null,
     },
     total_distance_m: shop.total_distance_m,
     max_distance_m: shop.max_distance_m,

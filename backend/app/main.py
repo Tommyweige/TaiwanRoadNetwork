@@ -22,6 +22,7 @@ from app import coverage, metro
 from app.geocode import Geocoder, GeocodeUnavailable
 from app.places.categories import SHOP_CATEGORY_IDS, ordered_categories
 from app.places.google_place_id import GooglePlaceIdResolver
+from app.places.google_text_search import GoogleProTextSearch
 from app.service import (
     DATA_SOURCE,
     DESTINATION_ID,
@@ -49,8 +50,15 @@ async def lifespan(app: FastAPI):
         os.environ.get("TRN_GOOGLE_PLACE_CACHE")
         or str(Path(cache_dir) / "google_place_ids.sqlite")
     )
+    google_search = GoogleProTextSearch(quota_db_path=place_cache)
     app.state.google_places = GooglePlaceIdResolver(cache_path=place_cache)
+    app.state.google_search = google_search
+    if app.state.service is not None:
+        app.state.service.google_search = google_search
     yield
+    if app.state.google_search is not None:
+        app.state.google_search.close()
+    app.state.google_search = None
     if app.state.google_places is not None:
         app.state.google_places.close()
     app.state.google_places = None
@@ -178,6 +186,7 @@ class Meeting(BaseModel):
     district: str | None
     road: str | None
     name: str | None = None
+    google_place_id: str | None = None
 
 
 class FriendRoute(BaseModel):
@@ -221,6 +230,7 @@ class Shop(BaseModel):
     total_distance_m: float
     max_distance_m: float
     friends: list[ShopLeg]
+    google_place_id: str | None = None
 
 
 class SolveOk(BaseModel):

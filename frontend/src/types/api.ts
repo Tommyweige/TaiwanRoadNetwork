@@ -34,6 +34,8 @@ export interface MeetingPoint {
   road?: string | null;
   /** Shop name when this point is a real shop. */
   name?: string | null;
+  /** Pre-resolved Google Maps place_id when fetched live via Places API. */
+  google_place_id?: string | null;
 }
 
 export interface FriendResult {
@@ -79,6 +81,8 @@ export interface FairShop {
   total_distance_m: number;
   max_distance_m: number;
   friends: ShopLeg[];
+  /** Pre-resolved Google Maps place_id when fetched live via Places API. */
+  google_place_id?: string | null;
 }
 
 export interface SolveOk {

@@ -42,6 +42,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import shapely
 
 from app.algorithms.dijkstra import Dijkstra
@@ -69,6 +70,7 @@ from app.places.build import (
     load_places,
     locate,
     nearest_places,
+    snap_places_to_nodes,
 )
 from app.places.build import (
     suggest_admin_areas as rank_admin_areas,
@@ -76,8 +78,9 @@ from app.places.build import (
 from app.places.build import (
     suggest_places as rank_places,
 )
+from app.places.google_text_search import GoogleProTextSearch
 from app.places.landmarks import suggest_landmarks
-from app.places.rank import rank_shops
+from app.places.rank import TOP_SHOPS, rank_shops
 from app.runcodec import encode_playback, encode_roads
 
 MAX_RUNS = 10
@@ -290,12 +293,18 @@ def _quote_names(names: list[str]) -> str:
 
 
 class PlaygroundService:
-    def __init__(self, cache_dir: str | Path) -> None:
+    def __init__(
+        self,
+        cache_dir: str | Path,
+        *,
+        google_search: GoogleProTextSearch | None = None,
+    ) -> None:
         cache_dir = Path(cache_dir)
         missing = [f for f in CACHE_FILES if not (cache_dir / f).is_file()]
         if missing:
             raise CacheMissingError(f"missing {', '.join(missing)} in {cache_dir}")
         self.cache_dir = cache_dir
+        self.google_search = google_search
         self.graph = RoadGraph.load(cache_dir)
         self.admin_areas = load_admin_areas(cache_dir / "admin_areas.parquet")
         self.places = load_places(cache_dir / "places.parquet")
@@ -758,19 +767,103 @@ class PlaygroundService:
             return SHOP_CACHE_MESSAGE
         return None
 
+    def _live_google_shops(
+        self,
+        region,
+        meeting: MeetingResult,
+        friends: list[dict],
+        dists: dict[str, dict[int, float]],
+        categories: list[str],
+        objective: str,
+    ) -> list[dict] | None:
+        """Query live OPERATIONAL places via Google Text Search (New) Pro and rank on OSM."""
+        if self.google_search is None:
+            return None
+        mlon, mlat = self.graph.node_lonlat(meeting.meeting_node)
+        hits = self.google_search.search(categories, mlon, mlat, radius_m=3000.0)
+        if not hits:
+            return None
+        lons = [h.lon for h in hits]
+        lats = [h.lat for h in hits]
+        pad = 0.012
+        g = self.graph
+        box_mask = (
+            region.node_mask
+            & (g.lon >= min(lons) - pad)
+            & (g.lon <= max(lons) + pad)
+            & (g.lat >= min(lats) - pad)
+            & (g.lat <= max(lats) + pad)
+        )
+        node_ids = g.node_id[box_mask]
+        if len(node_ids) == 0:
+            return None
+        frame = pd.DataFrame(
+            [
+                {
+                    "place_id": h.place_id,
+                    "google_place_id": h.google_place_id,
+                    "name": h.name,
+                    "category": h.category,
+                    "category_ids": h.category_id,
+                    "lon": h.lon,
+                    "lat": h.lat,
+                }
+                for h in hits
+            ]
+        )
+        snapped = snap_places_to_nodes(frame, node_ids, g.lon[box_mask], g.lat[box_mask])
+        maps = [dists[f["friend_id"]] for f in friends]
+        rows: list[dict] = []
+        for rec in snapped.itertuples(index=False):
+            node = int(rec.node_id)
+            if node < 0:
+                continue
+            legs: list[float] = []
+            reachable = True
+            for dist_map in maps:
+                metres = dist_map.get(node)
+                if metres is None:
+                    reachable = False
+                    break
+                legs.append(float(metres))
+            if not reachable:
+                continue
+            rows.append(
+                {
+                    "place_id": str(rec.place_id),
+                    "google_place_id": str(rec.google_place_id),
+                    "name": str(rec.name),
+                    "category": str(rec.category),
+                    "lon": float(rec.lon),
+                    "lat": float(rec.lat),
+                    "node_id": node,
+                    "total_distance_m": sum(legs),
+                    "max_distance_m": max(legs),
+                }
+            )
+        if not rows:
+            return None
+        if objective == "min_sum":
+            rows.sort(key=lambda r: (r["total_distance_m"], r["max_distance_m"], r["place_id"]))
+        else:
+            rows.sort(key=lambda r: (r["max_distance_m"], r["total_distance_m"], r["place_id"]))
+        return rows[:TOP_SHOPS]
+
     def _fair_shops(self, region, overlay, meeting: MeetingResult, friends: list[dict],
                     categories: list[str], objective: str) -> list[dict]:
         """Top shops inside this region, with a road path for every friend."""
-        places = self.places
-        lo_lon, lo_lat, hi_lon, hi_lat = (float(v) for v in region.bbox)
-        hits = places.sindex.query(shapely.box(lo_lon, lo_lat, hi_lon, hi_lat), predicate="intersects")
-        subset = places.iloc[hits] if len(hits) else places.iloc[0:0]
         dists = {f["friend_id"]: meeting.results[f["friend_id"]].dist for f in friends}
-        ranked = rank_shops(subset, dists, categories, objective)
+        ranked = self._live_google_shops(region, meeting, friends, dists, categories, objective)
+        if ranked is None:
+            places = self.places
+            lo_lon, lo_lat, hi_lon, hi_lat = (float(v) for v in region.bbox)
+            hits = places.sindex.query(shapely.box(lo_lon, lo_lat, hi_lon, hi_lat), predicate="intersects")
+            subset = places.iloc[hits] if len(hits) else places.iloc[0:0]
+            ranked = rank_shops(subset, dists, categories, objective)
         shops = []
         for row in ranked:
             where = locate(self.admin_areas, row["lon"], row["lat"])
-            shops.append({
+            entry = {
                 "place_id": row["place_id"],
                 "name": row["name"],
                 "category": row["category"],
@@ -783,7 +876,10 @@ class PlaygroundService:
                 "friends": self._shop_legs(overlay, meeting, friends, row["node_id"],
                                            (row["lon"], row["lat"])),
                 "node_id": row["node_id"],
-            })
+            }
+            if row.get("google_place_id"):
+                entry["google_place_id"] = row["google_place_id"]
+            shops.append(entry)
         return shops
 
     def _shop_legs(self, overlay: SnapOverlay, meeting: MeetingResult, friends: list[dict],
@@ -866,6 +962,7 @@ class PlaygroundService:
                 "district": where[1],
                 "road": road_name_at(self.graph, overlay, meeting_node),
                 "name": top["name"] if top is not None else None,
+                "google_place_id": top.get("google_place_id") if top is not None else None,
             },
             "total_distance_m": total,
             "max_distance_m": worst,

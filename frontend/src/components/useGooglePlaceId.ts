@@ -25,14 +25,17 @@ export function useGooglePlaceId(
     lon: number;
     county?: string | null;
     district?: string | null;
+    google_place_id?: string | null;
   } | null,
 ): string | null {
+  const knownId = place?.google_place_id?.trim() || null;
   const name = place?.name?.trim() ?? "";
   const lat = place?.lat ?? 0;
   const lon = place?.lon ?? 0;
   const county = place?.county ?? null;
   const district = place?.district ?? null;
-  const eligible = place !== null && name.length > 0 && !SYNTHETIC_NAMES.has(name);
+  const eligible =
+    knownId === null && place !== null && name.length > 0 && !SYNTHETIC_NAMES.has(name);
   const key = eligible ? placeKey(name, lat, lon) : "";
 
   const [resolved, setResolved] = useState<{ key: string; id: string | null }>({ key: "", id: null });
@@ -59,5 +62,6 @@ export function useGooglePlaceId(
     };
   }, [eligible, key, name, lat, lon, county, district]);
 
+  if (knownId !== null) return knownId;
   return eligible && resolved.key === key ? resolved.id : null;
 }
