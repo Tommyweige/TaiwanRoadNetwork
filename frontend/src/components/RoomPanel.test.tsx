@@ -3,6 +3,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_ROOM_NAMES } from "../rooms/randomName";
 import { roomInviteCopyText } from "../rooms/roomLink";
 import type { RoomPanelModel } from "../rooms/useRoom";
 import RoomPanel from "./RoomPanel";
@@ -80,13 +81,34 @@ describe("RoomPanel", () => {
     expect(screen.queryByRole("button", { name: "開房間" })).toBeNull();
   });
 
+  it("prefills a random default name and lets users shuffle to a different one", async () => {
+    const user = userEvent.setup();
+    const model = room();
+    render(<RoomPanel room={model} />);
+    await user.click(screen.getByRole("button", { name: "一起看地圖" }));
+
+    const input = screen.getByLabelText("你的名字") as HTMLInputElement;
+    const first = input.value;
+    expect(DEFAULT_ROOM_NAMES).toContain(first);
+
+    await user.click(screen.getByRole("button", { name: "換一個名字" }));
+    const second = input.value;
+    expect(DEFAULT_ROOM_NAMES).toContain(second);
+    expect(second).not.toBe(first);
+
+    await user.click(screen.getByRole("button", { name: "開房間" }));
+    expect(model.onCreate).toHaveBeenCalledWith(second, "");
+  });
+
   it("keeps the name, password, and room code across collapse, and still creates or joins", async () => {
     const user = userEvent.setup();
     const model = room();
     render(<RoomPanel room={model} />);
     await user.click(screen.getByRole("button", { name: "一起看地圖" }));
 
-    await user.type(screen.getByLabelText("你的名字"), "小明");
+    const nameInput = screen.getByLabelText("你的名字");
+    await user.clear(nameInput);
+    await user.type(nameInput, "小明");
     await user.type(screen.getByLabelText("密碼（可不填）"), "secret");
     const code = screen.getByLabelText("房間代碼");
     // Never a dead tap: a short code still reaches onJoin, which answers with a message.
@@ -111,12 +133,15 @@ describe("RoomPanel", () => {
     render(<RoomPanel room={model} />);
     await user.click(screen.getByRole("button", { name: "一起看地圖" }));
 
+    const defaultName = (screen.getByLabelText("你的名字") as HTMLInputElement).value;
+    expect(DEFAULT_ROOM_NAMES).toContain(defaultName);
+
     await user.type(screen.getByLabelText("房間代碼"), "12");
     await user.click(screen.getByRole("button", { name: "加入房間" }));
-    expect(model.onJoin).toHaveBeenLastCalledWith("12", "", "");
+    expect(model.onJoin).toHaveBeenLastCalledWith("12", "", defaultName);
 
     await user.type(screen.getByLabelText("房間代碼"), "34{Enter}");
-    expect(model.onJoin).toHaveBeenLastCalledWith("1234", "", "");
+    expect(model.onJoin).toHaveBeenLastCalledWith("1234", "", defaultName);
   });
 
   it("normalizes full-width digits typed on mobile IME keyboards", async () => {
@@ -125,11 +150,12 @@ describe("RoomPanel", () => {
     render(<RoomPanel room={model} />);
     await user.click(screen.getByRole("button", { name: "一起看地圖" }));
 
+    const defaultName = (screen.getByLabelText("你的名字") as HTMLInputElement).value;
     const input = screen.getByLabelText("房間代碼") as HTMLInputElement;
     await user.type(input, "１２３４");
     expect(input.value).toBe("1234");
     await user.click(screen.getByRole("button", { name: "加入房間" }));
-    expect(model.onJoin).toHaveBeenLastCalledWith("1234", "", "");
+    expect(model.onJoin).toHaveBeenLastCalledWith("1234", "", defaultName);
   });
 
   it("collapses an open room the same way, and copy and leave still run", async () => {
@@ -138,7 +164,7 @@ describe("RoomPanel", () => {
       code: "0042",
       selfId: "me",
       phase: "in",
-      shareUrl: "https://taiwannetworkroad.tommypan.com/r/0042",
+      shareUrl: "https://meet.tommypan.com/r/0042",
     });
     render(<RoomPanel room={model} />);
 
@@ -189,7 +215,7 @@ describe("RoomPanel", () => {
       code: "0042",
       selfId: "me",
       phase: "in",
-      shareUrl: "https://taiwannetworkroad.tommypan.com/r/0042",
+      shareUrl: "https://meet.tommypan.com/r/0042",
     });
     render(<RoomPanel room={model} embedded onClose={vi.fn()} />);
 

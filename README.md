@@ -1,12 +1,24 @@
 # 約哪見｜台灣找集合點（Taiwan Road Network）
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](./LICENSE)
-[![Live Demo](https://img.shields.io/badge/Demo-taiwannetworkroad.tommypan.com-C83E2B)](https://taiwannetworkroad.tommypan.com/)
+[![Live Demo](https://img.shields.io/badge/Demo-meet.tommypan.com-C83E2B)](https://meet.tommypan.com/)
 
 在台灣真實道路網上放上每位朋友的位置，一鍵找出大家最公平的聚餐集合點與附近真實店家，也能即時觀看最短路徑演算法的搜尋過程。
 
-- **線上試用**：<https://taiwannetworkroad.tommypan.com/>
+- **線上試用**：<https://meet.tommypan.com/>
 - **作者網站**：<https://tommypan.com/>
+
+---
+
+## 畫面預覽
+
+| 五位朋友公平集合點（深色桌面版） | 三位朋友找火鍋集合點（淺色桌面版） |
+| --- | --- |
+| ![五位朋友公平集合點](./docs/images/five-friends-minimax.jpg) | ![淺色桌面版找火鍋](./docs/images/desktop-light-result.jpg) |
+
+| 三位朋友找火鍋集合點（深色桌面版） | 手機版草稿多選與店家清單 | 多人共看房間 |
+| --- | --- | --- |
+| ![深色桌面版找火鍋](./docs/images/desktop-dark-result.jpg) | ![手機版草稿多選](./docs/images/phone-draft-shops.jpg) | ![多人共看房間](./docs/images/room-panel-taiwan.jpg) |
 
 ---
 
@@ -183,4 +195,4 @@ backend\.venv\Scripts\python.exe -u scripts\preprocess_osm.py
 
 ---
 
-Made by [Tommy Pan](https://tommypan.com/) · Live at [taiwannetworkroad.tommypan.com](https://taiwannetworkroad.tommypan.com/)
+Made by [Tommy Pan](https://tommypan.com/) · Live at [meet.tommypan.com](https://meet.tommypan.com/)

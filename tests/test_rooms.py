@@ -462,3 +462,49 @@ def test_state_file_survives_a_restart(tmp_path, monkeypatch):
         back = ws.receive_json()
     assert back["self_id"] == opened["self_id"]
     assert back["friends"][0]["name"] == "小安"
+
+
+def test_duplicate_names_get_numeric_suffix_on_join_and_reuse_freed_number():
+    hub = RoomHub()
+    host = FakeWS()
+    opened = _create(hub, host, name="奶龍")
+    g2, g3, g4 = FakeWS(), FakeWS(), FakeWS()
+    run(hub.handle(g2, {"op": "join", "code": opened["code"], "name": "奶龍"}))
+    run(hub.handle(g3, {"op": "join", "code": opened["code"], "name": "奶龍"}))
+    assert [f["name"] for f in g3.sent[-1]["friends"]] == ["奶龍", "奶龍 2", "奶龍 3"]
+
+    run(hub.handle(g2, {"op": "leave"}))
+    run(hub.handle(g4, {"op": "join", "code": opened["code"], "name": "奶龍"}))
+    names = [f["name"] for f in g4.sent[-1]["friends"]]
+    assert set(names) == {"奶龍", "奶龍 2", "奶龍 3"}
+
+
+def test_rename_to_duplicate_name_dedupes_and_notifies_sender():
+    hub = RoomHub()
+    host = FakeWS()
+    opened = _create(hub, host, name="奶龍")
+    guest = FakeWS()
+    run(hub.handle(guest, {"op": "join", "code": opened["code"], "name": "牛來"}))
+    guest_id = guest.sent[-1]["self_id"]
+    run(hub.handle(guest, {"op": "rename", "name": "奶龍"}))
+    assert guest.sent[-1]["op"] == "friends"
+    by_id = {f["id"]: f["name"] for f in guest.sent[-1]["friends"]}
+    assert by_id[opened["self_id"]] == "奶龍"
+    assert by_id[guest_id] == "奶龍 2"
+    # Renaming to the same name keeps it intact.
+    run(hub.handle(host, {"op": "rename", "name": "奶龍"}))
+    assert hub.rooms[opened["code"]].members[opened["self_id"]].name == "奶龍"
+
+
+def test_duplicate_long_name_respects_max_length():
+    hub = RoomHub()
+    long_name = "超級無敵宇宙霹靂大奶龍王一二三四五六七八"
+    host = FakeWS()
+    opened = _create(hub, host, name=long_name)
+    guest = FakeWS()
+    run(hub.handle(guest, {"op": "join", "code": opened["code"], "name": long_name}))
+    names = [f["name"] for f in guest.sent[-1]["friends"]]
+    assert len(names[0]) == 20
+    assert len(names[1]) <= 20
+    assert names[1].endswith(" 2")
+    assert names[0] != names[1]

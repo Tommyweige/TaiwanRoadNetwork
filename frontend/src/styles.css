@@ -1291,6 +1291,45 @@ button.outline.solve-cancel {
   flex-direction: column;
   gap: 4px;
 }
+.room-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.room-name-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+.room-name-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.room-name-shuffle {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  min-height: 38px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs, 6px);
+  background: var(--field);
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.room-name-shuffle:hover {
+  color: var(--ink);
+  border-color: var(--line-strong, var(--line));
+  background: var(--surface-2, var(--field));
+}
+@media (max-width: 960px) {
+  .room-name-shuffle {
+    width: 44px;
+    min-height: 44px;
+  }
+}
 .room-code {
   font-variant-numeric: tabular-nums;
   font-weight: 600;

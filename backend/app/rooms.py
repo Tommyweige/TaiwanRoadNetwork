@@ -127,6 +127,20 @@ def clean_name(value: object, fallback: str) -> str:
     return text
 
 
+def dedupe_name(base: str, taken: set[str], max_len: int = NAME_MAX) -> str:
+    """Appends the lowest available numeric suffix (2, 3, ...) when `base` is already taken."""
+    if base not in taken:
+        return base
+    n = 2
+    while True:
+        suffix = f" {n}"
+        head = "".join(list(base)[: max(1, max_len - len(suffix))]).rstrip()
+        candidate = f"{head}{suffix}"
+        if candidate not in taken:
+            return candidate
+        n += 1
+
+
 def _number(value: object) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
@@ -304,6 +318,8 @@ class RoomHub:
         chosen = clean_name(name, fallback)
         if chosen == "":
             chosen = fallback
+        taken = {member.name for member in room.members.values()}
+        chosen = dedupe_name(chosen, taken)
         if point is None:
             # Not placed yet: a default spot, nudged per seat so two new pins are not on one pixel.
             lng, lat = place_pin(121.5654, 25.033, slot)
@@ -481,12 +497,18 @@ class RoomHub:
             await self._send(ws, {"op": "error", "message": MSG_NEED_ROOM})
             return
         room, member = found
-        member.name = clean_name(msg.get("name"), member.name)
+        requested = clean_name(msg.get("name"), member.name)
+        if requested == "":
+            requested = member.name
+        taken = {other.name for other in room.members.values() if other.member_id != member.member_id}
+        resolved = dedupe_name(requested, taken)
+        member.name = resolved
         room.touched = self.now()
+        # Tell the sender too when a duplicate forced a numeric suffix.
         await self._broadcast(
             room,
             {"op": "friends", "friends": public_friends(room)},
-            exclude=ws,
+            exclude=None if resolved != requested else ws,
         )
 
     async def leave(self, ws: Any) -> None:

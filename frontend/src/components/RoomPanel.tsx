@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
-import { ChevronDown, X } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { ChevronDown, Dices, X } from "lucide-react";
+import { pickRandomRoomName } from "../rooms/randomName";
 import { ROOM_LINK_HOME_LABEL, roomInviteCopyText } from "../rooms/roomLink";
 import type { RoomPanelModel } from "../rooms/useRoom";
 
@@ -40,7 +41,8 @@ export default function RoomPanel({
   embedded?: boolean;
   onClose?: () => void;
 }) {
-  const [name, setName] = useState("");
+  const nameInputId = useId();
+  const [name, setName] = useState(() => pickRandomRoomName());
   const [password, setPassword] = useState("");
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
@@ -133,15 +135,27 @@ export default function RoomPanel({
       ) : (
         <>
           <p className="hint">開一個 4 位數房間，或加入朋友的房間。不填密碼表示知道代碼就能加入。不開房間時，也可以自己在地圖上放朋友。</p>
-          <label>
-            你的名字
-            <input
-              value={name}
-              maxLength={20}
-              placeholder="例如：小明"
-              onChange={(event) => setName(event.target.value)}
-            />
-          </label>
+          <div className="room-field">
+            <label htmlFor={nameInputId}>你的名字</label>
+            <div className="room-name-row">
+              <input
+                id={nameInputId}
+                value={name}
+                maxLength={20}
+                placeholder="例如：小明"
+                onChange={(event) => setName(event.target.value)}
+              />
+              <button
+                type="button"
+                className="room-name-shuffle"
+                aria-label="換一個名字"
+                title="隨機換一個名字"
+                onClick={() => setName((prev) => pickRandomRoomName(prev))}
+              >
+                <Dices size={16} aria-hidden />
+              </button>
+            </div>
+          </div>
           <label>
             密碼（可不填）
             <input

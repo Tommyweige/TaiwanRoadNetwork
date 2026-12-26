@@ -27,8 +27,8 @@ describe("roomCodeFromPath", () => {
 
 describe("roomShareUrl", () => {
   it("uses the page origin and /r/<code>", () => {
-    expect(roomShareUrl("https://taiwannetworkroad.tommypan.com", "5678")).toBe(
-      "https://taiwannetworkroad.tommypan.com/r/5678",
+    expect(roomShareUrl("https://meet.tommypan.com", "5678")).toBe(
+      "https://meet.tommypan.com/r/5678",
     );
     expect(roomPathFor("5678")).toBe("/r/5678");
   });

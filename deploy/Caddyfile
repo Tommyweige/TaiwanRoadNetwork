@@ -1,5 +1,5 @@
 # TaiwanRoadNetwork on arm-a1 (/etc/caddy/Caddyfile). Kept here so changes go through review.
-# Real site: https://taiwannetworkroad.tommypan.com. ":80" also serves plain HTTP by IP.
+# Real site: https://meet.tommypan.com. ":80" also serves plain HTTP by IP.
 #
 # Deploy: back up the live file, `caddy validate --adapter caddyfile --config <file>`,
 # then `systemctl reload caddy` (not restart).
@@ -34,8 +34,11 @@
 		}
 	}
 }
-taiwannetworkroad.tommypan.com {
+meet.tommypan.com {
 	import trn
+}
+taiwannetworkroad.tommypan.com {
+	redir https://meet.tommypan.com{uri} permanent
 }
 :80 {
 	import trn
