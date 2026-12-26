@@ -1,4 +1,5 @@
 import type { Objective } from "../types/api";
+import type { RoomLocationMode } from "../rooms/protocol";
 import type { ShopCategoryId } from "./shopCategories";
 import { fixedCheckPoints, meetingCheckPoints, type Checks } from "./checks";
 import { isDestinationId, type Destination } from "./destination";
@@ -56,9 +57,17 @@ export interface RoomState {
   code: string | null;
   selfId: string | null;
   soloFriends: Friend[] | null;
+  hostId: string | null;
+  locationMode: RoomLocationMode;
 }
 
-export const EMPTY_ROOM: RoomState = { code: null, selfId: null, soloFriends: null };
+export const EMPTY_ROOM: RoomState = {
+  code: null,
+  selfId: null,
+  soloFriends: null,
+  hostId: null,
+  locationMode: "free",
+};
 
 export const ROOM_OWN_PIN_MESSAGE = "在房間裡只能移動自己的朋友";
 
@@ -105,6 +114,8 @@ export type SessionAction<R> =
       code: string;
       selfId: string;
       friends: Friend[];
+      hostId?: string;
+      locationMode?: RoomLocationMode;
       restored?: {
         categories: ShopCategoryId[];
         objective: Objective;
@@ -113,7 +124,7 @@ export type SessionAction<R> =
         previous: ObjectiveSummary | null;
       };
     }
-  | { type: "roomFriends"; friends: Friend[] }
+  | { type: "roomFriends"; friends: Friend[]; hostId?: string; locationMode?: RoomLocationMode }
   /** A reconnect landed on a new seat (the old one had expired). Results stay. */
   | { type: "roomReseated"; selfId: string; friends: Friend[] }
   | { type: "roomLeft" }
@@ -566,7 +577,13 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
         : swapped;
       return {
         ...s,
-        room: { code: a.code, selfId: a.selfId, soloFriends },
+        room: {
+          code: a.code,
+          selfId: a.selfId,
+          soloFriends,
+          hostId: a.hostId ?? a.selfId,
+          locationMode: a.locationMode ?? "free",
+        },
         meeting,
       };
     }
@@ -580,15 +597,26 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
           meeting: swapMeetingFriends(s.meeting, s.room.soloFriends ?? []),
         };
       }
+      const roomMetaChanged =
+        (a.hostId !== undefined && a.hostId !== s.room.hostId) ||
+        (a.locationMode !== undefined && a.locationMode !== s.room.locationMode);
+      const nextRoom = roomMetaChanged
+        ? {
+            ...s.room,
+            hostId: a.hostId ?? s.room.hostId,
+            locationMode: a.locationMode ?? s.room.locationMode,
+          }
+        : s.room;
       const friends = applyRoomFriends(s.meeting.friends, a.friends, s.room.selfId);
       if (sameFriends(friends, s.meeting.friends)) {
-        // Only who is online changed: show it, keep the result fresh.
-        if (sameOnline(friends, s.meeting.friends)) return s;
-        return { ...s, meeting: { ...s.meeting, friends } };
+        // Only who is online or room policy changed: show it, keep the result fresh.
+        if (sameOnline(friends, s.meeting.friends) && !roomMetaChanged) return s;
+        return { ...s, room: nextRoom, meeting: { ...s.meeting, friends } };
       }
       if (friends.filter(friendPlaced).length < 2) {
         return {
           ...s,
+          room: nextRoom,
           meeting: {
             ...invalidate(s.meeting),
             friends,
@@ -599,7 +627,7 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
           },
         };
       }
-      return { ...s, meeting: editMeeting(s.meeting, { friends, lastRemoved: null }) };
+      return { ...s, room: nextRoom, meeting: editMeeting(s.meeting, { friends, lastRemoved: null }) };
     }
 
     case "roomReseated": {

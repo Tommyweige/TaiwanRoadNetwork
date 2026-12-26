@@ -30,12 +30,16 @@ import {
   ROOM_SERVER_DOWN,
   normalizeRoomCode,
   roomSocketUrl,
+  type RoomLocationMode,
   type RoomHello,
 } from "./protocol";
 
 export interface RoomPanelModel {
   code: string | null;
   selfId: string | null;
+  hostId: string | null;
+  isHost: boolean;
+  locationMode: RoomLocationMode;
   phase: "idle" | "connecting" | "in";
   error: string | null;
   /** Invalid `/r/...` URL shape before any socket attempt. */
@@ -52,7 +56,8 @@ export interface RoomPanelModel {
   /** Shown while `reconnecting`. */
   reconnectMessage: string | null;
   onStartNewRoom: () => void;
-  onCreate: (name: string, password: string) => void;
+  onCreate: (name: string, password: string, locationMode?: RoomLocationMode) => void;
+  onSetLocationMode: (mode: RoomLocationMode) => void;
   onJoin: (code: string, password: string, name: string) => void;
   onLeave: () => void;
   onCopy: (url: string) => Promise<boolean>;
@@ -94,6 +99,8 @@ export function useRoom<R>(
   selfId: string | null,
   center: () => { lng: number; lat: number },
   pathFromUrl: RoomPathCode,
+  hostId: string | null = null,
+  locationMode: RoomLocationMode = "free",
 ): RoomApi {
   const pathCode = pathFromUrl === "invalid" || pathFromUrl === null ? null : pathFromUrl;
   const [linkError, setLinkError] = useState<string | null>(pathFromUrl === "invalid" ? ROOM_PATH_INVALID : null);
@@ -267,7 +274,12 @@ export function useRoom<R>(
         pushRoomPath(message.code);
         if (resuming && sameSeat) {
           // Same seat back: keep the meeting run and this browser's pin.
-          dispatchRef.current({ type: "roomFriends", friends: message.friends });
+          dispatchRef.current({
+            type: "roomFriends",
+            friends: message.friends,
+            hostId: message.hostId,
+            locationMode: message.locationMode,
+          });
           return;
         }
         if (resuming) {
@@ -280,6 +292,8 @@ export function useRoom<R>(
           code: message.code,
           selfId: message.selfId,
           friends: message.friends,
+          hostId: message.hostId,
+          locationMode: message.locationMode,
         });
       },
       onFriends: (message) => {
@@ -289,7 +303,12 @@ export function useRoom<R>(
           const self = message.friends.find((friend) => friend.id === selfId);
           if (self !== undefined && self.placed !== false) rememberSelfPoint(self.lng, self.lat);
         }
-        dispatchRef.current({ type: "roomFriends", friends: message.friends });
+        dispatchRef.current({
+          type: "roomFriends",
+          friends: message.friends,
+          hostId: message.hostId,
+          locationMode: message.locationMode,
+        });
       },
       onError: (message) => {
         if (current !== generation.current) return;
@@ -405,13 +424,17 @@ export function useRoom<R>(
   }, [attemptResume]);
 
   const onCreate = useCallback(
-    (name: string, password: string) => {
+    (name: string, password: string, initialMode: RoomLocationMode = "free") => {
       pendingCreds.current = { password, name };
       const resume = newSeatToken();
-      begin((conn) => conn.create({ name, password, resume }));
+      begin((conn) => conn.create({ name, password, resume, location_mode: initialMode }));
     },
     [begin],
   );
+
+  const onSetLocationMode = useCallback((nextMode: RoomLocationMode) => {
+    connRef.current?.setLocationMode(nextMode);
+  }, []);
 
   const onJoin = useCallback(
     (roomCode: string, password: string, name: string) => {
@@ -593,6 +616,9 @@ export function useRoom<R>(
     panel: {
       code,
       selfId,
+      hostId,
+      isHost: selfId !== null && hostId === selfId,
+      locationMode,
       phase,
       error,
       linkError,
@@ -606,6 +632,7 @@ export function useRoom<R>(
       reconnectMessage: reconnecting ? ROOM_RECONNECTING : null,
       onStartNewRoom,
       onCreate,
+      onSetLocationMode,
       onJoin,
       onLeave,
       onCopy,

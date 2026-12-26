@@ -44,6 +44,7 @@ export default function RoomPanel({
   const nameInputId = useId();
   const [name, setName] = useState(() => pickRandomRoomName());
   const [password, setPassword] = useState("");
+  const [createMode, setCreateMode] = useState<"free" | "gps">("free");
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
   useEffect(() => {
@@ -105,7 +106,36 @@ export default function RoomPanel({
       {room.reconnectMessage && <p className="room-connecting">{room.reconnectMessage}</p>}
       {inRoom ? (
         <>
-          <p className="hint">你只能移動自己的朋友。其他人的位置會即時更新。找集合點在你這台裝置上計算。</p>
+          <p className="hint">
+            {room.locationMode === "gps"
+              ? "此房間為「僅限 GPS 定位」模式，請按「用我的位置」放置自己的點。"
+              : "你只能移動自己的朋友。其他人的位置會即時更新。找集合點在你這台裝置上計算。"}
+          </p>
+          <div className="room-mode-row">
+            <span className="room-mode-label">位置模式</span>
+            {room.isHost ? (
+              <div className="room-mode-seg" role="group" aria-label="房間位置模式">
+                <button
+                  type="button"
+                  aria-pressed={room.locationMode === "free"}
+                  onClick={() => room.onSetLocationMode("free")}
+                >
+                  自由拖曳
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={room.locationMode === "gps"}
+                  onClick={() => room.onSetLocationMode("gps")}
+                >
+                  僅限 GPS
+                </button>
+              </div>
+            ) : (
+              <span className="room-mode-pill">
+                {room.locationMode === "gps" ? "僅限 GPS" : "自由拖曳"}
+              </span>
+            )}
+          </div>
           <div className="room-actions">
             <button
               type="button"
@@ -167,7 +197,34 @@ export default function RoomPanel({
               onChange={(event) => setPassword(event.target.value)}
             />
           </label>
-          <button type="button" className="primary" disabled={busy} onClick={() => room.onCreate(name, password)}>
+          <div className="room-mode-row">
+            <span className="room-mode-label">位置模式（房主可隨時切換）</span>
+            <div className="room-mode-seg" role="group" aria-label="位置模式">
+              <button
+                type="button"
+                aria-pressed={createMode === "free"}
+                onClick={() => setCreateMode("free")}
+              >
+                自由拖曳
+              </button>
+              <button
+                type="button"
+                aria-pressed={createMode === "gps"}
+                onClick={() => setCreateMode("gps")}
+              >
+                僅限 GPS
+              </button>
+            </div>
+          </div>
+          {createMode === "gps" && (
+            <p className="hint room-mode-hint">同房成員只能按「用我的位置」定位，不能手動點地圖或拖曳。</p>
+          )}
+          <button
+            type="button"
+            className="primary"
+            disabled={busy}
+            onClick={() => room.onCreate(name, password, createMode)}
+          >
             {busy ? "連線中…" : "開房間"}
           </button>
           <div className="room-divider" aria-hidden="true">

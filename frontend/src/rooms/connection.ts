@@ -1,4 +1,10 @@
-import { ROOM_MOVE_INTERVAL_MS, parseServerMessage, type RoomHello, type ServerMessage } from "./protocol";
+import {
+  ROOM_MOVE_INTERVAL_MS,
+  parseServerMessage,
+  type RoomHello,
+  type RoomLocationMode,
+  type ServerMessage,
+} from "./protocol";
 
 export interface RoomSocket {
   readyState: number;
@@ -79,6 +85,10 @@ export class RoomConnection {
 
   rename(name: string): void {
     this.send({ op: "rename", name });
+  }
+
+  setLocationMode(mode: RoomLocationMode): void {
+    this.send({ op: "set_mode", location_mode: mode });
   }
 
   leave(): void {

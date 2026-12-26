@@ -1191,7 +1191,13 @@ describe("shared room", () => {
 
   it("replaces the meeting friends and restores them after leaving", () => {
     const { solo, session: s } = entered();
-    expect(s.room).toEqual({ code: "0042", selfId: "me", soloFriends: solo });
+    expect(s.room).toEqual({
+      code: "0042",
+      selfId: "me",
+      soloFriends: solo,
+      hostId: "me",
+      locationMode: "free",
+    });
     expect(s.meeting.friends.map((friend) => friend.name)).toEqual(["小明", "小華"]);
     const left = sessionReducer(s, { type: "roomLeft" });
     expect(left.room.selfId).toBeNull();

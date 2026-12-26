@@ -77,6 +77,9 @@ MSG_CREATE_LIMIT = "開房太頻繁，請稍後再試"
 MSG_TOO_MANY_CONNS = "連線數已達上限，請先關閉其他分頁"
 MSG_PASSWORD_LIMIT = "密碼嘗試次數過多，請稍後再試"
 MSG_RATE_LIMIT = "操作太頻繁，請稍候再試"
+MSG_HOST_ONLY = "只有房主可以切換模式"
+MSG_BAD_MODE = "不支援的位置模式"
+LOCATION_MODES = ("free", "gps")
 NAME_MAX = 20
 PASSWORD_MAX = 64
 MAX_MESSAGE_CHARS = 4096
@@ -234,6 +237,35 @@ class Room:
     members: dict[str, Member] = field(default_factory=dict)
     by_ws: dict[int, str] = field(default_factory=dict)
     touched: float = 0.0
+    host_id: str = ""
+    location_mode: str = "free"
+
+
+def _clean_location_mode(value: object) -> str | None:
+    if value is None:
+        return "free"
+    if isinstance(value, str) and value in LOCATION_MODES:
+        return value
+    return None
+
+
+def _ensure_host(room: Room) -> None:
+    if room.host_id and room.host_id in room.members:
+        return
+    if not room.members:
+        room.host_id = ""
+        return
+    room.host_id = min(room.members.values(), key=lambda m: (m.slot, m.member_id)).member_id
+
+
+def friends_payload(room: Room) -> dict[str, Any]:
+    _ensure_host(room)
+    return {
+        "op": "friends",
+        "friends": public_friends(room),
+        "host_id": room.host_id,
+        "location_mode": room.location_mode,
+    }
 
 
 def public_friend(member: Member) -> dict[str, Any]:
@@ -307,7 +339,7 @@ class RoomHub:
             if not room.members:
                 self.rooms.pop(code, None)
                 continue
-            await self._broadcast(room, {"op": "friends", "friends": public_friends(room)})
+            await self._broadcast(room, friends_payload(room))
 
     def _new_code(self) -> str | None:
         if len(self.rooms) >= 10000:
@@ -444,12 +476,15 @@ class RoomHub:
         room.touched = self.now()
 
     def _room_reply(self, room: Room, member: Member) -> dict[str, Any]:
+        _ensure_host(room)
         return {
             "op": "room",
             "code": room.code,
             "self_id": member.member_id,
             "resume": member.resume,
             "friends": public_friends(room),
+            "host_id": room.host_id,
+            "location_mode": room.location_mode,
         }
 
     async def create(self, ws: Any, msg: dict[str, Any]) -> None:
@@ -471,6 +506,10 @@ class RoomHub:
         if password is None:
             await self._send(ws, {"op": "error", "message": MSG_PASSWORD_LONG})
             return
+        location_mode = _clean_location_mode(msg.get("location_mode"))
+        if location_mode is None:
+            await self._send(ws, {"op": "error", "message": MSG_BAD_MODE})
+            return
         point = clean_point(msg)
         if point is None and "lng" in msg:
             await self._send(ws, {"op": "error", "message": MSG_OFF_ISLAND})
@@ -482,9 +521,10 @@ class RoomHub:
         token = self._chosen_token(msg.get("resume"))
         if token is not None and self._token_in_use(token):
             token = None
-        room = Room(code=code, password=password, touched=self.now())
+        room = Room(code=code, password=password, touched=self.now(), location_mode=location_mode)
         self.rooms[code] = room
         member = self._add_member(room, ws, msg.get("name"), point, token)
+        room.host_id = member.member_id
         await self._send(ws, self._room_reply(room, member))
 
     async def join(self, ws: Any, msg: dict[str, Any]) -> None:
@@ -527,7 +567,7 @@ class RoomHub:
         await self._send(ws, self._room_reply(room, member))
         await self._broadcast(
             room,
-            {"op": "friends", "friends": public_friends(room)},
+            friends_payload(room),
             exclude=ws,
         )
 
@@ -547,7 +587,7 @@ class RoomHub:
         room.touched = self.now()
         await self._broadcast(
             room,
-            {"op": "friends", "friends": public_friends(room)},
+            friends_payload(room),
             exclude=ws,
         )
 
@@ -567,9 +607,27 @@ class RoomHub:
         # Tell the sender too when a duplicate forced a numeric suffix.
         await self._broadcast(
             room,
-            {"op": "friends", "friends": public_friends(room)},
+            friends_payload(room),
             exclude=None if resolved != requested else ws,
         )
+
+    async def set_mode(self, ws: Any, msg: dict[str, Any]) -> None:
+        found = self._room_of(ws)
+        if found is None:
+            await self._send(ws, {"op": "error", "message": MSG_NEED_ROOM})
+            return
+        room, member = found
+        _ensure_host(room)
+        if member.member_id != room.host_id:
+            await self._send(ws, {"op": "error", "message": MSG_HOST_ONLY})
+            return
+        mode = _clean_location_mode(msg.get("location_mode"))
+        if mode is None or msg.get("location_mode") is None:
+            await self._send(ws, {"op": "error", "message": MSG_BAD_MODE})
+            return
+        room.location_mode = mode
+        room.touched = self.now()
+        await self._broadcast(room, friends_payload(room))
 
     async def leave(self, ws: Any) -> None:
         await self.disconnect(ws, keep_seat=False)
@@ -596,14 +654,14 @@ class RoomHub:
                     member.ws = None
                     member.away_since = self.now()
                     # Others see the seat as waiting, not gone.
-                    await self._broadcast(room, {"op": "friends", "friends": public_friends(room)})
+                    await self._broadcast(room, friends_payload(room))
                 return
             if member_id is not None:
                 room.members.pop(member_id, None)
             if not room.members:
                 self.rooms.pop(code, None)
                 return
-            await self._broadcast(room, {"op": "friends", "friends": public_friends(room)})
+            await self._broadcast(room, friends_payload(room))
         finally:
             self._closing.discard(key)
 
@@ -620,6 +678,8 @@ class RoomHub:
             await self.move(ws, msg)
         elif op == "rename":
             await self.rename(ws, msg)
+        elif op == "set_mode":
+            await self.set_mode(ws, msg)
         elif op == "leave":
             await self.leave(ws)
         elif op == "ping":
@@ -650,7 +710,14 @@ class RoomHub:
                     }
                 )
             rooms.append(
-                {"code": room.code, "password": room.password, "idle_s": now - room.touched, "members": members}
+                {
+                    "code": room.code,
+                    "password": room.password,
+                    "idle_s": now - room.touched,
+                    "host_id": room.host_id,
+                    "location_mode": room.location_mode,
+                    "members": members,
+                }
             )
         return {"version": 1, "rooms": rooms}
 
@@ -665,7 +732,15 @@ class RoomHub:
                 password = clean_password(item["password"])
                 if code is None or password is None or code in self.rooms:
                     continue
-                room = Room(code=code, password=password, touched=now - float(item["idle_s"]))
+                room_mode = _clean_location_mode(item.get("location_mode")) or "free"
+                host_id = item.get("host_id") if isinstance(item.get("host_id"), str) else ""
+                room = Room(
+                    code=code,
+                    password=password,
+                    touched=now - float(item["idle_s"]),
+                    host_id=host_id,
+                    location_mode=room_mode,
+                )
                 for raw in item["members"][:MAX_FRIENDS]:
                     slot = int(raw["slot"])
                     resume = str(raw["resume"])
@@ -690,6 +765,7 @@ class RoomHub:
                     )
                     room.members[member.member_id] = member
                 if room.members:
+                    _ensure_host(room)
                     self.rooms[code] = room
             except (KeyError, TypeError, ValueError):
                 continue

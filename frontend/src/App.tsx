@@ -234,6 +234,8 @@ export default function App() {
       return { lng, lat };
     },
     roomPath,
+    session.room.hostId,
+    session.room.locationMode,
   );
   const inRoom = roomApi.panel.selfId !== null && roomApi.panel.code !== null;
   const [roomOpen, setRoomOpen] = useState(
@@ -273,15 +275,16 @@ export default function App() {
   modeRef.current = mode;
   const active = session[mode];
   const friends = mode === "fixed" ? session.fixed.friends : session.meeting.friends;
+  const gpsOnlyRoom = mode === "meeting" && session.room.selfId !== null && session.room.locationMode === "gps";
   const lockedFriendIds = useMemo(() => {
     const selfId = session.room.selfId;
     if (selfId === null) return undefined;
     const locked = new Set<string>();
     for (const friend of session.meeting.friends) {
-      if (friend.id !== selfId) locked.add(friend.id);
+      if (gpsOnlyRoom || friend.id !== selfId) locked.add(friend.id);
     }
     return locked;
-  }, [session.room.selfId, session.meeting.friends]);
+  }, [session.room.selfId, session.meeting.friends, gpsOnlyRoom]);
   const destination = session.fixed.destination;
   const objective = session.meeting.objective;
   const notice = active.notice;
@@ -536,6 +539,10 @@ export default function App() {
   // A search pick is named and applied immediately. Map clicks stay unnamed and wait for confirmation.
   // A pick within 2 km of a road is moved onto that road; any snap error places the original point.
   const onMapClick = (lng: number, lat: number) => {
+    if (modeRef.current === "meeting" && sessionRef.current.room.selfId !== null && sessionRef.current.room.locationMode === "gps") {
+      showPlacementMessage("此房間僅限 GPS 定位，請按「用我的位置」");
+      return;
+    }
     void (async () => {
       if (!onTaiwanIsland(lng, lat)) {
         showPlacementMessage("off-island");
@@ -560,7 +567,16 @@ export default function App() {
     })();
   };
 
-  const onSearchPick = async (lng: number, lat: number, name: string, target: SearchTarget) => {
+  const onSearchPick = async (lng: number, lat: number, name: string, target: SearchTarget, fromGps = false) => {
+    if (
+      !fromGps &&
+      modeRef.current === "meeting" &&
+      sessionRef.current.room.selfId !== null &&
+      sessionRef.current.room.locationMode === "gps"
+    ) {
+      showPlacementMessage("此房間僅限 GPS 定位，請按「用我的位置」");
+      return;
+    }
     if (!onTaiwanIsland(lng, lat)) {
       showPlacementMessage("off-island");
       return;
@@ -1212,7 +1228,7 @@ export default function App() {
                 ? sessionRef.current.meeting.friends.length
                 : sessionRef.current.fixed.friends.length,
           });
-          void onSearchPick(pos.coords.longitude, pos.coords.latitude, "我的位置", target);
+          void onSearchPick(pos.coords.longitude, pos.coords.latitude, "我的位置", target, true);
         },
         (err) => {
           if (err.code === err.PERMISSION_DENIED) {

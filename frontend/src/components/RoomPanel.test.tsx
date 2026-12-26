@@ -12,6 +12,9 @@ function room(overrides: Partial<RoomPanelModel> = {}): RoomPanelModel {
   return {
     code: null,
     selfId: null,
+    hostId: null,
+    isHost: false,
+    locationMode: "free",
     phase: "idle",
     error: null,
     linkError: null,
@@ -21,6 +24,7 @@ function room(overrides: Partial<RoomPanelModel> = {}): RoomPanelModel {
     needsHomeLink: false,
     openNonce: 0,
     onCreate: vi.fn(),
+    onSetLocationMode: vi.fn(),
     onJoin: vi.fn(),
     onLeave: vi.fn(),
     onCopy: vi.fn().mockResolvedValue(true),
@@ -97,7 +101,7 @@ describe("RoomPanel", () => {
     expect(second).not.toBe(first);
 
     await user.click(screen.getByRole("button", { name: "開房間" }));
-    expect(model.onCreate).toHaveBeenCalledWith(second, "");
+    expect(model.onCreate).toHaveBeenCalledWith(second, "", "free");
   });
 
   it("keeps the name, password, and room code across collapse, and still creates or joins", async () => {
@@ -122,7 +126,7 @@ describe("RoomPanel", () => {
     expect((screen.getByLabelText("密碼（可不填）") as HTMLInputElement).value).toBe("secret");
 
     await user.click(screen.getByRole("button", { name: "開房間" }));
-    expect(model.onCreate).toHaveBeenCalledWith("小明", "secret");
+    expect(model.onCreate).toHaveBeenCalledWith("小明", "secret", "free");
     await user.click(screen.getByRole("button", { name: "加入房間" }));
     expect(model.onJoin).toHaveBeenCalledWith("1242", "secret", "小明");
   });
