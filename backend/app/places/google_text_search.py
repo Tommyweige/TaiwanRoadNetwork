@@ -27,6 +27,7 @@ from pathlib import Path
 import httpx
 
 from app.places.categories import SHOP_CATEGORIES
+from app.places.rank import _is_meetup_friendly
 
 logger = logging.getLogger(__name__)
 
@@ -37,9 +38,9 @@ GOOGLE_PRO_FIELD_MASK = (
 )
 GOOGLE_PLACES_TEXT_SEARCH_URL = "https://places.googleapis.com/v1/places:searchText"
 
-# Default hard caps keep usage safely below the 5,000/month free tier even with
-# uncached /api/places/google-id IDs-Only lookups sharing the Console daily quota (160/day).
-DEFAULT_DAILY_CAP = 140
+# Default hard caps allow launch-day bursts up to 950/day (Console cap: 1,000/day)
+# while strictly locking monthly Pro usage at 4,500/month (below the 5,000 free tier).
+DEFAULT_DAILY_CAP = 950
 DEFAULT_MONTHLY_CAP = 4500
 MAX_RESULT_COUNT = 20
 MAX_PRO_CALLS_PER_SOLVE = 3
@@ -332,11 +333,14 @@ class GoogleProTextSearch:
                 gid_clean = gid.strip()
                 if gid_clean in by_id:
                     continue
+                clean_name = name.strip()
+                if not _is_meetup_friendly(clean_name, {cid}, {cid}):
+                    continue
                 addr = item.get("formattedAddress")
                 by_id[gid_clean] = LiveGooglePlace(
                     place_id=f"google/{gid_clean}",
                     google_place_id=gid_clean,
-                    name=name.strip(),
+                    name=clean_name,
                     category=_CATEGORY_LABEL.get(cid, cid),
                     category_id=cid,
                     lon=float(lon),
