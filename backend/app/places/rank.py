@@ -98,6 +98,12 @@ _PARCEL_LOCKER_MARKERS = (
     "momo店",
     "pchome",
     "包裹",
+    "台灣菸酒",
+    "臺灣菸酒",
+    "台灣煙酒",
+    "臺灣煙酒",
+    "檳榔",
+    "五金",
 )
 _BENTO_YAKINIKU_MARKERS = (
     "烤肉飯",
@@ -106,15 +112,67 @@ _BENTO_YAKINIKU_MARKERS = (
     "便當",
     "自助餐",
 )
+_CAFE_NOISE_MARKERS = (
+    "豬腳",
+    "麵線",
+    "牛肉麵",
+    "滷肉",
+    "控肉",
+    "爌肉",
+    "雞排",
+    "鹽酥雞",
+    "鹹酥雞",
+    "便當",
+    "自助餐",
+    "快餐",
+    "水餃",
+    "鍋貼",
+    "臭豆腐",
+    "蚵仔",
+    "肉圓",
+    "潤餅",
+    "炒飯",
+    "炒麵",
+    "熱炒",
+    "滷味",
+    "關東煮",
+    "早餐",
+    "早點",
+    "豆漿",
+    "弘爺",
+    "吉得堡",
+    "美而美",
+    "拉亞",
+    "麥味登",
+    "豆花",
+    "挫冰",
+    "刨冰",
+    "雪花冰",
+    "嫩仙草",
+    "湯圓",
+    "愛玉",
+    "紅茶冰",
+    "泡沫紅茶",
+    "茶飲",
+    "飲料店",
+    "飲料",
+)
+_CAFE_KEEP_MARKERS = ("咖啡", "coffee", "café", "cafe", "espresso", "珈琲", "早午餐", "brunch")
 
 
 def _is_meetup_friendly(name: str, matched: set[str], selected: set[str]) -> bool:
-    """Drop parcel pickup lockers from 便利商店 and bento shops from 燒肉."""
+    """Drop obvious OSM mis-tags from convenience, yakiniku, and cafe rankings."""
     low = name.strip().lower()
     active = matched & selected
     if active == {"convenience"} and any(marker in low for marker in _PARCEL_LOCKER_MARKERS):
         return False
-    return not (active == {"yakiniku"} and any(marker in low for marker in _BENTO_YAKINIKU_MARKERS))
+    if active == {"yakiniku"} and any(marker in low for marker in _BENTO_YAKINIKU_MARKERS):
+        return False
+    return not (
+        active == {"cafe"}
+        and not any(keep in low for keep in _CAFE_KEEP_MARKERS)
+        and any(marker in low for marker in _CAFE_NOISE_MARKERS)
+    )
 
 
 def _ids(value: object) -> set[str]:
