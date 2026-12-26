@@ -146,6 +146,13 @@ def cache(tmp_path):
     return path, nodes, edges
 
 
+@pytest.fixture(autouse=True)
+def _reset_limiters():
+    app.state.solve_limiter.reset()
+    app.state.geocode_limiter.reset()
+    app.state.suggest_limiter.reset()
+
+
 @pytest.fixture
 def client(cache, monkeypatch):
     monkeypatch.setenv("TRN_CACHE_DIR", str(cache[0]))
@@ -878,34 +885,41 @@ def test_run_cache_keeps_only_encoded_bundles(cache):
     assert svc.roads_bundle(run_id) is svc.roads_bundle(run_id)
 
 
-def test_concurrent_solves_and_bundles_never_500(client):
+def test_concurrent_solves_and_bundles_never_500(client, monkeypatch):
+    import threading
     from concurrent.futures import ThreadPoolExecutor
 
-    early = [client.post("/api/meeting/solve", json=_request(_shifted(i))).json()["run_id"]
-             for i in range(3)]
+    monkeypatch.setattr(app.state.solve_limiter, "limit", 1000)
+    prev_slots = app.state.solve_slots
+    app.state.solve_slots = threading.BoundedSemaphore(16)
+    try:
+        early = [client.post("/api/meeting/solve", json=_request(_shifted(i))).json()["run_id"]
+                 for i in range(3)]
 
-    def call(job):
-        kind, arg = job
-        if kind == "solve":
-            return client.post("/api/meeting/solve", json=_request(_shifted(arg)))
-        return client.get(f"/api/runs/{early[arg % 3]}/{kind}")
+        def call(job):
+            kind, arg = job
+            if kind == "solve":
+                return client.post("/api/meeting/solve", json=_request(_shifted(arg)))
+            return client.get(f"/api/runs/{early[arg % 3]}/{kind}")
 
-    jobs = [("solve", i) for i in range(3, 18)]
-    jobs += [(kind, i) for i in range(15) for kind in ("roads.bin", "playback.bin")]
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        responses = list(pool.map(call, jobs))
+        jobs = [("solve", i) for i in range(3, 18)]
+        jobs += [(kind, i) for i in range(15) for kind in ("roads.bin", "playback.bin")]
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            responses = list(pool.map(call, jobs))
 
-    assert {r.status_code for r in responses} <= {200, 404}
-    for r in responses:
-        if r.status_code == 404:
-            assert r.json()["detail"].startswith("找不到 ")
-    solves = [r.json() for r, (kind, _) in zip(responses, jobs, strict=True) if kind == "solve"]
-    assert all(b["status"] == "ok" for b in solves)
-    # Bundle requests above may have just touched an early run (LRU), so evict for sure.
-    from app.service import MAX_RUNS
+        assert {r.status_code for r in responses} <= {200, 404}
+        for r in responses:
+            if r.status_code == 404:
+                assert r.json()["detail"].startswith("找不到 ")
+        solves = [r.json() for r, (kind, _) in zip(responses, jobs, strict=True) if kind == "solve"]
+        assert all(b["status"] == "ok" for b in solves)
+        # Bundle requests above may have just touched an early run (LRU), so evict for sure.
+        from app.service import MAX_RUNS
 
-    for i in range(18, 18 + MAX_RUNS):
-        assert client.post("/api/meeting/solve", json=_request(_shifted(i))).status_code == 200
+        for i in range(18, 18 + MAX_RUNS):
+            assert client.post("/api/meeting/solve", json=_request(_shifted(i))).status_code == 200
+    finally:
+        app.state.solve_slots = prev_slots
     for run in early:
         assert client.get(f"/api/runs/{run}/roads.bin").status_code == 404, "evicted"
 

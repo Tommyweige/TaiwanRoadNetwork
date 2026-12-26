@@ -35,6 +35,7 @@ $BackendFiles = @()
 if ($WithBackend) {
   $BackendFiles = @(
     @{ Local = (Join-Path $RepoRoot "backend\app\main.py"); Remote = "/srv/trn/app/backend/app/main.py" },
+    @{ Local = (Join-Path $RepoRoot "backend\app\ratelimit.py"); Remote = "/srv/trn/app/backend/app/ratelimit.py" },
     @{ Local = (Join-Path $RepoRoot "backend\app\service.py"); Remote = "/srv/trn/app/backend/app/service.py" },
     @{ Local = (Join-Path $RepoRoot "backend\app\rooms.py"); Remote = "/srv/trn/app/backend/app/rooms.py" },
     @{ Local = (Join-Path $RepoRoot "backend\app\places\rank.py"); Remote = "/srv/trn/app/backend/app/places/rank.py" },

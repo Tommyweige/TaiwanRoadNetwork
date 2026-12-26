@@ -478,6 +478,7 @@ class PlaygroundService:
         friends: list[dict],
         objective: str = "min_sum",
         categories: list[str] | None = None,
+        client_ip: str | None = None,
     ) -> dict:
         """Snap ``friends`` and either rank real shops or pick one intersection.
 
@@ -521,7 +522,9 @@ class PlaygroundService:
                 unreachable = exc.friend_ids
                 continue
             if categories:
-                shops = self._fair_shops(region, overlay, meeting, friends, categories, objective)
+                shops = self._fair_shops(
+                    region, overlay, meeting, friends, categories, objective, client_ip=client_ip
+                )
                 if not shops:
                     return {"status": "no_shop", "message": NO_SHOP_MESSAGE}
                 return self._store_run(key, friends, region, overlay, index, meeting, shops=shops)
@@ -775,12 +778,16 @@ class PlaygroundService:
         dists: dict[str, dict[int, float]],
         categories: list[str],
         objective: str,
+        *,
+        client_ip: str | None = None,
     ) -> list[dict] | None:
         """Query live OPERATIONAL places via Google Text Search (New) Pro and rank on OSM."""
         if self.google_search is None:
             return None
         mlon, mlat = self.graph.node_lonlat(meeting.meeting_node)
-        hits = self.google_search.search(categories, mlon, mlat, radius_m=3000.0)
+        hits = self.google_search.search(
+            categories, mlon, mlat, radius_m=3000.0, client_ip=client_ip
+        )
         if not hits:
             return None
         lons = [h.lon for h in hits]
@@ -850,10 +857,13 @@ class PlaygroundService:
         return rows[:TOP_SHOPS]
 
     def _fair_shops(self, region, overlay, meeting: MeetingResult, friends: list[dict],
-                    categories: list[str], objective: str) -> list[dict]:
+                    categories: list[str], objective: str,
+                    client_ip: str | None = None) -> list[dict]:
         """Top shops inside this region, with a road path for every friend."""
         dists = {f["friend_id"]: meeting.results[f["friend_id"]].dist for f in friends}
-        ranked = self._live_google_shops(region, meeting, friends, dists, categories, objective)
+        ranked = self._live_google_shops(
+            region, meeting, friends, dists, categories, objective, client_ip=client_ip
+        )
         if ranked is None:
             places = self.places
             lo_lon, lo_lat, hi_lon, hi_lat = (float(v) for v in region.bbox)

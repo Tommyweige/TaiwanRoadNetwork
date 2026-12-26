@@ -38,6 +38,7 @@ from fastapi import FastAPI, WebSocket
 from starlette.websockets import WebSocketDisconnect
 
 from app.coverage import MAX_LAT, MAX_LNG, MIN_LAT, MIN_LNG, contains
+from app.ratelimit import SlidingWindowLimiter, client_ip
 
 # Same palette as frontend/src/components/friends.ts. Slot 0 is 朋友A.
 FRIEND_COLORS: tuple[str, ...] = (
@@ -64,6 +65,18 @@ FRIEND_COLORS: tuple[str, ...] = (
 )
 LETTERS = "ABCDEFGHIJKLMNOPQRST"
 MAX_FRIENDS = 20
+MAX_ROOMS = 500
+MAX_CONNECTIONS_PER_IP = 10
+MAX_ROOM_CREATES_PER_IP = 5
+ROOM_CREATE_WINDOW_S = 600.0
+MAX_WS_MSGS_PER_S = 15
+MAX_BAD_PASSWORD_TRIES = 5
+BAD_PASSWORD_WINDOW_S = 60.0
+MSG_ROOMS_FULL = "目前房間已滿，請稍後再試"
+MSG_CREATE_LIMIT = "開房太頻繁，請稍後再試"
+MSG_TOO_MANY_CONNS = "連線數已達上限，請先關閉其他分頁"
+MSG_PASSWORD_LIMIT = "密碼嘗試次數過多，請稍後再試"
+MSG_RATE_LIMIT = "操作太頻繁，請稍候再試"
 NAME_MAX = 20
 PASSWORD_MAX = 64
 MAX_MESSAGE_CHARS = 4096
@@ -247,13 +260,19 @@ class RoomHub:
         now: Callable[[], float] = time.monotonic,
         ttl_s: float = ROOM_TTL_S,
         grace_s: float = RESUME_GRACE_S,
+        max_rooms: int = MAX_ROOMS,
     ) -> None:
         self.rooms: dict[str, Room] = {}
         self.socket_room: dict[int, str] = {}
         self.now = now
         self.ttl_s = ttl_s
         self.grace_s = grace_s
+        self.max_rooms = max_rooms
         self._closing: set[int] = set()
+        self._ws_ip: dict[int, str] = {}
+        self._ip_conns: dict[str, int] = {}
+        self._create_limiter = SlidingWindowLimiter(MAX_ROOM_CREATES_PER_IP, ROOM_CREATE_WINDOW_S, clock=now)
+        self._bad_pw_limiter = SlidingWindowLimiter(MAX_BAD_PASSWORD_TRIES, BAD_PASSWORD_WINDOW_S, clock=now)
 
     def sweep(self) -> None:
         expired = [code for code, room in self.rooms.items() if self.now() - room.touched > self.ttl_s]
@@ -430,6 +449,15 @@ class RoomHub:
             return
         self.sweep()
         await self.reap()
+        if len(self.rooms) >= self.max_rooms:
+            await self._send(ws, {"op": "error", "message": MSG_ROOMS_FULL})
+            return
+        ip = self._ws_ip.get(id(ws))
+        if ip is not None:
+            allowed, _retry = self._create_limiter.allow(ip)
+            if not allowed:
+                await self._send(ws, {"op": "error", "message": MSG_CREATE_LIMIT})
+                return
         password = clean_password(msg.get("password", ""))
         if password is None:
             await self._send(ws, {"op": "error", "message": MSG_PASSWORD_LONG})
@@ -469,7 +497,10 @@ class RoomHub:
             await self._send(ws, {"op": "error", "message": MSG_PASSWORD_LONG})
             return
         if not password_matches(room.password, password):
-            await self._send(ws, {"op": "error", "message": MSG_PASSWORD})
+            ip = self._ws_ip.get(id(ws), "unknown")
+            allowed, _retry = self._bad_pw_limiter.allow(f"{ip}:{code}")
+            err = MSG_PASSWORD if allowed else MSG_PASSWORD_LIMIT
+            await self._send(ws, {"op": "error", "message": err})
             return
         point = clean_point(msg)
         member = self._resumable(room, msg.get("resume"))
@@ -705,13 +736,26 @@ def health() -> dict[str, bool]:
 
 @app.websocket("/rooms/ws")
 async def rooms_ws(websocket: WebSocket) -> None:
-    await websocket.accept()
     hub: RoomHub = websocket.app.state.hub
+    ip = client_ip(websocket.headers, websocket.client.host if websocket.client else None)
+    if hub._ip_conns.get(ip, 0) >= MAX_CONNECTIONS_PER_IP:
+        await websocket.accept()
+        await websocket.send_json({"op": "error", "message": MSG_TOO_MANY_CONNS})
+        await websocket.close(code=1008)
+        return
+    await websocket.accept()
+    hub._ip_conns[ip] = hub._ip_conns.get(ip, 0) + 1
+    hub._ws_ip[id(websocket)] = ip
+    msg_limiter = SlidingWindowLimiter(MAX_WS_MSGS_PER_S, 1.0)
     try:
         while True:
             raw = await websocket.receive_text()
             if len(raw) > MAX_MESSAGE_CHARS:
                 await websocket.send_json({"op": "error", "message": MSG_TOO_BIG})
+                continue
+            allowed, _retry = msg_limiter.allow("ws")
+            if not allowed:
+                await websocket.send_json({"op": "error", "message": MSG_RATE_LIMIT})
                 continue
             try:
                 msg = json.loads(raw)
@@ -723,3 +767,9 @@ async def rooms_ws(websocket: WebSocket) -> None:
         pass
     finally:
         await hub.disconnect(websocket)
+        hub._ws_ip.pop(id(websocket), None)
+        remaining = hub._ip_conns.get(ip, 1) - 1
+        if remaining <= 0:
+            hub._ip_conns.pop(ip, None)
+        else:
+            hub._ip_conns[ip] = remaining

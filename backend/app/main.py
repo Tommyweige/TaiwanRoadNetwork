@@ -8,6 +8,7 @@ cache the app still starts; graph endpoints then answer 503.
 from __future__ import annotations
 
 import os
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
@@ -23,6 +24,7 @@ from app.geocode import Geocoder, GeocodeUnavailable
 from app.places.categories import SHOP_CATEGORY_IDS, ordered_categories
 from app.places.google_place_id import GooglePlaceIdResolver
 from app.places.google_text_search import GoogleProTextSearch
+from app.ratelimit import SlidingWindowLimiter, client_ip
 from app.service import (
     DATA_SOURCE,
     DESTINATION_ID,
@@ -53,6 +55,9 @@ async def lifespan(app: FastAPI):
     google_search = GoogleProTextSearch(quota_db_path=place_cache)
     app.state.google_places = GooglePlaceIdResolver(cache_path=place_cache)
     app.state.google_search = google_search
+    app.state.solve_limiter.reset()
+    app.state.geocode_limiter.reset()
+    app.state.suggest_limiter.reset()
     if app.state.service is not None:
         app.state.service.google_search = google_search
     yield
@@ -78,6 +83,20 @@ app.add_middleware(
 # One process-wide geocoder so its throttle and cache are shared; tests replace it.
 app.state.geocoder = Geocoder()
 app.state.google_places = GooglePlaceIdResolver()
+app.state.solve_limiter = SlidingWindowLimiter(limit=8, window_s=60.0)
+app.state.geocode_limiter = SlidingWindowLimiter(limit=10, window_s=60.0)
+app.state.suggest_limiter = SlidingWindowLimiter(limit=60, window_s=60.0)
+app.state.solve_slots = threading.BoundedSemaphore(3)
+
+
+def _check_rate(limiter: SlidingWindowLimiter, ip: str, detail: str) -> None:
+    allowed, retry_after = limiter.allow(ip)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=detail,
+            headers={"Retry-After": str(retry_after)},
+        )
 
 
 # --- models -----------------------------------------------------------------------
@@ -409,6 +428,8 @@ async def geocode(
     query = q.strip()
     if not query:
         raise HTTPException(status_code=422, detail=GEOCODE_EMPTY_QUERY)
+    ip = client_ip(request.headers, request.client.host if request.client else None)
+    _check_rate(request.app.state.geocode_limiter, ip, "搜尋太頻繁，請稍候再試")
     box = _parse_viewbox(viewbox)
     service = getattr(request.app.state, "service", None)
     local: list[dict] = []
@@ -480,6 +501,8 @@ def places_suggest(
     viewbox: str | None = None,
 ) -> PlaceSuggestResponse:
     center_lon, center_lat = _parse_center(center)
+    ip = client_ip(request.headers, request.client.host if request.client else None)
+    _check_rate(request.app.state.suggest_limiter, ip, "搜尋太頻繁，請稍候再試")
     box = _parse_viewbox(viewbox)
     service = getattr(request.app.state, "service", None)
     if service is None:
@@ -490,11 +513,19 @@ def places_suggest(
 
 
 @app.post("/api/meeting/solve", response_model=SolveResponse)
-def meeting_solve(body: SolveRequest, service: Service):
-    friends = [f.model_dump() for f in body.friends]
-    if body.destination is not None:
-        return service.solve_fixed(friends, body.destination.model_dump())
-    return service.solve(friends, body.objective, body.categories)
+def meeting_solve(body: SolveRequest, request: Request, service: Service):
+    ip = client_ip(request.headers, request.client.host if request.client else None)
+    _check_rate(request.app.state.solve_limiter, ip, "操作太頻繁，請稍候幾秒再試")
+    slots: threading.BoundedSemaphore = request.app.state.solve_slots
+    if not slots.acquire(timeout=0.2):
+        raise HTTPException(status_code=429, detail="目前使用人數較多，請稍候幾秒再試")
+    try:
+        friends = [f.model_dump() for f in body.friends]
+        if body.destination is not None:
+            return service.solve_fixed(friends, body.destination.model_dump())
+        return service.solve(friends, body.objective, body.categories, client_ip=ip)
+    finally:
+        slots.release()
 
 
 @app.post("/api/algorithm/dijkstra", response_model=RouteResponse)

@@ -221,19 +221,33 @@ def rank_shops(
     friend_ids = list(dists)
     maps = [dists[fid] for fid in friend_ids]
     rows: list[dict] = []
-    for rec in places.itertuples(index=False):
-        place_id = str(rec.place_id)
+    cat_ids_col = (
+        places["category_ids"].tolist()
+        if "category_ids" in places.columns
+        else [""] * len(places)
+    )
+    node_col = places["node_id"].tolist() if "node_id" in places.columns else [-1] * len(places)
+    place_id_col = places["place_id"].tolist()
+    name_col = places["name"].tolist()
+    lon_col = places["lon"].tolist()
+    lat_col = places["lat"].tolist()
+    selected_is_single = len(selected) == 1
+    single_label = display_label(selected, selected) if selected_is_single else ""
+    for place_id_raw, name_raw, cat_raw, lon_raw, lat_raw, node_raw in zip(
+        place_id_col, name_col, cat_ids_col, lon_col, lat_col, node_col, strict=True
+    ):
+        place_id = str(place_id_raw)
         if place_id in _CLOSED_PLACE_IDS:
             continue
-        matched = _ids(getattr(rec, "category_ids", ""))
+        matched = _ids(cat_raw)
         if not matched & selected:
             continue
-        name = str(rec.name)
+        name = str(name_raw)
         if not _is_helpful_name(name):
             continue
         if not _is_meetup_friendly(name, matched, selected):
             continue
-        node = int(getattr(rec, "node_id", -1))
+        node = int(node_raw)
         if node < 0:
             continue
         legs: list[float] = []
@@ -246,18 +260,18 @@ def rank_shops(
             legs.append(float(metres))
         if not reachable:
             continue
-        label = display_label(matched, selected)
+        label = single_label if selected_is_single else display_label(matched, selected)
         if not label:
             continue
         total = sum(legs)
         worst = max(legs)
         rows.append(
             {
-                "place_id": str(rec.place_id),
+                "place_id": place_id,
                 "name": name,
                 "category": label,
-                "lon": float(rec.lon),
-                "lat": float(rec.lat),
+                "lon": float(lon_raw),
+                "lat": float(lat_raw),
                 "node_id": node,
                 "total_distance_m": total,
                 "max_distance_m": worst,
@@ -273,17 +287,23 @@ def rank_shops(
 
     rows.sort(key=_sort_key)
 
+    # Hash by shop name for O(1) dedup instead of O(N^2) scanning over 10k+ restaurants.
     deduped: list[dict] = []
+    seen_by_name: dict[str, list[dict]] = {}
     for row in rows:
-        duplicate = False
-        for other in deduped:
-            if other["name"] != row["name"]:
-                continue
-            if _metres(other["lon"], other["lat"], row["lon"], row["lat"]) <= SAME_SHOP_M:
-                duplicate = True
-                break
-        if not duplicate:
-            deduped.append(row)
+        bucket = seen_by_name.get(row["name"])
+        if bucket is not None and any(
+            _metres(other["lon"], other["lat"], row["lon"], row["lat"]) <= SAME_SHOP_M
+            for other in bucket
+        ):
+            continue
+        deduped.append(row)
+        if bucket is None:
+            seen_by_name[row["name"]] = [row]
+        else:
+            bucket.append(row)
+        if selected_is_single and len(deduped) >= limit:
+            break
 
     if len(selected) > 1 and len(deduped) > limit:
         quota = max(2, min(10, limit // len(selected)))

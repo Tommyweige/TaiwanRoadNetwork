@@ -28,6 +28,7 @@ import httpx
 
 from app.places.categories import SHOP_CATEGORIES
 from app.places.rank import _is_meetup_friendly
+from app.ratelimit import SlidingWindowLimiter
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +43,7 @@ GOOGLE_PLACES_TEXT_SEARCH_URL = "https://places.googleapis.com/v1/places:searchT
 # while strictly locking monthly Pro usage at 4,500/month (below the 5,000 free tier).
 DEFAULT_DAILY_CAP = 950
 DEFAULT_MONTHLY_CAP = 4500
+DEFAULT_PER_IP_HOURLY_CAP = 15
 MAX_RESULT_COUNT = 20
 MAX_PRO_CALLS_PER_SOLVE = 3
 REQUEST_TIMEOUT_SECONDS = 3.5
@@ -101,6 +103,7 @@ class GoogleProTextSearch:
         quota_db_path: str | Path | None = None,
         daily_cap: int | None = None,
         monthly_cap: int | None = None,
+        per_ip_hourly_cap: int | None = None,
         enabled: bool | None = None,
         client: httpx.Client | None = None,
     ) -> None:
@@ -110,6 +113,14 @@ class GoogleProTextSearch:
         self._explicit_enabled = enabled
         self._quota_db_path = Path(quota_db_path) if quota_db_path is not None else None
         self._client = client
+        self._owned_client: httpx.Client | None = None
+        self._client_lock = threading.Lock()
+        ip_cap = (
+            per_ip_hourly_cap
+            if per_ip_hourly_cap is not None
+            else _env_int("GOOGLE_PRO_PER_IP_HOURLY_CAP", DEFAULT_PER_IP_HOURLY_CAP)
+        )
+        self._ip_limiter = SlidingWindowLimiter(ip_cap, 3600.0) if ip_cap > 0 else None
         self._lock = threading.Lock()
         self._conn: sqlite3.Connection | None = None
         self._mem_counts: dict[str, int] = {}
@@ -233,22 +244,25 @@ class GoogleProTextSearch:
             "monthly_cap": self.monthly_cap,
         }
 
+    def _http_client(self) -> httpx.Client:
+        if self._client is not None:
+            return self._client
+        with self._client_lock:
+            if self._owned_client is None:
+                self._owned_client = httpx.Client(
+                    timeout=REQUEST_TIMEOUT_SECONDS,
+                    limits=httpx.Limits(max_connections=8, max_keepalive_connections=4),
+                )
+            return self._owned_client
+
     def _post(self, headers: dict[str, str], payload: dict) -> dict | None:
         try:
-            if self._client is not None:
-                resp = self._client.post(
-                    GOOGLE_PLACES_TEXT_SEARCH_URL,
-                    headers=headers,
-                    json=payload,
-                    timeout=REQUEST_TIMEOUT_SECONDS,
-                )
-            else:
-                with httpx.Client(timeout=REQUEST_TIMEOUT_SECONDS) as client:
-                    resp = client.post(
-                        GOOGLE_PLACES_TEXT_SEARCH_URL,
-                        headers=headers,
-                        json=payload,
-                    )
+            resp = self._http_client().post(
+                GOOGLE_PLACES_TEXT_SEARCH_URL,
+                headers=headers,
+                json=payload,
+                timeout=REQUEST_TIMEOUT_SECONDS,
+            )
             if resp.status_code != 200:
                 logger.warning("Google Text Search Pro returned HTTP %s", resp.status_code)
                 return None
@@ -265,6 +279,7 @@ class GoogleProTextSearch:
         center_lat: float,
         *,
         radius_m: float = 3000.0,
+        client_ip: str | None = None,
     ) -> list[LiveGooglePlace] | None:
         """Query live OPERATIONAL places near ``(center_lon, center_lat)``.
 
@@ -277,6 +292,12 @@ class GoogleProTextSearch:
         if not chosen or len(chosen) > MAX_PRO_CALLS_PER_SOLVE:
             return None
         chosen.sort(key=lambda cid: _CATEGORY_ORDER.get(cid, 999))
+
+        if client_ip and self._ip_limiter is not None:
+            allowed, _retry = self._ip_limiter.allow(client_ip)
+            if not allowed:
+                logger.info("Google Text Search Pro per-IP cap hit; falling back to local cache.")
+                return None
 
         if not self._reserve_calls(len(chosen), time.time()):
             logger.info("Google Text Search Pro quota reached; falling back to local cache.")
@@ -353,6 +374,10 @@ class GoogleProTextSearch:
         return list(by_id.values())
 
     def close(self) -> None:
+        with self._client_lock:
+            if self._owned_client is not None:
+                self._owned_client.close()
+                self._owned_client = None
         with self._lock:
             if self._conn is not None:
                 self._conn.close()
