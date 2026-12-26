@@ -6,6 +6,7 @@
 在台灣真實道路網上放上每位朋友的位置，一鍵找出大家最公平的聚餐集合點與附近真實店家，也能即時觀看最短路徑演算法的搜尋過程。
 
 - **線上試用**：<https://meet.tommypan.com/>
+- **問題回報**：<https://forms.gle/UAqCehRz3uKode969>
 - **作者網站**：<https://tommypan.com/>
 
 ---
@@ -26,16 +27,17 @@
 
 - **全台灣真實路網**：一次預處理約 80 萬個路口、近 200 萬條道路，搭配 Numba 加速與 Web Worker 渲染，計算與介面互動都保持流暢。
 - **兩種集合模式**：
-  - **找集合點**（2–10 人）：支援 **`公平`**（縮短開最遠那位的距離）與 **`省時`**（所有人的總距離最短），3 人以上提供即時跨策略雙指標（分鐘＋公里）對比。
-  - **到指定地點**（1–10 人）：直接計算每位朋友到同一目的地的路線，並支援一鍵帶入「找集合點」裡已加的朋友。
+  - **找集合點**（2–20 人）：支援 **`公平`**（縮短開最遠那位的距離）與 **`省時`**（所有人的總距離最短），3 人以上提供即時跨策略雙指標（分鐘＋公里）對比；超過 10 人自動切換柔和聚光燈檢視。
+  - **到指定地點**（1–20 人）：直接計算每位朋友到同一目的地的路線，並支援一鍵帶入「找集合點」裡已加的朋友。
 - **附近店家推薦與草稿多選**：
-  - 支援 **火鍋、燒肉、咖啡廳、便利商店、餐廳** 多選草稿（勾完按確認才一次搜尋，避免每點一個就重算）。
-  - 自動過濾不適合聚餐的 OSM 雜訊（手搖飲連鎖、蝦皮店到店／包裹櫃、烤肉飯／便當）。
+  - 支援 **火鍋、燒肉、咖啡廳、便利商店、餐廳** 多選草稿（勾完按確認才一次搜尋，避免每點一個就重算），一次最多顯示 30 間並支援分類分頁與「顯示更多」。
+  - 自動過濾不適合聚餐的雜訊（手搖飲連鎖、蝦皮店到店／包裹櫃、烤肉飯／便當、台灣菸酒、誤標小吃／早餐／冰店）。
   - 支援一鍵複製店家清單貼到 LINE 群組。
-- **精準 Google 地圖連結（\$0 免費方案）**：
-  - 可選填 `GOOGLE_PLACES_API_KEY`，透過 Google Places API (New) 的 **IDs Only** 免費 SKU（強制鎖死 `X-Goog-FieldMask: places.id`，並於單元測試中防護）懶解析與 SQLite 永久快取，直接開啟該分店完整商家卡片。
-  - 未設定 Key 或查詢失敗時，自動無縫回退到精確經緯度座標紅針，避免連鎖店搜出一整區重複分店。
-- **多人共享地圖房間**：可另開輕量 `rooms.py` 服務同步朋友位置（不寫入檔案、不經第三方雲端），支援 4 位數房號、選填密碼與斷線自動重連。
+- **即時 Google 地圖店家搜尋 ＋ 免費額度雙重硬上限（\$0 方案）**：
+  - 可選填 `GOOGLE_PLACES_API_KEY`，計算出折衷集合點後呼叫 1 次 **Google Places API (New) `Text Search Pro`**（只取 `places.id, displayName, location, businessStatus, formattedAddress`，排除 `CLOSED_PERMANENTLY` / `CLOSED_TEMPORARILY`），再接回本地 OSM 路網計算每位朋友的真實車程公平排序。
+  - 內建 SQLite 匿名配額硬上限（預設每日 `950` / 每月 `4,500` / 單 IP 每小時 `15` 次，守住每月 5,000 次免費額度），不囤積 Google Pro 內容；超過額度或未設定 Key 時，自動無縫退回本地 O(1) 去重優化後的 OSM 資料表。
+  - 單店 `place_id` 解析則走 **IDs Only** 免費 SKU（`X-Goog-FieldMask: places.id`，無限免費）。
+- **多人共享地圖房間與防刷限流**：可另開輕量 `rooms.py` 服務同步最多 20 人位置（支援 4 位數房號、40 個迷因預設名、撞名自動補序號、12 小時自動過期、斷線重連）；API 與房間內建滑窗限流、總房間數上限與計算並發保護。
 - **演算法視覺化**：按需載入搜尋動畫（每位朋友各自顏色同步擴散），支援暫停、單步前進／後退、進度拖曳、重播與跳到結果。
 - **克制、清爽的介面**：支援淺色／深色／自動主題（全站 UI 與底圖同步切換）、捷運與站名圖層，針對電腦與手機（含 360px/375px 小螢幕）分別最佳化。
 
@@ -99,8 +101,11 @@ backend\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --por
 | 變數 | 說明 | 預設值 |
 | --- | --- | --- |
 | `TRN_CACHE_DIR` | 預處理路網快取目錄 | `backend/data/cache` |
-| `GOOGLE_PLACES_API_KEY` | 選填；啟用免費 `IDs Only` Google Place ID 解析 | 未設定（回退精確座標） |
-| `TRN_GOOGLE_PLACE_CACHE` | `place_id` SQLite 快取路徑 | `<TRN_CACHE_DIR>/google_place_ids.sqlite` |
+| `GOOGLE_PLACES_API_KEY` | 選填；啟用免費 `IDs Only` 與 `Text Search Pro` 即時搜店 | 未設定（退回本地 OSM） |
+| `GOOGLE_PRO_SEARCH_ENABLED` | 選填；設為 `0` 可關閉即時 Google Pro 搜店 | `1`（有 Key 時啟用） |
+| `GOOGLE_PRO_DAILY_CAP` / `GOOGLE_PRO_MONTHLY_CAP` | 選填；Google Pro 搜店每日／每月硬上限 | `950` / `4500` |
+| `GOOGLE_PRO_PER_IP_HOURLY_CAP` | 選填；單 IP 每小時 Google Pro 搜店上限 | `15` |
+| `TRN_GOOGLE_PLACE_CACHE` | `place_id` 與匿名額度計數 SQLite 路徑 | `<TRN_CACHE_DIR>/google_place_ids.sqlite` |
 
 ### 6. 啟動房間服務（埠 8001，要多人一起看地圖才需要）
 
