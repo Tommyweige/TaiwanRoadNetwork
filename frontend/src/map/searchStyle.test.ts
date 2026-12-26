@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { featherVertexColors, friendOffsets, regionEdgeFade } from "./searchStyle";
+import { featherVertexColors, friendOffsets, regionEdgeFade, routeCoreOffsets } from "./searchStyle";
 
 const BOX = [0, 0, 10, 10] as const;
 
@@ -36,5 +36,18 @@ describe("friendOffsets", () => {
     expect(friendOffsets(2)).toEqual([-0.5, 0.5]);
     expect(friendOffsets(3)).toEqual([-1, 0, 1]);
     expect(friendOffsets(0)).toEqual([]);
+  });
+});
+
+describe("routeCoreOffsets", () => {
+  it("keeps 1–2 friends centered/spread and clamps 10 friends within ±1 core width", () => {
+    expect(routeCoreOffsets(0)).toEqual([]);
+    expect(routeCoreOffsets(1)).toEqual([0]);
+    expect(routeCoreOffsets(2)).toEqual([-0.5, 0.5]);
+    const ten = routeCoreOffsets(10);
+    expect(ten).toHaveLength(10);
+    expect(ten[0]).toBeCloseTo(-1, 6);
+    expect(ten[9]).toBeCloseTo(1, 6);
+    for (const v of ten) expect(Math.abs(v)).toBeLessThanOrEqual(1);
   });
 });

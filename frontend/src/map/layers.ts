@@ -6,7 +6,7 @@ import type { FriendResult, SolveOk } from "../types/api";
 import { frontierFilterRange, treeFilterRange } from "./binary";
 import { labelBox, placeLabels, type LabelCandidate, type LabelSpec } from "./labelPlacement";
 import { meetingTitle, routeLabels, trimPath, type LonLat, type RouteLabel } from "./routeGeometry";
-import { friendOffsets } from "./searchStyle";
+import { routeCoreOffsets } from "./searchStyle";
 
 import type { PreparedRun } from "./prepare";
 import type { SlicedRun } from "./timeSlice";
@@ -154,7 +154,7 @@ export function buildLayers({
   ];
 
   // All trees under all frontiers, so no friend's search buries another's frontier.
-  const treeOffsets = friendOffsets(run.friends.length);
+  const treeOffsets = routeCoreOffsets(run.friends.length);
   const currentTreeOpacity = treeOpacity(finished, exploreFade, scheme, hideSettledTrees);
   if (sliced) {
     const limit = sliced.activeChunks;
@@ -309,7 +309,7 @@ function drawnRoutesFor(
     }
     const existing = byScheme[scheme];
     if (existing) return existing;
-    const offsets = friendOffsets(result.friends.length);
+    const offsets = routeCoreOffsets(result.friends.length);
     const built: DrawnRoute[] = result.friends.map((f: FriendResult, index) => ({
       friendId: f.friend_id,
       color: schemeRouteColor(f.color, scheme),
@@ -328,7 +328,7 @@ function drawnRoutesFor(
     }
     const existing = byKey.get(key);
     if (existing) return existing;
-    const offsets = friendOffsets(result.friends.length);
+    const offsets = routeCoreOffsets(result.friends.length);
     const built: DrawnRoute[] = result.friends.map((f: FriendResult, index) => ({
       friendId: f.friend_id,
       color: schemeRouteColor(f.color, scheme),
@@ -338,7 +338,7 @@ function drawnRoutesFor(
     byKey.set(key, built);
     return built;
   }
-  const offsets = friendOffsets(result.friends.length);
+  const offsets = routeCoreOffsets(result.friends.length);
   return result.friends.map((f: FriendResult, index) => {
     const trimmed = trimPath(f.path, reveal);
     return {
@@ -413,26 +413,31 @@ function routeLayers(
       }
     : { extensions: [pathOffset] };
   // Contrasting 9 px casing under a solid 4.5 px core so routes stay legible on both light and dark basemaps.
+  // PathStyleExtension scales `getOffset` by `getWidth`, so the casing scales its offset by 4.5/9 = 0.5
+  // to stay concentric behind its own core line instead of drifting off as a detached shadow.
+  const ROUTE_CASING_WIDTH = 9;
+  const ROUTE_CORE_WIDTH = 4.5;
+  const casingOffsetScale = ROUTE_CORE_WIDTH / ROUTE_CASING_WIDTH;
   return [
     new PathLayer<DrawnRoute>({
       id: "route-casing",
       data: drawn,
       getPath: (d) => d.path,
       getColor: tokens.routeCasing,
-      getWidth: 9,
+      getWidth: ROUTE_CASING_WIDTH,
       widthUnits: "pixels",
       capRounded: true,
       jointRounded: true,
       updateTriggers: { getPath: reveal >= 1 ? result : reveal, getColor: scheme },
       ...shared,
-      ...({ getOffset: (d: DrawnRoute) => d.offset } as object),
+      ...({ getOffset: (d: DrawnRoute) => d.offset * casingOffsetScale } as object),
     }),
     new PathLayer<DrawnRoute>({
       id: "route-core",
       data: drawn,
       getPath: (d) => d.path,
       getColor: (d) => [...d.color, 255],
-      getWidth: 4.5,
+      getWidth: ROUTE_CORE_WIDTH,
       widthUnits: "pixels",
       capRounded: true,
       jointRounded: true,

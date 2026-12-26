@@ -320,8 +320,40 @@ describe("overlapping searches", () => {
     }
   });
 
-  it("shifts the route cores the same way", () => {
-    expect(mapData<number>(layers(true, 1), "route-core", "getOffset")).toEqual([-0.5, 0.5]);
+  it("shifts the route cores the same way and keeps casing concentric with core", () => {
+    const all = layers(true, 1);
+    const coreOffsets = mapData<number>(all, "route-core", "getOffset");
+    const casingOffsets = mapData<number>(all, "route-casing", "getOffset");
+    expect(coreOffsets).toEqual([-0.5, 0.5]);
+    const coreWidth = props(all, "route-core").getWidth as number;
+    const casingWidth = props(all, "route-casing").getWidth as number;
+    casingOffsets.forEach((off, i) => {
+      expect(off * casingWidth).toBeCloseTo((coreOffsets[i] ?? 0) * coreWidth, 6);
+    });
+  });
+
+  it("bounds sideways route offsets even for 10 overlapping friends", () => {
+    const tenResult: SolveOk = {
+      ...result,
+      friends: Array.from({ length: 10 }, (_, i) => ({
+        ...result.friends[0]!,
+        friend_id: `f${i}`,
+        name: `朋友${i}`,
+        path: [
+          [121.5 + i * 0.001, 25.04],
+          [121.55, 25.04],
+        ],
+      })),
+    };
+    const all = buildLayers({ run, result: tenResult, stepOf: () => 1, finished: true, reveal: 1 });
+    const coreOffsets = mapData<number>(all, "route-core", "getOffset");
+    const casingOffsets = mapData<number>(all, "route-casing", "getOffset");
+    const coreWidth = props(all, "route-core").getWidth as number;
+    const casingWidth = props(all, "route-casing").getWidth as number;
+    for (let i = 0; i < 10; i++) {
+      expect(Math.abs((coreOffsets[i] ?? 0) * coreWidth)).toBeLessThanOrEqual(coreWidth + 1e-6);
+      expect((casingOffsets[i] ?? 0) * casingWidth).toBeCloseTo((coreOffsets[i] ?? 0) * coreWidth, 6);
+    }
   });
 
   it("hides the analysis roads once the routes are fully drawn", () => {

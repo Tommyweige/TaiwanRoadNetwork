@@ -93,3 +93,19 @@ export function friendOffsets(count: number): number[] {
   const mid = (count - 1) / 2;
   return Array.from({ length: count }, (_, index) => index - mid);
 }
+
+/** Max sideways shift (in core path-widths) so even 10 overlapping routes stay on the real road. */
+export const MAX_ROUTE_OFFSET_UNITS = 1.0;
+
+/**
+ * Bounded sideways shift (in core path-widths) for overlapping routes and trees.
+ * Keeps 1 friend centered, 2 friends at ±0.5, and clamps 3–10 friends within ±1.0
+ * so lines never drift off the street or blow up miter joins at sharp turns.
+ */
+export function routeCoreOffsets(count: number): number[] {
+  if (count <= 0) return [];
+  if (count === 1) return [0];
+  const mid = (count - 1) / 2;
+  const step = Math.min(1, MAX_ROUTE_OFFSET_UNITS / mid);
+  return Array.from({ length: count }, (_, index) => (index - mid) * step);
+}

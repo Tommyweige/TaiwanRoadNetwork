@@ -322,12 +322,31 @@ function unplacedNote(model: ChromeModel): string | null {
 }
 
 function useScrollTopOnAlert(model: ChromeModel, root: React.RefObject<HTMLDivElement>) {
-  const alertKey = [model.error, model.animationError, model.room.roomExpired ? "expired" : null, model.room.error, model.summaryLine].join("|");
+  const prevFriends = useRef(model.friends.length);
+  const prevStale = useRef(model.stale);
+  const alertKey = [
+    model.error,
+    model.notice,
+    model.animationError,
+    model.room.roomExpired ? "expired" : null,
+    model.room.error,
+    model.summaryLine,
+  ].join("|");
   useEffect(() => {
     if (alertKey.replace(/\|/g, "") === "") return;
     const scroller = root.current?.closest(".chrome-scroll");
     if (scroller instanceof HTMLElement) scroller.scrollTop = 0;
   }, [alertKey, root]);
+  useEffect(() => {
+    const addedFriend = model.friends.length > prevFriends.current;
+    const becameStale = model.stale && !prevStale.current;
+    prevFriends.current = model.friends.length;
+    prevStale.current = model.stale;
+    if (!addedFriend && !becameStale) return;
+    if (model.view !== "result" && !model.stale) return;
+    const scroller = root.current?.closest(".chrome-scroll");
+    if (scroller instanceof HTMLElement) scroller.scrollTop = 0;
+  }, [model.friends.length, model.stale, model.view, root]);
 }
 
 function RoomLeadAlerts({ model }: { model: ChromeModel }) {
@@ -382,6 +401,11 @@ export function PhoneTopNotices({ model }: { model: ChromeModel }) {
       {model.error && (
         <p className="error" role="alert">
           {model.error}
+        </p>
+      )}
+      {model.notice && (
+        <p className="warn" role="alert">
+          {model.notice}
         </p>
       )}
       <SolveWait model={model} />
@@ -580,6 +604,11 @@ function DesktopEditLead({ model }: { model: ChromeModel }) {
   return (
     <div className="sheet-lead" ref={root}>
       <RoomLeadAlerts model={model} />
+      {model.notice && (
+        <p className="warn" role="alert">
+          {model.notice}
+        </p>
+      )}
       {step && (
         <div className="edit-hero-empty">
           <p className="sheet-lead__text">
@@ -671,7 +700,6 @@ export function EditView({ model, phone = false }: { model: ChromeModel; phone?:
                 帶入找集合點的朋友（{model.meetingFriendCount}）
               </button>
             )}
-            {model.notice && <p className="warn">{model.notice}</p>}
           </section>
           {!phone && model.summaryLine && <PlacementWarning model={model} text={model.summaryLine} />}
           {!phone && (
@@ -721,7 +749,6 @@ export function EditView({ model, phone = false }: { model: ChromeModel; phone?:
               ownFriendId={model.room.selfId}
               emptyHint={phone ? "" : "點地圖或上方搜尋新增第一位朋友"}
             />
-            {model.notice && <p className="warn">{model.notice}</p>}
           </section>
           {!phone && model.summaryLine && <PlacementWarning model={model} text={model.summaryLine} />}
           <SolveControls
@@ -912,6 +939,11 @@ export function ResultView({ model, phone = false }: { model: ChromeModel; phone
           {model.error && (
             <p className="error" role="alert">
               {model.error}
+            </p>
+          )}
+          {model.notice && (
+            <p className="warn" role="alert">
+              {model.notice}
             </p>
           )}
           <SolveWait model={model} />
