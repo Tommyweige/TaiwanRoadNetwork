@@ -281,20 +281,24 @@ export class FriendMarkers {
         this.lastMultiTouchEndMs = performance.now();
       }
       if (this.activeTouches === 0) {
-        // Also revert any aborted drag whose dragend was swallowed when draggable turned false.
-        for (const id of this.abortedDrags) {
-          const home = this.dragHomes.get(id);
-          const marker = this.markers.get(id);
-          if (home && marker) {
-            marker.setLngLat(home);
-            marker.getElement().classList.remove("friend-marker--dragging");
-            this.onMove(id, home[0], home[1]);
+        // Defer clearing abortedDrags until after MapLibre's bubble-phase touchend/dragend fires!
+        const abortedSnapshot = [...this.abortedDrags];
+        window.setTimeout(() => {
+          if (this.activeTouches > 0) return;
+          for (const id of abortedSnapshot) {
+            const home = this.dragHomes.get(id);
+            const marker = this.markers.get(id);
+            if (home && marker) {
+              marker.setLngLat(home);
+              marker.getElement().classList.remove("friend-marker--dragging");
+              this.onMove(id, home[0], home[1]);
+            }
+            this.dragging.delete(id);
+            this.dragHomes.delete(id);
+            this.abortedDrags.delete(id);
           }
-          this.dragging.delete(id);
-          this.dragHomes.delete(id);
-        }
-        this.abortedDrags.clear();
-        this.restoreDraggability();
+          this.restoreDraggability();
+        }, 0);
       }
     };
     if (typeof document !== "undefined") {
