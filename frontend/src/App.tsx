@@ -22,6 +22,7 @@ import { formatKm } from "./components/format";
 import { driveTimeText } from "./components/resultView";
 import { hasUnreadUpdate, markUpdateSeen } from "./changelog";
 import ChangelogDialog from "./components/ChangelogDialog";
+import type { DemoPreset } from "./components/demoPresets";
 import { friendPlaced, toFriendInputs, withFriendNames } from "./components/friends";
 import type { StepMode } from "./components/PlaybackControls";
 import { defaultTarget, suggestionCenter, type SearchTarget } from "./components/search";
@@ -153,6 +154,24 @@ export default function App() {
     markUpdateSeen();
     setUnreadUpdate(false);
   };
+  const pendingDemoRef = useRef(false);
+  const onLoadDemo = (preset: DemoPreset) => {
+    setCategoryDraft(null);
+    setShopPick(null);
+    dispatch({ type: "setMode", mode: "meeting" });
+    for (const f of preset.friends) {
+      dispatch({ type: "addFriend", lng: f.lng, lat: f.lat, name: f.name, direct: true });
+    }
+    dispatch({ type: "setCategories", categories: [...preset.categories] });
+    if (isPhone) dispatchSheet({ type: "set", size: "half" });
+    pendingDemoRef.current = true;
+  };
+  useEffect(() => {
+    if (!pendingDemoRef.current) return;
+    if (session.meeting.friends.filter(friendPlaced).length < 2) return;
+    pendingDemoRef.current = false;
+    void onSolve();
+  });
   const [panelView, setPanelView] = useState<Record<Mode, PanelView>>({ meeting: "edit", fixed: "edit" });
   const viewboxRef = useRef<(() => ViewBox | null) | null>(null);
   const [shopPick, setShopPick] = useState<{ runId: string; placeId: string } | null>(null);
@@ -1161,6 +1180,7 @@ export default function App() {
     hasUnreadUpdate: unreadUpdate,
     onOpenChangelog: openChangelog,
     onDismissUpdate: dismissUpdate,
+    onLoadDemo,
     onOpenRoomPanel: () => {
       roomApi.requestOpenRoom();
       setRoomOpen(true);

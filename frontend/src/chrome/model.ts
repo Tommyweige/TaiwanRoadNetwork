@@ -1,6 +1,7 @@
 import type { RefObject } from "react";
 import { NETWORK_MESSAGE } from "../api/errors";
 import type { Destination } from "../components/destination";
+import type { DemoPreset } from "../components/demoPresets";
 import type { StepMode } from "../components/PlaybackControls";
 import type { Friend } from "../components/friends";
 import type { PointState, SearchTarget } from "../components/search";
@@ -103,6 +104,7 @@ export interface ChromeModel {
   hasUnreadUpdate?: boolean;
   onOpenChangelog?: () => void;
   onDismissUpdate?: () => void;
+  onLoadDemo?: (preset: DemoPreset) => void;
 }
 
 /** Footnote line for the backend and the loaded road network. Wording matches the current panel. */

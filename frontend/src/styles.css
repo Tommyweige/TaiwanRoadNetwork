@@ -965,6 +965,90 @@ button.outline.solve-cancel {
 .result-nearby__list {
   transition: opacity 160ms var(--ease);
 }
+/* One-click demo scenario cards & privacy reassurance line */
+.demo-section {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line-soft);
+}
+.demo-section__label {
+  margin: 0 0 8px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.demo-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.demo-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs, 8px);
+  background: var(--field);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  box-shadow: none;
+  transition: border-color 140ms var(--ease), background-color 140ms var(--ease);
+}
+.demo-card:hover:not(:disabled) {
+  border-color: var(--text);
+  background: var(--surface);
+}
+.demo-card:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+.demo-card__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.demo-card__title {
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text);
+}
+.demo-card__sub {
+  font-size: 0.75rem;
+  line-height: 1.3;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.demo-card__arrow {
+  flex: 0 0 auto;
+  color: var(--muted);
+}
+.demo-card:hover:not(:disabled) .demo-card__arrow {
+  color: var(--accent);
+}
+.privacy-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 12px 0 0;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.privacy-line svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: var(--muted);
+}
+
 /* Marker highlight synchronized with list hover & route spotlight */
 .maplibregl-marker.friend-marker.friend-marker--highlighted {
   z-index: 6;

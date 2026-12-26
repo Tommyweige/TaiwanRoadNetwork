@@ -134,7 +134,7 @@ export default function RoomPanel({
         </>
       ) : (
         <>
-          <p className="hint">開一個 4 位數房間，或加入朋友的房間。不填密碼表示知道代碼就能加入。不開房間時，也可以自己在地圖上放朋友。</p>
+          <p className="hint">開一個 4 位數房間，或加入朋友的房間。免登入、不寫入資料庫；只有加入房間時位置才會暫時同步給同房成員，12 小時後自動清除。</p>
           <div className="room-field">
             <label htmlFor={nameInputId}>你的名字</label>
             <div className="room-name-row">

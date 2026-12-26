@@ -3,6 +3,7 @@ import { Copy, LocateFixed, Search, TriangleAlert, Users, X } from "lucide-react
 import FriendStats from "../components/FriendStats";
 import FriendList, { RowWarning } from "../components/FriendList";
 import { APP_VERSION, CHANGELOG } from "../changelog";
+import DemoCards from "../components/DemoCards";
 import { MAX_FRIENDS, friendPlaced } from "../components/friends";
 import PlaybackControls from "../components/PlaybackControls";
 import Pseudocode from "../components/Pseudocode";
@@ -613,7 +614,7 @@ function DesktopEditLead({ model }: { model: ChromeModel }) {
       {step && (
         <div className="edit-hero-empty">
           <p className="sheet-lead__text">
-            {emptyMeeting && !inRoom ? "放上大家的位置，點一下就能找到最公平的聚餐地點。" : step}
+            {emptyMeeting && !inRoom ? "放上大家的位置，沿台灣實際道路算出折衷的集合點與附近店家。" : step}
           </p>
           {(canUseLocation || (emptyMeeting && !inRoom)) && (
             <div className="sheet-lead__actions">
@@ -630,6 +631,9 @@ function DesktopEditLead({ model }: { model: ChromeModel }) {
                 </button>
               )}
             </div>
+          )}
+          {emptyMeeting && !inRoom && model.onLoadDemo && (
+            <DemoCards onSelect={model.onLoadDemo} disabled={model.solving} />
           )}
         </div>
       )}
@@ -750,6 +754,9 @@ export function EditView({ model, phone = false }: { model: ChromeModel; phone?:
               ownFriendId={model.room.selfId}
               emptyHint={phone ? "" : "點地圖或上方搜尋新增第一位朋友"}
             />
+            {phone && !inRoom && model.friends.length === 0 && model.onLoadDemo && (
+              <DemoCards onSelect={model.onLoadDemo} disabled={model.solving} />
+            )}
           </section>
           {!phone && model.summaryLine && <PlacementWarning model={model} text={model.summaryLine} />}
           <SolveControls

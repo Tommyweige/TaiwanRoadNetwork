@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   items: string[];
 }
 
-export const APP_VERSION: string = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "1.2.0";
+export const APP_VERSION: string = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "1.3.0";
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
+  {
+    version: "1.3.0",
+    date: "2026-12-26",
+    headline: "新增一鍵範例卡片、隱私說明與分享預覽圖",
+    items: [
+      "首頁新增 3 張台灣範例卡片（台北找火鍋／台中喝咖啡／高雄吃燒肉），不用找朋友就能 3 秒看懂完整結果與附近店家。",
+      "清楚標示免登入、不儲存定位紀錄、房間 12 小時自動過期，不開 GPS 也能直接搜尋或點地圖。",
+      "調整說明文案為更誠實的「沿台灣實際道路算出折衷的集合點」（均速 40 公里粗估，未含即時路況）。",
+      "更新 LINE / Threads 分享預覽圖為 1200×630 多路線與店家實景卡片。",
+    ],
+  },
   {
     version: "1.2.0",
     date: "2026-12-26",
