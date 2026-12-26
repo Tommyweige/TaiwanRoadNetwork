@@ -1,6 +1,18 @@
-import { describe, expect, it } from "vitest";
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { FRIEND_COLORS } from "../components/friends";
+
+const markerMockState: { factory: ((opts?: { element?: HTMLElement }) => unknown) | null } = { factory: null };
+vi.mock("./maplibreSetup", () => ({
+  maplibregl: {
+    Marker: function MockMarker(opts?: { element?: HTMLElement }) {
+      if (!markerMockState.factory) throw new Error("Marker mock not configured");
+      return markerMockState.factory(opts);
+    },
+  },
+}));
 import {
+  FriendMarkers,
   MULTI_TOUCH_COOLDOWN_MS,
   SPREAD_PX,
   avatarInitial,
@@ -161,5 +173,117 @@ describe("spreadOffsets", () => {
       { id: "b", x: 0, y: 0 },
     ]);
     expect(dist(out.get("a")!, out.get("b")!)).toBe(SPREAD_PX);
+  });
+});
+
+describe("FriendMarkers staggered multi-touch pinch revert", () => {
+  afterEach(() => {
+    markerMockState.factory = null;
+    vi.useRealTimers();
+  });
+
+  it("reverts to the pre-drag resting lng/lat even when MapLibre mutates lngLat before dragstart", () => {
+    vi.useFakeTimers();
+    const handlers = new Map<string, (() => void)[]>();
+    let lngLat = { lng: 120.98, lat: 23.91 };
+    let offset = { x: 0, y: 0 };
+    let draggable = true;
+    let fakeEl: HTMLElement = document.createElement("div");
+
+    const fakeMarker = {
+      setLngLat(next: [number, number]) {
+        lngLat = { lng: next[0], lat: next[1] };
+        return fakeMarker;
+      },
+      getLngLat() {
+        return lngLat;
+      },
+      getOffset() {
+        return offset;
+      },
+      setOffset(next: [number, number]) {
+        offset = { x: next[0], y: next[1] };
+        return fakeMarker;
+      },
+      addTo() {
+        return fakeMarker;
+      },
+      remove() {
+        return fakeMarker;
+      },
+      getElement() {
+        return fakeEl;
+      },
+      isDraggable() {
+        return draggable;
+      },
+      setDraggable(next: boolean) {
+        draggable = next;
+        return fakeMarker;
+      },
+      on(event: string, fn: () => void) {
+        const list = handlers.get(event) ?? [];
+        list.push(fn);
+        handlers.set(event, list);
+        return fakeMarker;
+      },
+    };
+    const emit = (event: string) => {
+      for (const fn of handlers.get(event) ?? []) fn();
+    };
+    const dispatchTouch = (type: string, count: number) => {
+      const event = new Event(type, { bubbles: true });
+      Object.defineProperty(event, "touches", { value: Array.from({ length: count }, () => ({})) });
+      document.dispatchEvent(event);
+    };
+
+    markerMockState.factory = (opts) => {
+      if (opts?.element) fakeEl = opts.element;
+      return fakeMarker;
+    };
+
+    const fakeMap = {
+      project: () => ({ x: 100, y: 100, add: (p: { x: number; y: number }) => ({ x: 100 + p.x, y: 100 + p.y }) }),
+      unproject: () => ({ lng: lngLat.lng, lat: lngLat.lat }),
+    };
+
+    const onMove = vi.fn();
+    const onPlace = vi.fn();
+    const manager = new FriendMarkers(fakeMap as never, onMove, () => {}, onPlace);
+    manager.sync([{ id: "f1", slot: 0, name: "小明", color: "#00E5FF", lng: 120.98, lat: 23.91 }]);
+
+    // 1. Finger 1 lands on marker.
+    dispatchTouch("touchstart", 1);
+    // 2. MapLibre GL mutates _lngLat to the dragged point BEFORE firing dragstart!
+    lngLat = { lng: 121.21, lat: 23.85 };
+    emit("dragstart");
+    emit("drag");
+    // 3. Finger 2 lands -> must revert immediately to resting [120.98, 23.91] and lock dragging.
+    dispatchTouch("touchstart", 2);
+    expect(lngLat).toEqual({ lng: 120.98, lat: 23.91 });
+    expect(onMove).toHaveBeenLastCalledWith("f1", 120.98, 23.91);
+    expect(draggable).toBe(false);
+
+    // 4. Lingering drag event during pinch must NOT visually slide marker even while draggable is false.
+    lngLat = { lng: 121.3, lat: 23.8 };
+    emit("drag");
+    expect(lngLat).toEqual({ lng: 120.98, lat: 23.91 });
+
+    // 5. Finger 2 lifts first, then finger 1 lifts, then MapLibre fires dragend.
+    dispatchTouch("touchend", 1);
+    dispatchTouch("touchend", 0);
+    // Re-sync during cooldown must keep dragging locked.
+    manager.sync([{ id: "f1", slot: 0, name: "小明", color: "#00E5FF", lng: 120.98, lat: 23.91 }]);
+    expect(draggable).toBe(false);
+    emit("dragend");
+
+    expect(lngLat).toEqual({ lng: 120.98, lat: 23.91 });
+    expect(onPlace).not.toHaveBeenCalled();
+
+    // 6. After cooldown expires, single-finger dragging is restored.
+    vi.advanceTimersByTime(MULTI_TOUCH_COOLDOWN_MS);
+    expect(draggable).toBe(true);
+
+    manager.destroy();
   });
 });

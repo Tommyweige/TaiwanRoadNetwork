@@ -225,6 +225,7 @@ export class FriendMarkers {
   private readonly dragging = new Set<string>();
   private readonly abortedDrags = new Set<string>();
   private readonly dragHomes = new Map<string, [number, number]>();
+  private readonly restPositions = new Map<string, [number, number]>();
   private readonly pressCancelers = new Set<() => void>();
   private readonly lockedIds = new Set<string>();
   private activeTouches = 0;
@@ -257,7 +258,9 @@ export class FriendMarkers {
       if (prev === 0 && this.activeTouches === 1) {
         this.gestureHadMultiTouch = false;
         this.abortedDrags.clear();
-        this.restoreDraggability();
+        if (!isMultiTouchSuppressed(this.activeTouches, this.lastMultiTouchEndMs, performance.now())) {
+          this.restoreDraggability();
+        }
       }
       if (this.activeTouches >= 2) {
         this.gestureHadMultiTouch = true;
@@ -266,7 +269,7 @@ export class FriendMarkers {
         // Immediately revert any marker drag that began right before the second finger landed.
         for (const id of this.dragging) {
           this.abortedDrags.add(id);
-          const home = this.dragHomes.get(id);
+          const home = this.dragHomes.get(id) ?? this.restPositions.get(id);
           const marker = this.markers.get(id);
           if (home && marker) {
             marker.setLngLat(home);
@@ -290,7 +293,7 @@ export class FriendMarkers {
       if (this.activeTouches === 0 && this.gestureHadMultiTouch) {
         this.lastMultiTouchEndMs = performance.now();
         for (const id of this.abortedDrags) {
-          const home = this.dragHomes.get(id);
+          const home = this.dragHomes.get(id) ?? this.restPositions.get(id);
           const marker = this.markers.get(id);
           if (home && marker) {
             marker.setLngLat(home);
@@ -300,6 +303,7 @@ export class FriendMarkers {
           this.dragging.delete(id);
           this.dragHomes.delete(id);
         }
+        this.spread();
         window.setTimeout(() => {
           if (this.activeTouches === 0) this.restoreDraggability();
         }, MULTI_TOUCH_COOLDOWN_MS);
@@ -430,15 +434,21 @@ export class FriendMarkers {
         marker = new maplibregl.Marker({ element: el, draggable: !isLocked, anchor: "center" })
           .setLngLat([f.lng, f.lat])
           .addTo(this.map);
+        this.restPositions.set(f.id, [f.lng, f.lat]);
         const m = marker;
         let home: [number, number] = [f.lng, f.lat];
         let moved = false;
         m.on("dragstart", () => {
           cancelPress();
+          // MapLibre mutates marker._lngLat to the dragged point BEFORE firing dragstart,
+          // so always anchor `home` to the last resting position recorded before the drag began.
           const cur = m.getLngLat();
+          const resting = this.restPositions.get(f.id);
           if (this.multiTouchSuppressed()) {
             this.abortedDrags.add(f.id);
-            home = [cur.lng, cur.lat];
+            home = resting ? [resting[0], resting[1]] : [cur.lng, cur.lat];
+            this.dragHomes.set(f.id, home);
+            m.setLngLat(home);
             moved = false;
             return;
           }
@@ -450,19 +460,21 @@ export class FriendMarkers {
             m.setOffset([0, 0]).setLngLat(this.map.unproject(drawn));
           }
           const picked = m.getLngLat();
-          home = [picked.lng, picked.lat];
+          home = resting ? [resting[0], resting[1]] : [picked.lng, picked.lat];
           this.dragHomes.set(f.id, home);
           moved = false;
           this.dragging.add(f.id);
           m.getElement().classList.add("friend-marker--dragging");
         });
         m.on("drag", () => {
-          if (!m.isDraggable()) return;
+          // Check suppression before isDraggable() so MapLibre's active _onMove cannot visually
+          // slide an aborted marker across the map while draggable is disabled mid-pinch.
           if (this.multiTouchSuppressed() || this.abortedDrags.has(f.id)) {
             this.abortedDrags.add(f.id);
             m.setLngLat(home);
             return;
           }
+          if (!m.isDraggable()) return;
           const p = m.getLngLat();
           if (!onTaiwanIsland(p.lng, p.lat)) return;
           moved = true;
@@ -477,24 +489,30 @@ export class FriendMarkers {
             m.setLngLat(home);
             if (moved) this.onMove(f.id, home[0], home[1]);
             moved = false;
-            if (this.activeTouches === 0) this.restoreDraggability();
+            this.spread();
+            if (this.activeTouches === 0 && !this.multiTouchSuppressed()) this.restoreDraggability();
             return;
           }
           const p = m.getLngLat();
           if (!onTaiwanIsland(p.lng, p.lat)) {
             m.setLngLat(home);
             if (moved) this.onMove(f.id, home[0], home[1]);
+            this.spread();
             this.onRefuse();
             return;
           }
+          this.restPositions.set(f.id, [p.lng, p.lat]);
           if (this.onPlace) this.onPlace(f.id, p.lng, p.lat);
           else this.onMove(f.id, p.lng, p.lat);
         });
         this.markers.set(f.id, marker);
-      } else if (this.activeTouches < 2 && marker.isDraggable() === isLocked) {
+      } else if (!this.multiTouchSuppressed() && marker.isDraggable() === isLocked) {
         marker.setDraggable(!isLocked);
       }
       if (!this.dragging.has(f.id)) {
+        if (!this.abortedDrags.has(f.id) && !this.multiTouchSuppressed()) {
+          this.restPositions.set(f.id, [f.lng, f.lat]);
+        }
         const cur = marker.getLngLat();
         if (cur.lng !== f.lng || cur.lat !== f.lat) marker.setLngLat([f.lng, f.lat]);
       }
@@ -555,6 +573,9 @@ export class FriendMarkers {
         this.markers.delete(id);
         this.visuals.delete(id);
         this.dragging.delete(id);
+        this.abortedDrags.delete(id);
+        this.dragHomes.delete(id);
+        this.restPositions.delete(id);
       }
     }
     this.selfId = locked.size > 0 ? (friends.find((f) => !locked.has(f.id))?.id ?? null) : null;
@@ -631,6 +652,7 @@ export class FriendMarkers {
     this.visuals.clear();
     this.abortedDrags.clear();
     this.dragHomes.clear();
+    this.restPositions.clear();
     this.lockedIds.clear();
   }
 }
