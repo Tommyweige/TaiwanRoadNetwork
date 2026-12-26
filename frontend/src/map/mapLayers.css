@@ -514,6 +514,16 @@
   backdrop-filter: none;
 }
 
+/* Short landscape phones: open submenus to the left of the … menu so they never clip below 390px. */
+@media (max-height: 500px) {
+  .map-capsule--menu .map-layers__panel,
+  .map-capsule--menu .map-attrib__body {
+    top: 0;
+    right: calc(100% + 8px);
+    max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 100px);
+  }
+}
+
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .map-capsule,
   .map-attrib__body,

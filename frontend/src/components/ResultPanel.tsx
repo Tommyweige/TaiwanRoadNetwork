@@ -65,9 +65,11 @@ export default function ResultPanel({
   const scheme = useColorScheme();
   const [shareStatus, setShareStatus] = useState<"idle" | "copied" | "failed">("idle");
   const [showAllRanked, setShowAllRanked] = useState(false);
+  const [pinnedFriendId, setPinnedFriendId] = useState<string | null>(null);
 
   useEffect(() => {
     setShowAllRanked(false);
+    setPinnedFriendId(null);
   }, [result.run_id]);
 
   useEffect(() => {
@@ -191,17 +193,30 @@ export default function ResultPanel({
               const isNearest = ranked.length >= 2 && f.distance_m === minDistance;
               const pct = Math.max(4, Math.min(100, (f.distance_m / barScale) * 100));
               const isHighlighted = highlightedFriendId === f.friend_id;
+              const isPinned = pinnedFriendId === f.friend_id;
               return (
                 <li key={f.friend_id} className={isHighlighted ? "is-highlighted" : undefined}>
                   <button
                     type="button"
                     className="ranked__btn"
-                    aria-pressed={isHighlighted}
-                    onMouseEnter={() => onHighlightFriend?.(f.friend_id)}
-                    onMouseLeave={() => onHighlightFriend?.(null)}
-                    onFocus={() => onHighlightFriend?.(f.friend_id)}
-                    onBlur={() => onHighlightFriend?.(null)}
-                    onClick={() => onHighlightFriend?.(isHighlighted ? null : f.friend_id)}
+                    aria-pressed={isPinned}
+                    onMouseEnter={() => {
+                      if (pinnedFriendId === null) onHighlightFriend?.(f.friend_id);
+                    }}
+                    onMouseLeave={() => {
+                      if (pinnedFriendId === null) onHighlightFriend?.(null);
+                    }}
+                    onFocus={() => {
+                      if (pinnedFriendId === null) onHighlightFriend?.(f.friend_id);
+                    }}
+                    onBlur={() => {
+                      if (pinnedFriendId === null) onHighlightFriend?.(null);
+                    }}
+                    onClick={() => {
+                      const next = isPinned ? null : f.friend_id;
+                      setPinnedFriendId(next);
+                      onHighlightFriend?.(next);
+                    }}
                   >
                     <div className="ranked__top">
                       <span className="swatch" style={{ background: color }} aria-hidden />

@@ -89,6 +89,17 @@ def _env_enabled(name: str, default: bool = True) -> bool:
     return raw not in {"0", "false", "no", "off"}
 
 
+def _clean_display_name(raw: str) -> str:
+    """Trim SEO pipe suffixes from Google display names while keeping the branch name."""
+    name = raw.strip()
+    for sep in ("|", "｜"):
+        if sep in name:
+            head = name.split(sep, 1)[0].strip(" -–—·")
+            if head:
+                name = head
+    return name
+
+
 def _utc_keys(now: float) -> tuple[str, str]:
     dt = datetime.fromtimestamp(now, tz=UTC)
     return dt.strftime("%Y-%m-%d"), dt.strftime("%Y-%m")
@@ -377,8 +388,8 @@ class GoogleProTextSearch:
                 gid_clean = gid.strip()
                 if gid_clean in by_id:
                     continue
-                clean_name = name.strip()
-                if not _is_meetup_friendly(clean_name, {cid}, {cid}):
+                clean_name = _clean_display_name(name)
+                if not clean_name or not _is_meetup_friendly(clean_name, {cid}, {cid}):
                     continue
                 addr = item.get("formattedAddress")
                 by_id[gid_clean] = LiveGooglePlace(

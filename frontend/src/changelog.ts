@@ -5,9 +5,19 @@ export interface ChangelogEntry {
   items: string[];
 }
 
-export const APP_VERSION: string = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "1.4.2";
+export const APP_VERSION: string = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "1.4.3";
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
+  {
+    version: "1.4.3",
+    date: "2026-12-26",
+    headline: "新增朋友長按／右鍵操作選單與搜尋排序最佳化",
+    items: [
+      "朋友清單與地圖圓點皆支援桌面右鍵、手機長按及「⋯」按鈕開啟操作選單，可手動搜尋更改地點、移到目前位置、地圖定位、改名或刪除（多人房間同步遵守房主「僅限 GPS」權限）。",
+      "最佳化搜尋聯想排序：輸入「台北」等關鍵字時，名稱直接相符的地點（如臺北車站）會排在別名相符之前。",
+      "自動精簡 Google 地圖店名後方「|」分隔的宣傳字樣，並修正鍵盤切換路線高亮、GPS 模式提示與橫向螢幕圖層選單版面。",
+    ],
+  },
   {
     version: "1.4.2",
     date: "2026-12-26",

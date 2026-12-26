@@ -149,3 +149,16 @@ def test_falls_back_when_disabled_or_too_many_categories(tmp_path: Path) -> None
     )
     assert calls == 0
     too_many.close()
+
+
+def test_trims_seo_pipe_suffixes_from_display_name() -> None:
+    from app.places.google_text_search import _clean_display_name
+
+    assert (
+        _clean_display_name(
+            "湛燃燒肉-高雄中山店 Yakiniku Azure-高雄人氣燒肉|必吃燒肉|聚餐推薦"
+        )
+        == "湛燃燒肉-高雄中山店 Yakiniku Azure-高雄人氣燒肉"
+    )
+    assert _clean_display_name("旺角石頭火鍋｜西門總店") == "旺角石頭火鍋"
+    assert _clean_display_name("老爺燒肉-七賢店") == "老爺燒肉-七賢店"

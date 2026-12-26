@@ -91,6 +91,8 @@ interface Props {
   highlightedFriendId?: string | null;
   /** Fired when the pointer enters or leaves a friend marker pin on the map. */
   onHoverMarker?: (id: string | null) => void;
+  /** Fired when a user right-clicks (desktop) or long-presses (mobile) a friend pin. */
+  onMarkerMenu?: (id: string, pos: { x: number; y: number }) => void;
   /** Unread changelog version badge dot on the map info button. */
   hasUnreadUpdate?: boolean;
   /** Opens the changelog dialog from the map info popover. */
@@ -407,6 +409,7 @@ export default function MapView({
   ownFriendId = null,
   highlightedFriendId = null,
   onHoverMarker,
+  onMarkerMenu,
   hasUnreadUpdate = false,
   onOpenChangelog,
   onOpenOnboarding,
@@ -474,6 +477,8 @@ export default function MapView({
   highlightedFriendIdRef.current = highlightedFriendId;
   const onHoverMarkerRef = useRef(onHoverMarker);
   onHoverMarkerRef.current = onHoverMarker;
+  const onMarkerMenuRef = useRef(onMarkerMenu);
+  onMarkerMenuRef.current = onMarkerMenu;
   /** Redraws the current run's frame; null when there is no run. */
   const drawRef = useRef<(() => void) | null>(null);
   const scheme = useColorScheme();
@@ -600,6 +605,7 @@ export default function MapView({
       () => refuseRef.current?.(),
       (id, lng, lat) => placeRef.current?.(id, lng, lat),
       (id) => onHoverMarkerRef.current?.(id),
+      (id, pos) => onMarkerMenuRef.current?.(id, pos),
     );
     if (viewboxRef) viewboxRef.current = () => currentViewbox(mapRef.current);
     return () => {
@@ -865,6 +871,7 @@ export default function MapView({
     markersRef.current?.setPlaceHandler(onPlaceMarker ?? null);
     markersRef.current?.setRefuseHandler(() => onOffIsland?.());
     markersRef.current?.setHoverHandler((id) => onHoverMarkerRef.current?.(id));
+    markersRef.current?.setMenuHandler((id, pos) => onMarkerMenuRef.current?.(id, pos));
   }, [onMoveMarker, onPlaceMarker, onOffIsland]);
 
   useEffect(() => {

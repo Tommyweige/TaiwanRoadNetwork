@@ -60,4 +60,23 @@ describe("FriendList", () => {
     const flaggedRow = screen.getByRole("img", { name: "位置不在路邊" }).closest("li");
     expect(flaggedRow?.classList.contains("has-warning")).toBe(true);
   });
+
+  it("shows 請按定位 in GPS-only rooms and opens the friend menu from the more button", async () => {
+    const user = userEvent.setup();
+    const onOpenMenu = vi.fn();
+    render(
+      <FriendList
+        friends={[{ ...mine, placed: false }, theirs]}
+        onRename={vi.fn()}
+        onRemove={vi.fn()}
+        ownFriendId="me"
+        gpsOnly
+        onOpenMenu={onOpenMenu}
+      />,
+    );
+    expect(screen.getByText("請按定位")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "小明 的更多操作" }));
+    expect(onOpenMenu).toHaveBeenCalledTimes(1);
+    expect(onOpenMenu.mock.calls[0]?.[0]).toBe("me");
+  });
 });

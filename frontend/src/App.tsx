@@ -22,6 +22,7 @@ import { formatKm } from "./components/format";
 import { driveTimeText } from "./components/resultView";
 import { hasUnreadUpdate, markUpdateSeen } from "./changelog";
 import ChangelogDialog from "./components/ChangelogDialog";
+import FriendActionMenu, { type FriendMenuRequest } from "./components/FriendActionMenu";
 import type { DemoPreset } from "./components/demoPresets";
 import OnboardingCards, { hasSeenOnboarding, markOnboardingSeen } from "./components/OnboardingCards";
 import { friendPlaced, toFriendInputs, withFriendNames } from "./components/friends";
@@ -144,6 +145,7 @@ export default function App() {
   /** Desktop right card. Collapsed, it is not on the map. */
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [highlightedFriendId, setHighlightedFriendId] = useState<string | null>(null);
+  const [friendMenu, setFriendMenu] = useState<FriendMenuRequest | null>(null);
   const [changelogOpen, setChangelogOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(
     () => !hasSeenOnboarding() && roomCodeFromPath(window.location.pathname) === null,
@@ -1204,6 +1206,7 @@ export default function App() {
     onRoomOpenChange: setRoomOpen,
     highlightedFriendId,
     onHighlightFriend: setHighlightedFriendId,
+    onOpenFriendMenu: (id, pos) => setFriendMenu({ friendId: id, x: pos.x, y: pos.y }),
     hasUnreadUpdate: unreadUpdate,
     onOpenChangelog: openChangelog,
     onOpenOnboarding: openOnboarding,
@@ -1263,6 +1266,7 @@ export default function App() {
         ownFriendId={isFixed ? null : session.room.selfId}
         highlightedFriendId={highlightedFriendId}
         onHoverMarker={setHighlightedFriendId}
+        onMarkerMenu={(id, pos) => setFriendMenu({ friendId: id, x: pos.x, y: pos.y })}
         hasUnreadUpdate={unreadUpdate}
         onOpenChangelog={openChangelog}
         onOpenOnboarding={openOnboarding}
@@ -1306,6 +1310,64 @@ export default function App() {
       )}
       <ChangelogDialog open={changelogOpen} onClose={() => setChangelogOpen(false)} />
       <OnboardingCards open={onboardingOpen} onClose={closeOnboarding} onLoadDemo={onLoadDemo} />
+      <FriendActionMenu
+        request={friendMenu}
+        friend={friendMenu ? (friends.find((f) => f.id === friendMenu.friendId) ?? null) : null}
+        isPhone={isPhone}
+        shared={!isFixed && session.room.selfId !== null}
+        isMine={!isFixed && session.room.selfId !== null && friendMenu?.friendId === session.room.selfId}
+        gpsOnly={!isFixed && session.room.selfId !== null && session.room.locationMode === "gps"}
+        getViewbox={() => viewboxRef.current?.() ?? null}
+        onClose={() => setFriendMenu(null)}
+        onMoveToPlace={(id, lng, lat, name) => {
+          onRename(id, name);
+          if (isFixed) void onPlaceFixed(id, lng, lat);
+          else void onPlaceFriend(id, lng, lat);
+          setCamera((prev) => ({ event: "search-fly", seq: (prev?.seq ?? 0) + 1, center: [lng, lat] }));
+        }}
+        onLocateToMe={(id) => {
+          if (typeof navigator === "undefined" || !navigator.geolocation) {
+            showPlacementMessage("這台裝置不支援定位，請改用搜尋或直接點地圖");
+            return;
+          }
+          showPlacementMessage("正在取得你的位置…");
+          navigator.geolocation.getCurrentPosition(
+            (pos) => {
+              const lng = pos.coords.longitude;
+              const lat = pos.coords.latitude;
+              if (!onTaiwanIsland(lng, lat)) {
+                showPlacementMessage("off-island");
+                return;
+              }
+              if (isFixed) void onPlaceFixed(id, lng, lat);
+              else void onPlaceFriend(id, lng, lat);
+              setCamera((prev) => ({ event: "search-fly", seq: (prev?.seq ?? 0) + 1, center: [lng, lat] }));
+            },
+            (err) => {
+              if (err.code === err.PERMISSION_DENIED) {
+                showPlacementMessage("無法取得位置，請允許瀏覽器定位權限，或改用搜尋／點地圖");
+              } else if (err.code === err.TIMEOUT) {
+                showPlacementMessage("定位逾時，請再試一次或改用搜尋／點地圖");
+              } else {
+                showPlacementMessage("目前無法定位，請改用搜尋或直接點地圖");
+              }
+            },
+            { enableHighAccuracy: false, timeout: 10_000 },
+          );
+        }}
+        onFocusOnMap={(id) => {
+          const target = friends.find((f) => f.id === id);
+          if (!target) return;
+          setHighlightedFriendId(id);
+          setCamera((prev) => ({
+            event: "search-fly",
+            seq: (prev?.seq ?? 0) + 1,
+            center: [target.lng, target.lat],
+          }));
+        }}
+        onRename={onRename}
+        onRemove={onRemove}
+      />
     </div>
   );
 }

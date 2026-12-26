@@ -6,6 +6,10 @@ import { onTaiwanIsland } from "./island";
 type MoveHandler = (id: string, lng: number, lat: number) => void;
 type PlaceHandler = (id: string, lng: number, lat: number) => void;
 type HoverHandler = (id: string | null) => void;
+type MenuHandler = (id: string, pos: { x: number; y: number }) => void;
+
+const LONG_PRESS_MS = 480;
+const LONG_PRESS_MOVE_PX = 8;
 
 /** Default names are 朋友A, 朋友B, ...; their initial is the suffix, not the shared 「朋」. */
 const DEFAULT_NAME = /^朋友(.+)$/u;
@@ -210,6 +214,7 @@ export class FriendMarkers {
   private onPlace: PlaceHandler | null;
   private onRefuse: () => void;
   private onHover: HoverHandler | null;
+  private onMenu: MenuHandler | null;
 
   constructor(
     private readonly map: maplibregl.Map,
@@ -217,11 +222,13 @@ export class FriendMarkers {
     onRefuse: () => void = () => {},
     onPlace: PlaceHandler | null = null,
     onHover: HoverHandler | null = null,
+    onMenu: MenuHandler | null = null,
   ) {
     this.onMove = onMove;
     this.onPlace = onPlace;
     this.onRefuse = onRefuse;
     this.onHover = onHover;
+    this.onMenu = onMenu;
   }
 
   setMoveHandler(onMove: MoveHandler): void {
@@ -240,6 +247,10 @@ export class FriendMarkers {
     this.onHover = onHover;
   }
 
+  setMenuHandler(onMenu: MenuHandler | null): void {
+    this.onMenu = onMenu;
+  }
+
   sync(friends: Friend[], warnings: Record<string, string> = {}, locked: ReadonlySet<string> = NONE_LOCKED): void {
     const labels = avatarLabels(friends);
     const seen = new Set<string>();
@@ -251,6 +262,54 @@ export class FriendMarkers {
         const el = markerElement();
         el.addEventListener("pointerenter", () => this.onHover?.(f.id));
         el.addEventListener("pointerleave", () => this.onHover?.(null));
+        let pressTimer: number | null = null;
+        let pressX = 0;
+        let pressY = 0;
+        const cancelPress = () => {
+          if (pressTimer !== null) {
+            window.clearTimeout(pressTimer);
+            pressTimer = null;
+          }
+        };
+        if (f.id !== DESTINATION_ID) {
+          el.addEventListener("contextmenu", (event) => {
+            if (!this.onMenu) return;
+            event.preventDefault();
+            event.stopPropagation();
+            cancelPress();
+            this.onMenu(f.id, { x: event.clientX, y: event.clientY });
+          });
+          el.addEventListener(
+            "touchstart",
+            (event) => {
+              if (!this.onMenu || event.touches.length !== 1) return;
+              const touch = event.touches[0];
+              if (!touch) return;
+              cancelPress();
+              pressX = touch.clientX;
+              pressY = touch.clientY;
+              pressTimer = window.setTimeout(() => {
+                pressTimer = null;
+                this.onMenu?.(f.id, { x: pressX, y: pressY });
+              }, LONG_PRESS_MS);
+            },
+            { passive: true },
+          );
+          el.addEventListener(
+            "touchmove",
+            (event) => {
+              if (pressTimer === null) return;
+              const touch = event.touches[0];
+              if (!touch) return;
+              if (Math.hypot(touch.clientX - pressX, touch.clientY - pressY) > LONG_PRESS_MOVE_PX) {
+                cancelPress();
+              }
+            },
+            { passive: true },
+          );
+          el.addEventListener("touchend", cancelPress, { passive: true });
+          el.addEventListener("touchcancel", cancelPress, { passive: true });
+        }
         marker = new maplibregl.Marker({ element: el, draggable: !isLocked, anchor: "center" })
           .setLngLat([f.lng, f.lat])
           .addTo(this.map);
@@ -258,6 +317,7 @@ export class FriendMarkers {
         let home: [number, number] = [f.lng, f.lat];
         let moved = false;
         m.on("dragstart", () => {
+          cancelPress();
           const offset = m.getOffset();
           if (offset.x !== 0 || offset.y !== 0) {
             // Pick the pin up where it is drawn, not where its shared spot is.

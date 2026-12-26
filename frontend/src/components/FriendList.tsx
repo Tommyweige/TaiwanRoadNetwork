@@ -1,6 +1,10 @@
-import { TriangleAlert, X } from "lucide-react";
+import { useRef } from "react";
+import { MoreHorizontal, TriangleAlert, X } from "lucide-react";
 import { schemeRouteColor, useColorScheme } from "../theme";
 import type { Friend } from "./friends";
+
+const LONG_PRESS_MS = 480;
+const LONG_PRESS_MOVE_PX = 8;
 
 interface Props {
   friends: Friend[];
@@ -14,6 +18,10 @@ interface Props {
   warnings?: Record<string, string>;
   /** In a shared room, only this friend can be renamed, and no row has 移除. */
   ownFriendId?: string | null;
+  /** True when the shared room restricts placement to GPS only. */
+  gpsOnly?: boolean;
+  /** Open the context/long-press action menu for one friend. */
+  onOpenMenu?: (id: string, pos: { x: number; y: number }) => void;
 }
 
 /** A row's warning mark. The text is for screen readers and the hover tip. */
@@ -35,8 +43,18 @@ export default function FriendList({
   nameLabel = "朋友名字",
   warnings,
   ownFriendId = null,
+  gpsOnly = false,
+  onOpenMenu,
 }: Props) {
   const scheme = useColorScheme();
+  const pressRef = useRef<{ timer: number; x: number; y: number } | null>(null);
+  const cancelPress = () => {
+    if (pressRef.current !== null) {
+      window.clearTimeout(pressRef.current.timer);
+      pressRef.current = null;
+    }
+  };
+
   if (friends.length === 0) {
     return emptyHint ? <p className="hint">{emptyHint}</p> : null;
   }
@@ -47,23 +65,65 @@ export default function FriendList({
         const warning = warnings?.[f.id];
         const mine = !shared || f.id === ownFriendId;
         const [r, g, b] = schemeRouteColor(f.color, scheme);
+        const displayName = f.name.trim() || "朋友";
         return (
           <li
             key={f.id}
             className={[warning ? "has-warning" : "", f.online === false ? "is-offline" : ""].join(" ").trim() || undefined}
+            onContextMenu={(event) => {
+              if (!onOpenMenu) return;
+              // Keep native text editing menu inside the name input itself.
+              if (event.target instanceof HTMLInputElement) return;
+              event.preventDefault();
+              onOpenMenu(f.id, { x: event.clientX, y: event.clientY });
+            }}
+            onPointerDown={(event) => {
+              if (!onOpenMenu || event.pointerType !== "touch") return;
+              if (event.target instanceof HTMLInputElement || event.target instanceof HTMLButtonElement) return;
+              cancelPress();
+              const x = event.clientX;
+              const y = event.clientY;
+              const timer = window.setTimeout(() => {
+                pressRef.current = null;
+                onOpenMenu(f.id, { x, y });
+              }, LONG_PRESS_MS);
+              pressRef.current = { timer, x, y };
+            }}
+            onPointerMove={(event) => {
+              if (!pressRef.current) return;
+              if (Math.hypot(event.clientX - pressRef.current.x, event.clientY - pressRef.current.y) > LONG_PRESS_MOVE_PX) {
+                cancelPress();
+              }
+            }}
+            onPointerUp={cancelPress}
+            onPointerCancel={cancelPress}
           >
             <span className="swatch" style={{ background: `rgb(${r}, ${g}, ${b})` }} aria-hidden />
             {mine ? (
               <input aria-label={nameLabel} value={f.name} maxLength={20} onChange={(e) => onRename(f.id, e.target.value)} />
             ) : (
-              <span className="name">{f.name.trim() || "朋友"}</span>
+              <span className="name">{displayName}</span>
             )}
             {warning && <RowWarning text={warning} />}
             {shared && mine && <span className="you-tag">你</span>}
             {/* Their browser dropped; the seat waits for it to come back. */}
             {shared && !mine && f.online === false && <span className="offline-tag">離線中</span>}
             {shared && f.online !== false && f.placed === false && (
-              <span className="offline-tag">{mine ? "點地圖放點" : "未放點"}</span>
+              <span className="offline-tag">{mine ? (gpsOnly ? "請按定位" : "點地圖放點") : "未放點"}</span>
+            )}
+            {onOpenMenu && (
+              <button
+                type="button"
+                className="friend-list__more"
+                aria-label={`${displayName} 的更多操作`}
+                title="更多操作（也可右鍵／長按）"
+                onClick={(event) => {
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  onOpenMenu(f.id, { x: rect.left, y: rect.bottom + 4 });
+                }}
+              >
+                <MoreHorizontal size={16} aria-hidden />
+              </button>
             )}
             {!shared && (
               <button

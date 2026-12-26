@@ -716,6 +716,7 @@ export function EditView({ model, phone = false }: { model: ChromeModel; phone?:
               nameLabel="名字"
               warnings={model.warnings}
               emptyHint=""
+              onOpenMenu={model.onOpenFriendMenu}
             />
             {model.friends.length === 0 && model.meetingFriendCount > 0 && (
               <button
@@ -773,7 +774,9 @@ export function EditView({ model, phone = false }: { model: ChromeModel; phone?:
               onRemove={model.onRemove}
               warnings={model.warnings}
               ownFriendId={model.room.selfId}
+              gpsOnly={model.room.selfId !== null && model.room.locationMode === "gps"}
               emptyHint={phone ? "" : "點地圖或上方搜尋新增第一位朋友"}
+              onOpenMenu={model.onOpenFriendMenu}
             />
           </section>
           {!phone && model.summaryLine && <PlacementWarning model={model} text={model.summaryLine} />}

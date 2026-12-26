@@ -410,9 +410,21 @@ class PlaygroundService:
                 if _is_exact_canonical_hit(norm_q, hit)
                 and _norm_local(str(hit.get("name") or "")) != norm_q
             ]
-            if strict_exact or variant_exact:
-                rest = [hit for hit in merged if not _is_exact_canonical_hit(norm_q, hit)]
-                return [*strict_exact, *variant_exact, *rest]
+            rest = [hit for hit in merged if not _is_exact_canonical_hit(norm_q, hit)]
+            # Keep display-name matches (e.g. 臺北車站) ahead of alias-only matches (e.g. 公館 -> 臺北市公館).
+            name_prefix = [
+                hit for hit in rest if _norm_local(str(hit.get("name") or "")).startswith(norm_q)
+            ]
+            name_contains = [
+                hit
+                for hit in rest
+                if norm_q in _norm_local(str(hit.get("name") or ""))
+                and not _norm_local(str(hit.get("name") or "")).startswith(norm_q)
+            ]
+            alias_only = [
+                hit for hit in rest if norm_q not in _norm_local(str(hit.get("name") or ""))
+            ]
+            return [*strict_exact, *variant_exact, *name_prefix, *name_contains, *alias_only]
         return merged
 
     def _merge_local_suggestions(

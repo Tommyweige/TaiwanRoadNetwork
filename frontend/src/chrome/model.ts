@@ -101,6 +101,7 @@ export interface ChromeModel {
   onUseMyLocation: () => void;
   highlightedFriendId?: string | null;
   onHighlightFriend?: (id: string | null) => void;
+  onOpenFriendMenu?: (id: string, pos: { x: number; y: number }) => void;
   hasUnreadUpdate?: boolean;
   onOpenChangelog?: () => void;
   onDismissUpdate?: () => void;
