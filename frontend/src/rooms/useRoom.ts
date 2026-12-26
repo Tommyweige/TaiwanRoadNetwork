@@ -10,14 +10,14 @@ import {
   type RoomPathCode,
 } from "./roomLink";
 import {
-  answerSeatQuestions,
+  announceSeatTakeover,
   clearRoomTab,
   forgetSeat,
+  listenSeatTakeover,
   loadRoomTab,
   newSeatToken,
   rememberSeat,
   saveRoomTab,
-  seatHeldElsewhere,
   storedSeat,
   type RoomTabState,
 } from "./roomSession";
@@ -71,10 +71,10 @@ export interface RoomApi {
 /** Waits before each rejoin after an unexpected drop. The last delay repeats. */
 export const ROOM_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 8000, 8000] as const;
 /**
- * How long to keep rejoining before giving up. A little under the room program's
- * RESUME_GRACE_S (10 min), so a busy or sleeping tab still finds its seat.
+ * How long to keep rejoining before giving up. Just under the room program's
+ * RESUME_GRACE_S (15s), so an F5 refresh resumes cleanly while closed tabs vanish fast.
  */
-export const ROOM_RETRY_WINDOW_MS = 9 * 60_000;
+export const ROOM_RETRY_WINDOW_MS = 12_000;
 /** A rejoin that has not answered by then counts as failed. */
 export const ROOM_ATTEMPT_TIMEOUT_MS = 8000;
 /** How often an idle room socket checks that the server still answers. */
@@ -438,23 +438,37 @@ export function useRoom<R>(
         go(prior.resume);
         return;
       }
-      // A seat this browser had in the room before (tab closed, link opened again): take it
-      // back, unless a tab that is still open is using it.
+      // Always reuse this browser's seat token for this room and take over any older tab
+      // so clicking the link twice never leaves duplicate pins.
       const earlier = storedSeat(normalized);
       if (earlier === null) {
         go(newSeatToken());
         return;
       }
-      setConnecting(true);
-      void seatHeldElsewhere(earlier).then((held) => go(held ? newSeatToken() : earlier));
+      announceSeatTakeover(earlier);
+      go(earlier);
     },
     [begin, joinHello],
   );
 
-  // Tell a newly opened tab that this tab's seat is taken.
+  // Yield cleanly when another tab in the same browser takes over this seat.
   useEffect(
-    () => answerSeatQuestions((token) => selfIdRef.current !== null && loadRoomTab()?.resume === token),
-    [],
+    () =>
+      listenSeatTakeover(
+        (token) => selfIdRef.current !== null && loadRoomTab()?.resume === token,
+        () => {
+          stopRetrying();
+          generation.current += 1;
+          connRef.current?.close();
+          connRef.current = null;
+          selfIdRef.current = null;
+          clearRoomTab();
+          setConnecting(false);
+          setError("你已在另一個分頁開啟這個房間");
+          dispatchRef.current({ type: "roomLeft" });
+        },
+      ),
+    [stopRetrying],
   );
 
   const onLeave = useCallback(() => {

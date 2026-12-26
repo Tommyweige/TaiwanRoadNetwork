@@ -81,10 +81,11 @@ NAME_MAX = 20
 PASSWORD_MAX = 64
 MAX_MESSAGE_CHARS = 4096
 ROOM_TTL_S = 12 * 60 * 60
-# A phone that locks, or a tab busy drawing for a minute or two, comes back to its seat.
-# The browser keeps retrying for about this long too (frontend/src/rooms/useRoom.ts).
-RESUME_GRACE_S = 10 * 60.0
-REAP_EVERY_S = 5.0
+# Keep a dropped seat just long enough for an F5 refresh (1–3s), then clear it quickly.
+# Visitors who never placed a pin disappear even faster.
+RESUME_GRACE_S = 15.0
+UNPLACED_GRACE_S = 8.0
+REAP_EVERY_S = 2.0
 # Seat tokens the browser may choose: URL-safe, long enough not to guess.
 _TOKEN = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 # Two pins closer than this (degrees, about 30 m) count as the same spot.
@@ -260,6 +261,7 @@ class RoomHub:
         now: Callable[[], float] = time.monotonic,
         ttl_s: float = ROOM_TTL_S,
         grace_s: float = RESUME_GRACE_S,
+        unplaced_grace_s: float | None = None,
         max_rooms: int = MAX_ROOMS,
     ) -> None:
         self.rooms: dict[str, Room] = {}
@@ -267,6 +269,11 @@ class RoomHub:
         self.now = now
         self.ttl_s = ttl_s
         self.grace_s = grace_s
+        self.unplaced_grace_s = (
+            UNPLACED_GRACE_S
+            if unplaced_grace_s is None and grace_s == RESUME_GRACE_S
+            else (grace_s if unplaced_grace_s is None else unplaced_grace_s)
+        )
         self.max_rooms = max_rooms
         self._closing: set[int] = set()
         self._ws_ip: dict[int, str] = {}
@@ -289,7 +296,9 @@ class RoomHub:
             gone = [
                 member_id
                 for member_id, member in room.members.items()
-                if member.away_since is not None and now - member.away_since > self.grace_s
+                if member.away_since is not None
+                and now - member.away_since
+                > (self.grace_s if member.placed else self.unplaced_grace_s)
             ]
             if not gone:
                 continue

@@ -242,7 +242,7 @@ def test_resume_token_takes_back_the_same_seat():
     assert "resume" not in host.sent[-1]
     assert all("resume" not in friend for friend in host.sent[-1]["friends"])
     run(hub.disconnect(host))
-    clock["t"] = 30
+    clock["t"] = 5
     again = FakeWS()
     run(
         hub.handle(

@@ -133,7 +133,7 @@ describe("useRoom reconnect", () => {
     const ctx = await inRoomThenDrop();
     let clock = Date.now();
     const now = vi.spyOn(Date, "now").mockImplementation(() => clock);
-    for (const [index, delay] of ROOM_RETRY_DELAYS_MS.entries()) {
+    for (const [index, delay] of ROOM_RETRY_DELAYS_MS.slice(0, 3).entries()) {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(delay - 1);
       });
@@ -146,15 +146,15 @@ describe("useRoom reconnect", () => {
       act(() => FakeSocket.instances[index + 1]!.close());
       ctx.hook.rerender();
     }
-    // A busy tab is still within its seat's grace: keep the friends and the result.
+    // Still within the 12s grace window (1+2+4=7s): keep the friends and the result.
     expect(ctx.hook.result.current.panel.reconnecting).toBe(true);
     expect(ctx.state.room.selfId).toBe("f1");
     const sockets = FakeSocket.instances.length;
+    clock += ROOM_RETRY_WINDOW_MS;
     await act(async () => {
       await vi.advanceTimersByTimeAsync(8000);
     });
     expect(FakeSocket.instances.length).toBe(sockets + 1);
-    clock += ROOM_RETRY_WINDOW_MS;
     act(() => FakeSocket.instances[sockets]!.close());
     ctx.hook.rerender();
     expect(ctx.hook.result.current.panel.reconnecting).toBe(false);
@@ -312,11 +312,12 @@ describe("useRoom seat reuse across tabs", () => {
     expect(lastSent(FakeSocket.instances[0]!)).toMatchObject({ op: "join", code: "1234", resume: "earlier-seat-token-0123456789" });
   });
 
-  it("takes a fresh seat when an open tab answers that it holds the old one", async () => {
+  it("reuses and takes over the same seat when another tab in this browser opens the room", async () => {
     localStorage.setItem("trn.room-seat.1234", "held-seat-token-0123456789ab");
+    const taken: string[] = [];
     const other = new BroadcastChannel("trn-room-seat");
-    other.onmessage = (event: MessageEvent<{ ask?: string }>) => {
-      if (event.data?.ask) other.postMessage({ held: event.data.ask });
+    other.onmessage = (event: MessageEvent<{ take?: string }>) => {
+      if (event.data?.take) taken.push(event.data.take);
     };
     let state = initialSession<MapRun>();
     const dispatch = (action: Parameters<typeof sessionReducer<MapRun>>[1]) => {
@@ -325,11 +326,11 @@ describe("useRoom seat reuse across tabs", () => {
     const hook = renderHook(() => useRoom(dispatch, state.room.code, state.room.selfId, () => ({ lng: 121.5, lat: 25 }), null));
     await act(async () => {
       hook.result.current.panel.onJoin("1234", "", "");
-      await new Promise((resolve) => setTimeout(resolve, 400));
+      await new Promise((resolve) => setTimeout(resolve, 50));
     });
     other.close();
     const join = lastSent(FakeSocket.instances[0]!);
-    expect(join.resume).not.toBe("held-seat-token-0123456789ab");
-    expect((join.resume as string).length).toBeGreaterThanOrEqual(16);
+    expect(join.resume).toBe("held-seat-token-0123456789ab");
+    expect(taken).toEqual(["held-seat-token-0123456789ab"]);
   });
 });

@@ -111,13 +111,29 @@ export function seatHeldElsewhere(token: string, waitMs = SEAT_ASK_MS): Promise<
   });
 }
 
-/** Answer other tabs' questions while this tab holds a seat. Returns a stop function. */
-export function answerSeatQuestions(holds: (token: string) => boolean): () => void {
+/** Tell any other open tab holding `token` that this tab is taking over the single seat. */
+export function announceSeatTakeover(token: string): void {
+  const ch = channel();
+  if (ch === null) return;
+  try {
+    ch.postMessage({ take: token });
+  } finally {
+    ch.close();
+  }
+}
+
+/**
+ * Listen for another tab taking over this tab's seat (so one browser never leaves two pins).
+ * Returns a stop function.
+ */
+export function listenSeatTakeover(holds: (token: string) => boolean, onTaken: () => void): () => void {
   const ch = channel();
   if (ch === null) return () => {};
-  ch.onmessage = (event: MessageEvent<{ ask?: string }>) => {
+  ch.onmessage = (event: MessageEvent<{ ask?: string; take?: string }>) => {
     const ask = event.data?.ask;
     if (typeof ask === "string" && holds(ask)) ch.postMessage({ held: ask });
+    const take = event.data?.take;
+    if (typeof take === "string" && holds(take)) onTaken();
   };
   return () => ch.close();
 }
