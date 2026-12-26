@@ -671,6 +671,11 @@ class RoomHub:
                     resume = str(raw["resume"])
                     if not 0 <= slot < MAX_FRIENDS or not resume:
                         continue
+                    away_s = float(raw.get("away_s", 0.0))
+                    placed = bool(raw["placed"])
+                    limit = self.grace_s if placed else self.unplaced_grace_s
+                    if away_s > limit:
+                        continue
                     member = Member(
                         member_id=str(raw["id"]),
                         slot=slot,
@@ -678,10 +683,10 @@ class RoomHub:
                         color=FRIEND_COLORS[slot],
                         lng=float(raw["lng"]),
                         lat=float(raw["lat"]),
-                        placed=bool(raw["placed"]),
+                        placed=placed,
                         ws=None,
                         resume=resume,
-                        away_since=now - float(raw.get("away_s", 0.0)),
+                        away_since=now - away_s,
                     )
                     room.members[member.member_id] = member
                 if room.members:

@@ -62,6 +62,9 @@ export default function FriendList({
             {shared && mine && <span className="you-tag">你</span>}
             {/* Their browser dropped; the seat waits for it to come back. */}
             {shared && !mine && f.online === false && <span className="offline-tag">離線中</span>}
+            {shared && f.online !== false && f.placed === false && (
+              <span className="offline-tag">{mine ? "點地圖放點" : "未放點"}</span>
+            )}
             {!shared && (
               <button
                 type="button"

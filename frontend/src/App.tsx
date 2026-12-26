@@ -1230,11 +1230,15 @@ export default function App() {
 
 
   const isAnimating = solving || drawingRoutes || run?.player.status === "playing";
+  const mapMarkers = useMemo(
+    () => (isFixed ? fixedMarkers : friends.filter(friendPlaced)),
+    [isFixed, fixedMarkers, friends],
+  );
 
   return (
     <div className={isAnimating ? "app is-animating" : "app"}>
       <MapView
-        markers={isFixed ? fixedMarkers : friends}
+        markers={mapMarkers}
         run={run}
         onMapClick={onMapClick}
         onMoveMarker={isFixed ? onFixedMove : onMoveFriend}
