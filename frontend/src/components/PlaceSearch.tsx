@@ -70,6 +70,11 @@ export default function PlaceSearch({ mode, points, onPick, onOffIsland, getView
 
   useEffect(() => {
     setOverride(null);
+    setText("");
+    setState(IDLE);
+    setSuggestions([]);
+    setSuggestOpen(false);
+    setHighlight(null);
   }, [mode]);
 
   useEffect(() => {

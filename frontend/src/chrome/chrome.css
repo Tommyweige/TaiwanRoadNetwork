@@ -423,6 +423,11 @@
     font-size: 0.875rem;
     white-space: nowrap;
   }
+  /* Keep snap toast and search dropdown below the 放到 目的地/出發的人 switcher so nothing overlaps. */
+  .chrome-toolbar .chrome-search:has(.search-target-line) .status-rail,
+  .chrome-toolbar .chrome-search:has(.search-target-line) .search-results {
+    top: calc(100% + 56px);
+  }
   .chrome-toolbar .search-target-line .search-target {
     min-height: 30px;
     padding: 0 11px;

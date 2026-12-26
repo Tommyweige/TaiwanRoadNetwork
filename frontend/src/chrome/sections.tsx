@@ -488,7 +488,14 @@ export function AlgoBlock({ model }: { model: ChromeModel }) {
       )
     : null;
   return (
-    <details className="algo-details">
+    <details
+      className="algo-details"
+      onToggle={(event) => {
+        if (event.currentTarget.open) {
+          event.currentTarget.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+        }
+      }}
+    >
       <summary>演算法細節</summary>
       <SearchLegend />
       {model.animated && (
@@ -522,6 +529,16 @@ export function AlgoBlock({ model }: { model: ChromeModel }) {
         </>
       )}
       {(model.finished || !model.animated) && <MeetingDetails result={shown} />}
+      <p className="algo-author-link">
+        更多作品與技術筆記 →{" "}
+        <a
+          href="https://tommypan.com/?utm_source=yuenajian&utm_medium=algo"
+          target="_blank"
+          rel="noopener"
+        >
+          Tommy Pan ↗
+        </a>
+      </p>
     </details>
   );
 }
@@ -645,6 +662,15 @@ export function EditView({ model, phone = false }: { model: ChromeModel; phone?:
               warnings={model.warnings}
               emptyHint=""
             />
+            {model.friends.length === 0 && model.meetingFriendCount > 0 && (
+              <button
+                type="button"
+                className="link copy-friends-btn"
+                onClick={model.onCopyMeetingFriends}
+              >
+                帶入找集合點的朋友（{model.meetingFriendCount}）
+              </button>
+            )}
             {model.notice && <p className="warn">{model.notice}</p>}
           </section>
           {!phone && model.summaryLine && <PlacementWarning model={model} text={model.summaryLine} />}
@@ -947,8 +973,21 @@ export function Footnote({ model }: { model: ChromeModel }) {
   if (!model.graphText) return null;
   const isLoadedSummary = model.graphText.includes("個路口");
   return (
-    <p className="chrome-meta-footer" title={isLoadedSummary ? model.graphText : undefined}>
-      {isLoadedSummary ? "時間以均速 40 公里粗估，未含即時路況" : model.graphText}
-    </p>
+    <div className="chrome-meta-footer-wrap">
+      <p className="chrome-meta-footer" title={isLoadedSummary ? model.graphText : undefined}>
+        {isLoadedSummary ? "時間以均速 40 公里粗估，未含即時路況" : model.graphText}
+      </p>
+      <p className="chrome-meta-author">
+        由{" "}
+        <a
+          href="https://tommypan.com/?utm_source=yuenajian&utm_medium=footer"
+          target="_blank"
+          rel="noopener"
+        >
+          Tommy Pan ↗
+        </a>{" "}
+        製作
+      </p>
+    </div>
   );
 }

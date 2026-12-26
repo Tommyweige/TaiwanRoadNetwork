@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, Copy, Share2 } from "lucide-react";
+import { Check, Copy } from "lucide-react";
 import { schemeRouteColor, useColorScheme } from "../theme";
 import type { FairShop, Objective } from "../types/api";
 import { formatLocation } from "./format";
@@ -65,17 +65,6 @@ export default function ShopList({
   const copy = (mode: "copy" | "share" = "copy") => {
     void copyText(text).then((ok) => setCopyStatus({ mode, ok }));
   };
-  const share = () => {
-    const nav = navigator as Navigator & { share?: (data: { text: string }) => Promise<void> };
-    if (typeof nav.share === "function") {
-      void nav.share({ text }).catch((err: unknown) => {
-        if (err instanceof DOMException && err.name === "AbortError") return;
-        copy("share");
-      });
-      return;
-    }
-    copy("share");
-  };
 
   return (
     <section className="shop-list" aria-label={title}>
@@ -137,11 +126,7 @@ export default function ShopList({
       <div className="shop-list__share">
         <button type="button" onClick={() => copy("copy")}>
           <Copy size={14} aria-hidden />
-          {copyStatus?.mode === "copy" && copyStatus.ok ? "已複製" : "複製文字"}
-        </button>
-        <button type="button" onClick={share}>
-          <Share2 size={14} aria-hidden />
-          {copyStatus?.mode === "share" && copyStatus.ok ? "已複製" : "分享"}
+          {copyStatus?.mode === "copy" && copyStatus.ok ? "已複製" : "複製店家清單"}
         </button>
         {copyStatus !== null && (
           <span role="status" className="shop-list__share-status">

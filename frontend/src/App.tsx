@@ -19,6 +19,7 @@ import {
   toFixedSolveRequest,
 } from "./components/destination";
 import { formatKm } from "./components/format";
+import { driveTimeText } from "./components/resultView";
 import { friendPlaced, toFriendInputs, withFriendNames } from "./components/friends";
 import type { StepMode } from "./components/PlaybackControls";
 import { defaultTarget, suggestionCenter, type SearchTarget } from "./components/search";
@@ -34,6 +35,7 @@ import {
 import { useRoom } from "./rooms/useRoom";
 import { onTaiwanIsland } from "./map/island";
 import { initialSession, sessionReducer, type Mode } from "./components/session";
+import { useGooglePlaceId } from "./components/useGooglePlaceId";
 import { OBJECTIVE_LABEL, effectiveMeetingObjective } from "./components/objective";
 import { applySelectedShop } from "./components/shops";
 import DesktopChrome from "./chrome/DesktopChrome";
@@ -921,9 +923,13 @@ export default function App() {
   }, [run, friends, selectedShopId, mode]);
 
   const finished = run?.player.status === "finished";
+  const pointGooglePlaceId = useGooglePlaceId(finished && shownResult ? shownResult.meeting : null);
   const pointLabel = useMemo(
-    () => (finished && shownResult ? selectedPointLabel(shownResult.meeting) : null),
-    [finished, shownResult],
+    () =>
+      finished && shownResult
+        ? selectedPointLabel({ ...shownResult.meeting, googlePlaceId: pointGooglePlaceId })
+        : null,
+    [finished, shownResult, pointGooglePlaceId],
   );
 
   // On phones, bring the sheet to half once per run when its result appears, so the route draw-on is visible.
@@ -994,7 +1000,7 @@ export default function App() {
           : `找集合點 · ${friends.length} 位朋友`;
 
   const compareText = session.meeting.previous
-    ? `改用「${objectiveLabel(session.meeting.previous.objective)}」時：總距離 ${formatKm(session.meeting.previous.total_distance_m)}，最遠那位 ${formatKm(session.meeting.previous.max_distance_m)}`
+    ? `改用「${objectiveLabel(session.meeting.previous.objective)}」時：最遠${driveTimeText(session.meeting.previous.max_distance_m)}（${formatKm(session.meeting.previous.max_distance_m)}），總距離 ${formatKm(session.meeting.previous.total_distance_m)}`
     : null;
 
   const effectiveObjective =
@@ -1111,6 +1117,10 @@ export default function App() {
     canFixed: toFixedSolveRequest(friends, destination) !== null && !placementBlocked,
     onFixedSolve: () => void onFixedSolve(),
     showOneMoreHint: mode === "meeting" && friends.length === 1,
+    meetingFriendCount: session.meeting.friends.filter(friendPlaced).length,
+    onCopyMeetingFriends: () => {
+      dispatch({ type: "copyMeetingFriendsToFixed" });
+    },
     onSkipToEnd: () => resultRef.current?.scrollIntoView({ block: "start", behavior: scrollBehavior() }),
     drawingRoutes,
     roomMembers: session.meeting.friends.length,

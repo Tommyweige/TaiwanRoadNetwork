@@ -643,6 +643,9 @@ export default function MapView({
       text.textContent = pointLabel.text;
     }
     link.append(googleMapsIcon(), text);
+    link.title = "在 Google 地圖開啟";
+    link.addEventListener("pointerdown", (event) => event.stopPropagation());
+    link.addEventListener("mousedown", (event) => event.stopPropagation());
     link.addEventListener("click", (event) => event.stopPropagation());
     const marker = new maplibregl.Marker({ element: link, anchor: "bottom", offset: [0, -40] })
       .setLngLat([pointLabel.lon, pointLabel.lat])
@@ -1266,7 +1269,19 @@ export default function MapView({
               </span>
             )}
           </button>
-          <div id="map-attribution" className="map-attrib__body" hidden={!attribOpen} ref={attribBodyRef} />
+          <div id="map-attribution" className="map-attrib__body" hidden={!attribOpen}>
+            <div ref={attribBodyRef} />
+            <p className="map-attrib__author">
+              網站製作 ·{" "}
+              <a
+                href="https://tommypan.com/?utm_source=yuenajian&utm_medium=map_info"
+                target="_blank"
+                rel="noopener"
+              >
+                Tommy Pan ↗
+              </a>
+            </p>
+          </div>
         </div>
       </div>
   );

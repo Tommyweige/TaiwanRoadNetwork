@@ -68,6 +68,8 @@ export interface ChromeModel {
   canFixed: boolean;
   onFixedSolve: () => void;
   showOneMoreHint: boolean;
+  meetingFriendCount: number;
+  onCopyMeetingFriends: () => void;
   onSkipToEnd: () => void;
   drawingRoutes: boolean;
   /** Everyone in the shared room, whichever tab is open. */

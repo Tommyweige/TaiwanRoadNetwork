@@ -143,8 +143,8 @@ export default function ResultPanel({
                     <span className="swatch" style={{ background: color }} aria-hidden />
                     <span className="ranked__name">
                       <strong>{f.name}</strong>
-                      {objective === "minimax" && f.farthest && <span className="tag tag--amber">最遠</span>}
-                      {objective === "min_sum" && isNearest && <span className="tag tag--jade">最近</span>}
+                      {ranked.length >= 2 && f.farthest && <span className="tag tag--amber">最遠</span>}
+                      {objective === "min_sum" && isNearest && !f.farthest && <span className="tag tag--jade">最近</span>}
                     </span>
                     <span className="ranked__metric">
                       <span className="ranked__drive">開車{f.driveText}</span>

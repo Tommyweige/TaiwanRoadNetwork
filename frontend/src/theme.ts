@@ -20,7 +20,16 @@ function readStoredPreference(): ThemePreference {
 
 function applyRootColorScheme(pref: ThemePreference): void {
   if (typeof document === "undefined") return;
+  const resolved =
+    pref === "system"
+      ? typeof window !== "undefined" &&
+        typeof window.matchMedia === "function" &&
+        window.matchMedia(LIGHT_QUERY).matches
+        ? "light"
+        : "dark"
+      : pref;
   document.documentElement.style.colorScheme = pref === "system" ? "light dark" : pref;
+  document.documentElement.dataset.theme = resolved;
 }
 
 export function getThemePreference(): ThemePreference {

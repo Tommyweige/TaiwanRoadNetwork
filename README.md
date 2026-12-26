@@ -1,30 +1,49 @@
-# 台灣道路網路演算法遊樂場
+# 約哪見｜台灣找集合點（Taiwan Road Network）
 
-在台灣真實道路網上放幾位朋友的位置，看最短路徑演算法怎麼搜尋，並找出大家碰面的集合點。這是用來學習和觀察演算法的玩具，不是導航產品。
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](./LICENSE)
+[![Live Demo](https://img.shields.io/badge/Demo-taiwannetworkroad.tommypan.com-C83E2B)](https://taiwannetworkroad.tommypan.com/)
 
-能做的事：
+在台灣真實道路網上放上每位朋友的位置，一鍵找出大家最公平的聚餐集合點與附近真實店家，也能即時觀看最短路徑演算法的搜尋過程。
 
-- 在台灣地圖上點出 2 到 10 位朋友，每個位置會吸附到最近的可開車道路。
-- 對每位朋友各跑一次 Dijkstra，依你選的目標找出集合點：
-  - **大家都近**（預設）：所有朋友的道路距離加起來最短。
-  - **沒人太遠**：開最遠的那位朋友，距離盡量短。
-- 先選想去的種類（火鍋、燒肉、咖啡廳、餐廳、便利商店），再列出對大家最公平的真實店家：店名、類別、縣市和區，以及每人的道路距離。點一家店就畫出每人的路線，也可以把結果複製或分享到 LINE。店不會畫成地圖上的點。
-- 用顯卡播放每位朋友的搜尋動畫（各自一種顏色、同時播放），可以暫停、單步前進、單步後退、重播、直接跳到結果。
+- **線上試用**：<https://taiwannetworkroad.tommypan.com/>
+- **作者網站**：<https://tommypan.com/>
 
-全程在自己電腦上計算，不用付費 API。只有地圖圖磚會從 OpenStreetMap 線上載入。
+---
+
+## 核心特色
+
+- **全台灣真實路網**：一次預處理約 80 萬個路口、近 200 萬條道路，搭配 Numba 加速與 Web Worker 渲染，計算與介面互動都保持流暢。
+- **兩種集合模式**：
+  - **找集合點**（2–10 人）：支援 **`公平`**（縮短開最遠那位的距離）與 **`省時`**（所有人的總距離最短），3 人以上提供即時跨策略雙指標（分鐘＋公里）對比。
+  - **到指定地點**（1–10 人）：直接計算每位朋友到同一目的地的路線，並支援一鍵帶入「找集合點」裡已加的朋友。
+- **附近店家推薦與草稿多選**：
+  - 支援 **火鍋、燒肉、咖啡廳、便利商店、餐廳** 多選草稿（勾完按確認才一次搜尋，避免每點一個就重算）。
+  - 自動過濾不適合聚餐的 OSM 雜訊（手搖飲連鎖、蝦皮店到店／包裹櫃、烤肉飯／便當）。
+  - 支援一鍵複製店家清單貼到 LINE 群組。
+- **精準 Google 地圖連結（\$0 免費方案）**：
+  - 可選填 `GOOGLE_PLACES_API_KEY`，透過 Google Places API (New) 的 **IDs Only** 免費 SKU（強制鎖死 `X-Goog-FieldMask: places.id`，並於單元測試中防護）懶解析與 SQLite 永久快取，直接開啟該分店完整商家卡片。
+  - 未設定 Key 或查詢失敗時，自動無縫回退到精確經緯度座標紅針，避免連鎖店搜出一整區重複分店。
+- **多人共享地圖房間**：可另開輕量 `rooms.py` 服務同步朋友位置（不寫入檔案、不經第三方雲端），支援 4 位數房號、選填密碼與斷線自動重連。
+- **演算法視覺化**：按需載入搜尋動畫（每位朋友各自顏色同步擴散），支援暫停、單步前進／後退、進度拖曳、重播與跳到結果。
+- **克制、清爽的介面**：支援淺色／深色／自動主題（全站 UI 與底圖同步切換）、捷運與站名圖層，針對電腦與手機（含 360px/375px 小螢幕）分別最佳化。
+
+全程核心算路在自己的伺服器／電腦執行，不需要付費地圖 API。底圖圖磚與道路資料來自 OpenStreetMap / OpenFreeMap。
+
+---
 
 ## 需求
 
-- Windows 10 或 11
 - Python 3.12
 - Node.js 22（內含 npm）
 - git
 - 磁碟空間 1 GB 以上（台灣 OSM 資料約 330 MB，加上預處理快取）
 - 記憶體建議 16 GB 以上（預處理尖峰約 11 GB）
 
-以下指令都在 **PowerShell** 執行。除非特別說明，都在專案根目錄（`TaiwanRoadNetwork`）下執行。
+以下範例以 Windows **PowerShell** 說明（macOS / Linux 請改用 `.venv/bin/python` 與對應環境變數語法）。
 
-## 安裝與啟動
+---
+
+## 本機安裝與啟動
 
 ### 1. 下載專案
 
@@ -40,15 +59,13 @@ py -3.12 -m venv backend\.venv
 backend\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
 ```
 
-之後的指令都直接呼叫 `backend\.venv\Scripts\python.exe`，不需要先啟用虛擬環境（也就不會碰到 PowerShell 執行原則的限制）。
-
 ### 3. 下載台灣 OSM 資料
 
 ```powershell
 backend\.venv\Scripts\python.exe -u scripts\download_osm_data.py
 ```
 
-從 Geofabrik 下載約 330 MB 的 `taiwan-latest.osm.pbf`，存到 `backend\data\`。檔案已存在時會略過；要重新下載請加 `--force`。
+從 Geofabrik 下載 `taiwan-latest.osm.pbf`（約 330 MB）到 `backend\data\`。重抓請加 `--force`。
 
 ### 4. 預處理（約 2 分鐘）
 
@@ -57,9 +74,7 @@ $env:PYTHONUTF8 = "1"
 backend\.venv\Scripts\python.exe -u scripts\preprocess_osm.py
 ```
 
-這一步會建好路網（路口與道路）、縣市區界線和附近地點的快取，存到 `backend\data\cache\`。記憶體尖峰約 11 GB，執行時先關掉其他吃記憶體的程式。
-
-可用 `--pbf <檔案>` 指定其他 PBF，用 `--out <資料夾>` 指定其他快取位置。
+產生路網、縣市區界線與店家快取至 `backend\data\cache\`。
 
 ### 5. 啟動後端（埠 8000）
 
@@ -67,21 +82,21 @@ backend\.venv\Scripts\python.exe -u scripts\preprocess_osm.py
 backend\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --port 8000
 ```
 
-這個視窗保持開著。後端預設讀 `backend\data\cache`；快取放在別處時，啟動前先設環境變數 `TRN_CACHE_DIR`，例如 `$env:TRN_CACHE_DIR = "D:\其他位置\cache"`。還沒有快取時後端照樣能啟動，但找集合點會回報「尚未載入道路資料」。
+可選環境變數請參考 [`.env.example`](./.env.example)：
 
-### 6. 啟動房間（埠 8001，要一起看地圖才需要）
+| 變數 | 說明 | 預設值 |
+| --- | --- | --- |
+| `TRN_CACHE_DIR` | 預處理路網快取目錄 | `backend/data/cache` |
+| `GOOGLE_PLACES_API_KEY` | 選填；啟用免費 `IDs Only` Google Place ID 解析 | 未設定（回退精確座標） |
+| `TRN_GOOGLE_PLACE_CACHE` | `place_id` SQLite 快取路徑 | `<TRN_CACHE_DIR>/google_place_ids.sqlite` |
 
-再另開一個 PowerShell 視窗：
+### 6. 啟動房間服務（埠 8001，要多人一起看地圖才需要）
 
 ```powershell
 backend\.venv\Scripts\python.exe -m uvicorn app.rooms:app --app-dir backend --port 8001
 ```
 
-這個程式只記住房間裡每位朋友的位置，不算路、也不用道路快取。沒有啟動時，一個人自己放朋友、找集合點都不受影響。關掉這個視窗，房間和位置就消失，不會寫進檔案，也不會上傳到別處。
-
-連線意外中斷時，瀏覽器會自動用同一個座位重新加入（約 30 秒內重試），房間會替斷線的人保留座位 60 秒。正式站的 systemd 設定在 `deploy/`。
-
-### 7. 另開一個 PowerShell 視窗，安裝並啟動前端
+### 7. 安裝並啟動前端
 
 ```powershell
 cd frontend
@@ -89,81 +104,31 @@ npm ci
 npm run dev
 ```
 
-請用 `npm ci`，不要用 `npm install`（原因見下方「已知問題」）。前端開發伺服器會把 `/api` 轉給 `http://127.0.0.1:8000` 的後端，把 `/rooms` 轉給 `http://127.0.0.1:8001` 的房間程式。
+開啟 <http://localhost:5173>。
 
-### 8. 打開瀏覽器
+> **提醒**：請優先使用 `npm ci` 依照 `package-lock.json` 安裝相依套件（避開 npm 10.9.9 重新解析相依套件時可能當掉的已知問題）。
 
-前往 <http://localhost:5173>（Vite 預設網址；若埠被占用，以 `npm run dev` 顯示的網址為準）。
+---
 
-## 使用方式
+## 測試與檢查
 
-1. **放朋友**：在地圖上點一下，就放一位朋友。最少 2 位、最多 10 位。
-2. **改位置**：直接拖曳地圖上的朋友標記。
-3. **改名**：在朋友清單的名字欄位直接修改。
-4. **刪除**：按朋友名字旁的「移除」。
-5. **選目標**：按「大家都近」或「沒人太遠」。
-6. **設動畫總長**：在「動畫總長（秒）」輸入 1 到 120 秒，預設 5 秒。
-7. **找集合點**：先選想去的種類，再按「找集合點」。列出最公平的真實店家、縣市區，以及每人的道路距離。點一家就畫出路線，也可以複製文字貼到 LINE。
-8. **播放控制**：
-   - 「播放」／「暫停」／「繼續」：開始或暫停搜尋動畫。
-   - 「上一步」／「下一步」：一次移動總長的 1/50。
-   - 「重播」：從頭播放。
-   - 「跳到結果」：直接顯示搜尋完的畫面。
-
-## 一起看同一張地圖
-
-一個人用的時候不用開房間。要跟朋友看同一張地圖時，先把上面的房間程式和網頁都開在同一台電腦。
-
-1. 在「找集合點」裡按「開房間」。密碼可以不填；不填表示知道 4 位數代碼就能加入。
-2. 把代碼給朋友。朋友用瀏覽器打開**這台電腦**的網頁，輸入代碼（有設密碼就一併輸入），按「加入房間」。
-3. 每人只能拖曳自己的朋友。其他人的位置會即時更新，不能替別人移動。
-4. 「找集合點」仍由這台電腦的後端（埠 8000）計算。房間程式只同步位置。
-5. 離開房間，或關掉房間程式，就回到自己放朋友的用法。
-
-同一台電腦自己開兩個瀏覽器分頁，也可以互相加入，用來先試。
-
-朋友在同一個網路、要用自己的電腦打開時，啟動前端改成：
+CI（[`.github/workflows/ci.yml`](./.github/workflows/ci.yml)）會自動執行後端 `ruff`、`pytest` 與前端 `lint`、`test`、`build`。
 
 ```powershell
-npm run dev -- --host
-```
+# 後端（專案根目錄）
+backend\.venv\Scripts\python.exe -m ruff check backend scripts tests
+backend\.venv\Scripts\python.exe -m pytest -q
 
-請他們打開 `http://<這台電腦的區網 IP>:5173`（IP 可用 `ipconfig` 查看）。網頁、後端和房間程式都留在這台電腦；瀏覽器只連這個網址。這個程式不綁網域。以後若要把網址指到自己的網域，那是 DNS 的事，不在這裡設定。
-
-## 已知問題：npm 10.9.9 會當掉
-
-npm 10.9.9 在需要重新解析相依套件時會當掉。
-
-- 安裝套件一律用 `npm ci`，它照 `package-lock.json` 安裝，不會重新解析。
-- 要新增套件時，必須指定確切版本，並加上 `--before=<日期>`，例如：
-
-  ```powershell
-  npm install 套件@1.2.3 --before=2026-11-13
-  ```
-
-## 跑測試
-
-推上 GitHub 後 CI 會自動跑後端 ruff、pytest 與前端 lint、測試、build；本機可用相同指令。
-
-後端測試和 lint（在專案根目錄）：
-
-```powershell
-backend\.venv\Scripts\python.exe -m pytest
-backend\.venv\Scripts\ruff.exe check backend scripts tests
-```
-
-前端測試、lint 和型別檢查（在 `frontend` 資料夾，先跑過 `npm ci`）：
-
-```powershell
+# 前端（frontend 目錄）
 cd frontend
-npm test
 npm run lint
-npx tsc -p tsconfig.json
+npm test
+npm run build
 ```
 
-## 更新資料
+---
 
-OpenStreetMap 資料會持續更新。要換成最新資料，重新下載 PBF 再重跑預處理即可：
+## 更新 OSM 資料
 
 ```powershell
 backend\.venv\Scripts\python.exe -u scripts\download_osm_data.py --force
@@ -171,37 +136,51 @@ $env:PYTHONUTF8 = "1"
 backend\.venv\Scripts\python.exe -u scripts\preprocess_osm.py
 ```
 
-做完後重新啟動後端，讓它讀新的快取。
+完成後重新啟動後端以載入新快取。
 
-## 資料來源與授權
+---
 
-- 地圖圖磚和道路、行政區、地點資料都來自 OpenStreetMap，© OpenStreetMap contributors，以 ODbL 授權釋出（<https://www.openstreetmap.org/copyright>）。
-- 台灣 OSM 資料從 Geofabrik 下載（<https://download.geofabrik.de/asia/taiwan.html>）。
+## 資料來源與授權聲明
+
+- 地圖圖磚、道路、行政區與店家資料來自 **OpenStreetMap**（© OpenStreetMap contributors，依 **ODbL** 授權釋出：<https://www.openstreetmap.org/copyright>），透過 **OpenFreeMap** / **OpenMapTiles** 與 **Geofabrik** 取得。
+- 捷運路線與顏色參考臺北捷運、桃園捷運、臺中捷運、高雄捷運公開資料。
+
+---
 
 ## 已知限制
 
-- 只算可開車的道路（含服務道路），遵守單行道方向；不算步行或大眾運輸。
-- 不考慮轉彎限制。
-- 地圖可以自由放大、縮小、平移。選點只沿台灣本島海岸線：海上，以及澎湖、金門、馬祖、大陸，不能選，也不檢查。
-- 不含渡輪：和本島路網不相連時（例如綠島），會顯示「無法開車到達」，不計算集合點。
-- 結果只限分析區域內，不保證是全台灣的最佳解。
-- 可能還有其他同樣好的集合點，畫面只顯示其中一個。
+- 僅計算可開車道路（含服務道路），遵守單行道方向；尚未計算步行或大眾運輸時刻表。
+- 不考慮轉彎限制與即時路況（預估時間以平均時速 40 公里粗估）。
+- 選點限於台灣本島海岸線內，不含渡輪與離島（金門、澎湖、馬祖、綠島等）。
+- 結果為演算法依圖論規則選出的公平解，可能存在其他同等接近的路口。
+
+---
 
 ## 專案結構
 
 | 資料夾 | 說明 |
 | --- | --- |
-| `backend/app/` | FastAPI 後端：路網載入、道路吸附、Dijkstra、集合點計算、縣市區與附近地點查詢。`rooms.py` 是可另開的房間程式，只同步朋友位置 |
-| `backend/data/` | 下載的 PBF 和預處理快取（不進 git） |
-| `scripts/` | 下載 OSM 資料和預處理的腳本 |
-| `tests/` | 後端 pytest 測試 |
-| `frontend/` | React + MapLibre GL + deck.gl 前端（Vite） |
-| `docs/spec.md` | 專案規格 |
-| `docs/adr/` | 架構決策紀錄 |
-| `GLOSSARY.md` | 專案用詞定義 |
+| `backend/app/` | FastAPI 後端：路網載入、吸附、Dijkstra、集合點與公平店家排序、Google `IDs Only` 解析快取、`rooms.py` 共享房間 |
+| `backend/tests/` | 後端單元測試（含 Google Places 免費 FieldMask 防護測試、店家過濾測試） |
+| `frontend/` | React + TypeScript + MapLibre GL + deck.gl 前端（Vite） |
+| `scripts/` | OSM 下載與預處理腳本 |
+| `deploy/` | 正式站 systemd 與 Caddy 設定範本 |
+| `docs/` | 規格文件與架構決策紀錄（ADR） |
 
 架構決策紀錄：
 
 - [0001 一次預處理全台灣道路，而不是每次從 PBF 切區域](docs/adr/0001-preprocess-whole-taiwan-once.md)
 - [0002 用 MapLibre GL + deck.gl 取代 Leaflet](docs/adr/0002-maplibre-deckgl-instead-of-leaflet.md)
 - [0003 房間由自己啟動的程式同步位置，不經雲端](docs/adr/0003-self-hosted-map-rooms.md)
+
+---
+
+## 授權條款（License）
+
+本專案採用 **GNU Affero General Public License v3.0（AGPL-3.0）** 授權，完整條款請參閱 [`LICENSE`](./LICENSE)。
+
+若你修改本專案並透過網路對外提供服務，依 AGPL-3.0 規定須以相同授權公開修改後的原始碼。
+
+---
+
+Made by [Tommy Pan](https://tommypan.com/) · Live at [taiwannetworkroad.tommypan.com](https://taiwannetworkroad.tommypan.com/)

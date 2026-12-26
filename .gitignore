@@ -4,9 +4,17 @@ outputs/
 logs/
 *.log
 .env
+.env.*
+!.env.example
 .claude/settings.local.json
 __pycache__/
 .scratch/
+
+# Local caches & build info
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+frontend/tsconfig.tsbuildinfo
 
 # Python
 .venv/

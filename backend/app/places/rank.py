@@ -91,6 +91,32 @@ def _is_helpful_name(name: str) -> bool:
     return stripped != "" and stripped not in _UNHELPFUL_NAMES
 
 
+_PARCEL_LOCKER_MARKERS = (
+    "蝦皮店到店",
+    "蝦皮",
+    "智取店",
+    "momo店",
+    "pchome",
+    "包裹",
+)
+_BENTO_YAKINIKU_MARKERS = (
+    "烤肉飯",
+    "燒肉飯",
+    "燒肉丼",
+    "便當",
+    "自助餐",
+)
+
+
+def _is_meetup_friendly(name: str, matched: set[str], selected: set[str]) -> bool:
+    """Drop parcel pickup lockers from 便利商店 and bento shops from 燒肉."""
+    low = name.strip().lower()
+    active = matched & selected
+    if active == {"convenience"} and any(marker in low for marker in _PARCEL_LOCKER_MARKERS):
+        return False
+    return not (active == {"yakiniku"} and any(marker in low for marker in _BENTO_YAKINIKU_MARKERS))
+
+
 def _ids(value: object) -> set[str]:
     if value is None or (isinstance(value, float) and math.isnan(value)):
         return set()
@@ -132,6 +158,8 @@ def rank_shops(
             continue
         name = str(rec.name)
         if not _is_helpful_name(name):
+            continue
+        if not _is_meetup_friendly(name, matched, selected):
             continue
         node = int(getattr(rec, "node_id", -1))
         if node < 0:

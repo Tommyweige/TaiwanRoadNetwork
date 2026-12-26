@@ -416,12 +416,15 @@ def suggest_metro_stations(q: str, center_lon: float, center_lat: float, limit: 
     if collapsed == "":
         return []
     norm = match_key(collapsed)
+    # Taiwanese users frequently type "松山車站" / "南港車站" for stations indexed as "松山" / "南港".
+    alt_norm = norm.removesuffix("車站") if norm.endswith("車站") and len(norm) > 2 else norm
+    queries = {norm, alt_norm}
     lat0 = math.radians(center_lat)
     cos_lat = math.cos(lat0)
     hits: list[tuple[float, dict]] = []
     for station in _metro_station_index().values():
         keys = {match_key(label) for label in _station_search_keys(station.name)}
-        if not any(k.startswith(norm) or norm in k for k in keys):
+        if not any(k.startswith(q_key) or q_key in k for q_key in queries for k in keys):
             continue
         dx = math.radians(station.lon - center_lon) * cos_lat
         dy = math.radians(station.lat - center_lat)

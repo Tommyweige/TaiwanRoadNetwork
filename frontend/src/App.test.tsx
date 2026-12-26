@@ -488,7 +488,7 @@ describe("App", () => {
     await waitFor(() => expect(fakeApi.solve).toHaveBeenCalledTimes(1));
     expect((fakeApi.solve.mock.calls[0]![0] as SolveRequest).objective).toBe("min_sum");
 
-    expect(await screen.findByText("改用「公平」時：總距離 1.00 公里，最遠那位 0.80 公里")).toBeTruthy();
+    expect(await screen.findByText("改用「公平」時：最遠約 1 分鐘（0.80 公里），總距離 1.00 公里")).toBeTruthy();
   });
 
   it("scrolls to the result every time 看結果 is pressed", async () => {
@@ -1438,7 +1438,7 @@ describe("App", () => {
     const expectedUrl = "https://www.google.com/maps/search/?api=1&query=25.06,121.57";
     expect(screen.getByRole("link", { name: /綠鍋/ }).getAttribute("href")).toBe(expectedUrl);
 
-    await user.click(screen.getByRole("button", { name: "複製文字" }));
+    await user.click(screen.getByRole("button", { name: "複製店家清單" }));
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining("綠鍋（火鍋，臺北市 信義區）"));
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining(expectedUrl));
     expect(await screen.findByText("已複製，可以貼到 LINE")).toBeTruthy();

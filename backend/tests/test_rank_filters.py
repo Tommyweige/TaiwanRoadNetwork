@@ -1,0 +1,33 @@
+"""Tests ensuring non-meetup OSM noise is filtered out of shop rankings."""
+
+from __future__ import annotations
+
+import pandas as pd
+
+from app.places.rank import rank_shops
+
+
+def test_filters_parcel_lockers_from_convenience_and_bento_from_yakiniku() -> None:
+    places = pd.DataFrame(
+        [
+            {"place_id": "1", "name": "蝦皮店到店 台北寶興店", "category_ids": "convenience", "lon": 121.5, "lat": 25.03, "node_id": 1},
+            {"place_id": "2", "name": "7-ELEVEN 寶興門市", "category_ids": "convenience", "lon": 121.501, "lat": 25.031, "node_id": 2},
+            {"place_id": "3", "name": "全家便利商店", "category_ids": "convenience", "lon": 121.502, "lat": 25.032, "node_id": 3},
+            {"place_id": "4", "name": "吉野烤肉飯", "category_ids": "yakiniku,restaurant", "lon": 121.503, "lat": 25.033, "node_id": 4},
+            {"place_id": "5", "name": "屋馬燒肉", "category_ids": "yakiniku,restaurant", "lon": 121.504, "lat": 25.034, "node_id": 5},
+        ]
+    )
+    dists = {
+        "a": {1: 100.0, 2: 200.0, 3: 300.0, 4: 120.0, 5: 250.0},
+        "b": {1: 100.0, 2: 200.0, 3: 300.0, 4: 120.0, 5: 250.0},
+    }
+
+    conv = rank_shops(places, dists, ["convenience"], "minimax")
+    assert [s["name"] for s in conv] == ["7-ELEVEN 寶興門市", "全家便利商店"]
+
+    yk = rank_shops(places, dists, ["yakiniku"], "minimax")
+    assert [s["name"] for s in yk] == ["屋馬燒肉"]
+
+    # When restaurant is selected explicitly, 吉野烤肉飯 can still show up as a general restaurant.
+    rest = rank_shops(places, dists, ["restaurant"], "minimax")
+    assert "吉野烤肉飯" in [s["name"] for s in rest]

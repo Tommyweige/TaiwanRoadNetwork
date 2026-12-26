@@ -60,6 +60,77 @@
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
+/* Explicit manual theme overrides so EVERY browser switches both map AND UI chrome immediately. */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f4f3ef;
+  --text: #14171a;
+  --muted: #555d66;
+  --field: #f2f3f5;
+  --field-hover: #e7e9ed;
+  --line: #d8dce2;
+  --line-soft: #eaedf0;
+  --surface: #ffffff;
+  --grouped: #ffffff;
+  --glass-bg: #ffffff;
+  --sheet-bg: #ffffff;
+  --sheet-bg-solid: #ffffff;
+  --popover-bg: #ffffff;
+  --glass-rim: #d8dce2;
+  --glass-shadow-sm: rgba(0, 0, 0, 0.05);
+  --glass-shadow-lg: rgba(0, 0, 0, 0.1);
+  --accent: #c83e2b;
+  --accent-soft: rgba(200, 62, 43, 0.08);
+  --tint-text: #0b57d0;
+  --tint-fill: #181b1f;
+  --tint-fill-hover: #2c3138;
+  --tint-soft: rgba(11, 87, 208, 0.08);
+  --on-tint: #ffffff;
+  --brand-mark-bg: #c83e2b;
+  --amber-bg: #fef3c7;
+  --amber-text: #92400e;
+  --warn: #92400e;
+  --warn-bg: #fffbeb;
+  --error: #b42318;
+  --error-bg: #fef3f2;
+  --focus: #0b57d0;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0d1014;
+  --text: #f1f3f5;
+  --muted: #9ea6b0;
+  --field: #1e2228;
+  --field-hover: #272c33;
+  --line: #2b3038;
+  --line-soft: #20242a;
+  --surface: #14171b;
+  --grouped: #14171b;
+  --glass-bg: #14171b;
+  --sheet-bg: #14171b;
+  --sheet-bg-solid: #14171b;
+  --popover-bg: #1a1e24;
+  --glass-rim: #2b3038;
+  --glass-shadow-sm: rgba(0, 0, 0, 0.25);
+  --glass-shadow-lg: rgba(0, 0, 0, 0.4);
+  --accent: #e85d47;
+  --accent-soft: rgba(232, 93, 71, 0.14);
+  --tint-text: #7ab0ff;
+  --tint-fill: #f1f3f5;
+  --tint-fill-hover: #ffffff;
+  --tint-soft: rgba(122, 176, 255, 0.14);
+  --on-tint: #121417;
+  --brand-mark-bg: #e0523d;
+  --amber-bg: rgba(245, 196, 81, 0.16);
+  --amber-text: #fcd34d;
+  --warn: #f5c451;
+  --warn-bg: rgba(245, 196, 81, 0.12);
+  --error: #ff858e;
+  --error-bg: rgba(255, 100, 110, 0.14);
+  --focus: #7ab0ff;
+}
+
 .nowrap {
   white-space: nowrap;
 }
@@ -868,6 +939,14 @@ button.outline.solve-cancel {
   color: var(--muted);
   opacity: 0.78;
 }
+.copy-friends-btn {
+  margin-top: 6px;
+  min-height: 36px;
+  padding: 0;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--accent);
+}
 .room-divider {
   display: flex;
   align-items: center;
@@ -1580,6 +1659,61 @@ button.outline.solve-cancel {
 .algo-details summary {
   cursor: pointer;
   padding: 6px 0;
+}
+.algo-details dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin: 8px 0 0;
+  font-size: 0.8125rem;
+}
+.algo-details dt {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.algo-details dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.algo-author-link {
+  margin: 10px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.algo-author-link a,
+.chrome-meta-author a,
+.map-attrib__author a {
+  color: var(--text);
+  font-weight: 500;
+  text-decoration: none;
+  border-bottom: 1px solid var(--line);
+}
+.algo-author-link a:hover,
+.chrome-meta-author a:hover,
+.map-attrib__author a:hover {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+.chrome-meta-footer-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.chrome-meta-author {
+  margin: 0;
+  text-align: center;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.map-attrib__author {
+  margin: 8px 0 0;
+  padding-top: 6px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 0.75rem;
+  color: var(--muted);
 }
 .algo-step-mode {
   display: flex;
