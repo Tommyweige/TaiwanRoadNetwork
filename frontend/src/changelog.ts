@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   items: string[];
 }
 
-export const APP_VERSION: string = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "1.4.1";
+export const APP_VERSION: string = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "1.4.2";
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
+  {
+    version: "1.4.2",
+    date: "2026-12-26",
+    headline: "強化安全防護、手機版面與鍵盤無障礙體驗",
+    items: [
+      "強化連線安全與防濫用保護：補齊各 API 限流與房間密碼／代碼防護，升級 HTTPS 安全標頭與 WebSocket 來源驗證。",
+      "最佳化鍵盤操作與無障礙體驗：彈窗支援焦點鎖定與關閉後還原、路線比較列表可用鍵盤切換高亮，並提升深色模式文字對比度。",
+      "改善手機與橫向螢幕版面：調整面板高度上限、搜尋下拉選單與「…」選單圖層疊放，以及分頁圓點與複製連結提示。",
+      "更新文案與隱私說明：明確標示 Google 地圖／OpenStreetMap 備援來源、LINE 分享補上預估車程分鐘數，並完整支援 20 位朋友改名與帶入目的地模式。",
+    ],
+  },
   {
     version: "1.4.1",
     date: "2026-12-26",
