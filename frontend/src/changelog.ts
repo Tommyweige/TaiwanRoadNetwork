@@ -5,9 +5,19 @@ export interface ChangelogEntry {
   items: string[];
 }
 
-export const APP_VERSION: string = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "1.3.0";
+export const APP_VERSION: string = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "1.3.1";
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
+  {
+    version: "1.3.1",
+    date: "2026-12-26",
+    headline: "改為可翻頁的 4 張使用說明卡片",
+    items: [
+      "將原本塞在右側欄的範例卡片移出，改為首次造訪時跳出的 4 頁可翻頁、可滑動導覽卡片（支援鍵盤左右鍵與 Esc）。",
+      "最後一頁保留 3 組一鍵台灣範例（台北找火鍋／台中喝咖啡／高雄吃燒肉），右欄保持乾淨俐落。",
+      "之後可隨時從空白右欄或地圖左下角「i」選單點選「使用說明」再次開啟。",
+    ],
+  },
   {
     version: "1.3.0",
     date: "2026-12-26",

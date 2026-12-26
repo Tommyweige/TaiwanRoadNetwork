@@ -104,6 +104,7 @@ export interface ChromeModel {
   hasUnreadUpdate?: boolean;
   onOpenChangelog?: () => void;
   onDismissUpdate?: () => void;
+  onOpenOnboarding?: () => void;
   onLoadDemo?: (preset: DemoPreset) => void;
 }
 

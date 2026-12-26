@@ -95,6 +95,8 @@ interface Props {
   hasUnreadUpdate?: boolean;
   /** Opens the changelog dialog from the map info popover. */
   onOpenChangelog?: () => void;
+  /** Opens the flippable onboarding walkthrough cards from the map info popover. */
+  onOpenOnboarding?: () => void;
   /** Plans a camera move whenever `seq` changes. */
   camera?: CameraRequest | null;
   /** A map click waiting for confirmation; shows a popup there. */
@@ -407,6 +409,7 @@ export default function MapView({
   onHoverMarker,
   hasUnreadUpdate = false,
   onOpenChangelog,
+  onOpenOnboarding,
   camera,
   pending,
   pendingLabel,
@@ -1314,17 +1317,33 @@ export default function MapView({
             </p>
             <div className="map-attrib__version">
               <span>約哪見 v{APP_VERSION}</span>
-              {onOpenChangelog && (
-                <button
-                  type="button"
-                  className="map-attrib__changelog"
-                  onClick={() => {
-                    setAttribOpen(false);
-                    onOpenChangelog();
-                  }}
-                >
-                  更新紀錄
-                </button>
+              {(onOpenOnboarding || onOpenChangelog) && (
+                <span className="map-attrib__links">
+                  {onOpenOnboarding && (
+                    <button
+                      type="button"
+                      className="map-attrib__changelog"
+                      onClick={() => {
+                        setAttribOpen(false);
+                        onOpenOnboarding();
+                      }}
+                    >
+                      使用說明
+                    </button>
+                  )}
+                  {onOpenChangelog && (
+                    <button
+                      type="button"
+                      className="map-attrib__changelog"
+                      onClick={() => {
+                        setAttribOpen(false);
+                        onOpenChangelog();
+                      }}
+                    >
+                      更新紀錄
+                    </button>
+                  )}
+                </span>
               )}
             </div>
           </div>

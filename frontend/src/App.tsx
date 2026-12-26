@@ -23,6 +23,7 @@ import { driveTimeText } from "./components/resultView";
 import { hasUnreadUpdate, markUpdateSeen } from "./changelog";
 import ChangelogDialog from "./components/ChangelogDialog";
 import type { DemoPreset } from "./components/demoPresets";
+import OnboardingCards, { hasSeenOnboarding, markOnboardingSeen } from "./components/OnboardingCards";
 import { friendPlaced, toFriendInputs, withFriendNames } from "./components/friends";
 import type { StepMode } from "./components/PlaybackControls";
 import { defaultTarget, suggestionCenter, type SearchTarget } from "./components/search";
@@ -144,6 +145,14 @@ export default function App() {
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [highlightedFriendId, setHighlightedFriendId] = useState<string | null>(null);
   const [changelogOpen, setChangelogOpen] = useState(false);
+  const [onboardingOpen, setOnboardingOpen] = useState(
+    () => !hasSeenOnboarding() && roomCodeFromPath(window.location.pathname) === null,
+  );
+  const openOnboarding = () => setOnboardingOpen(true);
+  const closeOnboarding = () => {
+    markOnboardingSeen();
+    setOnboardingOpen(false);
+  };
   const [unreadUpdate, setUnreadUpdate] = useState(() => hasUnreadUpdate());
   const openChangelog = () => {
     markUpdateSeen();
@@ -1179,6 +1188,7 @@ export default function App() {
     onHighlightFriend: setHighlightedFriendId,
     hasUnreadUpdate: unreadUpdate,
     onOpenChangelog: openChangelog,
+    onOpenOnboarding: openOnboarding,
     onDismissUpdate: dismissUpdate,
     onLoadDemo,
     onOpenRoomPanel: () => {
@@ -1233,6 +1243,7 @@ export default function App() {
         onHoverMarker={setHighlightedFriendId}
         hasUnreadUpdate={unreadUpdate}
         onOpenChangelog={openChangelog}
+        onOpenOnboarding={openOnboarding}
         onOffIsland={() => showPlacementMessage("off-island")}
         fitPadding={fitPadding(isPhone, sheetSize, viewportHeight, inspectorOpen, isFixed, session.room.selfId !== null)}
         controlsHost={isPhone ? controlsHost : null}
@@ -1272,6 +1283,7 @@ export default function App() {
         <DesktopChrome model={model} open={inspectorOpen} onToggle={() => setInspectorOpen((value) => !value)} />
       )}
       <ChangelogDialog open={changelogOpen} onClose={() => setChangelogOpen(false)} />
+      <OnboardingCards open={onboardingOpen} onClose={closeOnboarding} onLoadDemo={onLoadDemo} />
     </div>
   );
 }

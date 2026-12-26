@@ -977,6 +977,288 @@ button.outline.solve-cancel {
   font-weight: 600;
   color: var(--muted);
 }
+.sheet-lead__privacy {
+  margin: 10px 0 0;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.sheet-lead__guide {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* Flippable 4-card onboarding walkthrough modal */
+.onboarding-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 65;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(15, 20, 26, 0.58);
+}
+.onboarding-dialog {
+  width: min(460px, 100%);
+  max-height: min(88vh, 640px);
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.34);
+  overflow: hidden;
+  touch-action: pan-y;
+}
+.onboarding-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px 0;
+}
+.onboarding-step {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.onboarding-skip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+.onboarding-skip:hover {
+  color: var(--text);
+  background: var(--field);
+}
+.onboarding-stage {
+  padding: 12px 20px 18px;
+  overflow-y: auto;
+  flex: 1 1 auto;
+}
+.onboarding-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.onboarding-card h2 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 4px 0 0;
+  font-size: 1.125rem;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--text);
+}
+.onboarding-inline-icon {
+  flex: 0 0 auto;
+  color: var(--accent);
+}
+.onboarding-card > p {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.onboarding-lead {
+  margin-bottom: 2px;
+}
+.onboarding-visual {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--field);
+}
+.onboarding-visual--image {
+  aspect-ratio: 1200 / 630;
+}
+.onboarding-visual--image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.onboarding-visual--mock {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+}
+.ob-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ob-chip {
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+.ob-chip.is-on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 600;
+}
+.ob-shop {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.ob-shop strong {
+  font-size: 0.875rem;
+  font-weight: 650;
+  color: var(--text);
+}
+.ob-shop span {
+  font-size: 0.75rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.ob-shop.is-dim {
+  opacity: 0.78;
+}
+.ob-room-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8125rem;
+  font-weight: 650;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.ob-room-tag {
+  margin-left: auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 0.7rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+.ob-members {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ob-member {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--text);
+}
+.ob-member i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.ob-privacy {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.ob-privacy svg {
+  flex: 0 0 auto;
+  color: var(--accent);
+}
+.onboarding-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line-soft);
+  background: var(--surface);
+}
+.onboarding-nav,
+.onboarding-next {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.onboarding-nav:hover:not(:disabled),
+.onboarding-next:hover {
+  border-color: var(--text);
+}
+.onboarding-nav:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.onboarding-next.is-finish {
+  border-color: var(--text);
+  background: var(--text);
+  color: var(--surface);
+}
+.onboarding-next.is-finish:hover {
+  opacity: 0.9;
+}
+.onboarding-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.onboarding-dot {
+  width: 7px;
+  height: 7px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--line);
+  cursor: pointer;
+  transition: width 160ms var(--ease), background-color 160ms var(--ease);
+}
+.onboarding-dot.is-active {
+  width: 18px;
+  background: var(--accent);
+}
 .demo-cards {
   display: flex;
   flex-direction: column;
@@ -1082,6 +1364,11 @@ button.outline.solve-cancel {
   font-size: 0.75rem;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+}
+.map-attrib__links {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
 }
 .map-attrib__changelog {
   padding: 0;

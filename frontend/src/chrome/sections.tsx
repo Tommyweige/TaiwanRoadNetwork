@@ -3,7 +3,6 @@ import { Copy, LocateFixed, Search, TriangleAlert, Users, X } from "lucide-react
 import FriendStats from "../components/FriendStats";
 import FriendList, { RowWarning } from "../components/FriendList";
 import { APP_VERSION, CHANGELOG } from "../changelog";
-import DemoCards from "../components/DemoCards";
 import { MAX_FRIENDS, friendPlaced } from "../components/friends";
 import PlaybackControls from "../components/PlaybackControls";
 import Pseudocode from "../components/Pseudocode";
@@ -632,8 +631,18 @@ function DesktopEditLead({ model }: { model: ChromeModel }) {
               )}
             </div>
           )}
-          {emptyMeeting && !inRoom && model.onLoadDemo && (
-            <DemoCards onSelect={model.onLoadDemo} disabled={model.solving} />
+          {emptyMeeting && !inRoom && (
+            <p className="sheet-lead__privacy">
+              免登入・不儲存定位紀錄・房間 12 小時自動過期。
+              {model.onOpenOnboarding && (
+                <>
+                  {" "}
+                  <button type="button" className="link sheet-lead__guide" onClick={model.onOpenOnboarding}>
+                    使用說明
+                  </button>
+                </>
+              )}
+            </p>
           )}
         </div>
       )}
@@ -754,9 +763,6 @@ export function EditView({ model, phone = false }: { model: ChromeModel; phone?:
               ownFriendId={model.room.selfId}
               emptyHint={phone ? "" : "點地圖或上方搜尋新增第一位朋友"}
             />
-            {phone && !inRoom && model.friends.length === 0 && model.onLoadDemo && (
-              <DemoCards onSelect={model.onLoadDemo} disabled={model.solving} />
-            )}
           </section>
           {!phone && model.summaryLine && <PlacementWarning model={model} text={model.summaryLine} />}
           <SolveControls
