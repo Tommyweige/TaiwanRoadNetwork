@@ -4,6 +4,7 @@ import { maplibregl } from "./maplibreSetup";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { createPortal } from "react-dom";
+import { APP_VERSION } from "../changelog";
 import type { Player } from "../animation/player";
 import type { Friend } from "../components/friends";
 import type { MetroRoute, SolveOk, ViewBox } from "../types/api";
@@ -88,6 +89,12 @@ interface Props {
   ownFriendId?: string | null;
   /** Friend hovered/selected in the inspector, highlighted on the map in spotlight mode. */
   highlightedFriendId?: string | null;
+  /** Fired when the pointer enters or leaves a friend marker pin on the map. */
+  onHoverMarker?: (id: string | null) => void;
+  /** Unread changelog version badge dot on the map info button. */
+  hasUnreadUpdate?: boolean;
+  /** Opens the changelog dialog from the map info popover. */
+  onOpenChangelog?: () => void;
   /** Plans a camera move whenever `seq` changes. */
   camera?: CameraRequest | null;
   /** A map click waiting for confirmation; shows a popup there. */
@@ -397,6 +404,9 @@ export default function MapView({
   labelResult,
   ownFriendId = null,
   highlightedFriendId = null,
+  onHoverMarker,
+  hasUnreadUpdate = false,
+  onOpenChangelog,
   camera,
   pending,
   pendingLabel,
@@ -459,6 +469,8 @@ export default function MapView({
   ownFriendIdRef.current = ownFriendId;
   const highlightedFriendIdRef = useRef(highlightedFriendId);
   highlightedFriendIdRef.current = highlightedFriendId;
+  const onHoverMarkerRef = useRef(onHoverMarker);
+  onHoverMarkerRef.current = onHoverMarker;
   /** Redraws the current run's frame; null when there is no run. */
   const drawRef = useRef<(() => void) | null>(null);
   const scheme = useColorScheme();
@@ -584,6 +596,7 @@ export default function MapView({
       onMoveMarker,
       () => refuseRef.current?.(),
       (id, lng, lat) => placeRef.current?.(id, lng, lat),
+      (id) => onHoverMarkerRef.current?.(id),
     );
     if (viewboxRef) viewboxRef.current = () => currentViewbox(mapRef.current);
     return () => {
@@ -848,7 +861,12 @@ export default function MapView({
     markersRef.current?.setMoveHandler(onMoveMarker);
     markersRef.current?.setPlaceHandler(onPlaceMarker ?? null);
     markersRef.current?.setRefuseHandler(() => onOffIsland?.());
+    markersRef.current?.setHoverHandler((id) => onHoverMarkerRef.current?.(id));
   }, [onMoveMarker, onPlaceMarker, onOffIsland]);
+
+  useEffect(() => {
+    markersRef.current?.setHighlighted(highlightedFriendId ?? null);
+  }, [highlightedFriendId]);
 
   useEffect(() => {
     markersRef.current?.sync(markers, markerWarnings ?? {}, lockedFriendIds);
@@ -1275,6 +1293,7 @@ export default function MapView({
             onClick={() => setAttribOpen((open) => !open)}
           >
             <Info aria-hidden />
+            {hasUnreadUpdate && <span className="map-info-dot" aria-hidden />}
             {menu && (
               <span className="map-capsule__label" aria-hidden="true">
                 地圖出處
@@ -1293,6 +1312,21 @@ export default function MapView({
                 Tommy Pan ↗
               </a>
             </p>
+            <div className="map-attrib__version">
+              <span>約哪見 v{APP_VERSION}</span>
+              {onOpenChangelog && (
+                <button
+                  type="button"
+                  className="map-attrib__changelog"
+                  onClick={() => {
+                    setAttribOpen(false);
+                    onOpenChangelog();
+                  }}
+                >
+                  更新紀錄
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>

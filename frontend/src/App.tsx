@@ -20,6 +20,8 @@ import {
 } from "./components/destination";
 import { formatKm } from "./components/format";
 import { driveTimeText } from "./components/resultView";
+import { hasUnreadUpdate, markUpdateSeen } from "./changelog";
+import ChangelogDialog from "./components/ChangelogDialog";
 import { friendPlaced, toFriendInputs, withFriendNames } from "./components/friends";
 import type { StepMode } from "./components/PlaybackControls";
 import { defaultTarget, suggestionCenter, type SearchTarget } from "./components/search";
@@ -140,6 +142,17 @@ export default function App() {
   /** Desktop right card. Collapsed, it is not on the map. */
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [highlightedFriendId, setHighlightedFriendId] = useState<string | null>(null);
+  const [changelogOpen, setChangelogOpen] = useState(false);
+  const [unreadUpdate, setUnreadUpdate] = useState(() => hasUnreadUpdate());
+  const openChangelog = () => {
+    markUpdateSeen();
+    setUnreadUpdate(false);
+    setChangelogOpen(true);
+  };
+  const dismissUpdate = () => {
+    markUpdateSeen();
+    setUnreadUpdate(false);
+  };
   const [panelView, setPanelView] = useState<Record<Mode, PanelView>>({ meeting: "edit", fixed: "edit" });
   const viewboxRef = useRef<(() => ViewBox | null) | null>(null);
   const [shopPick, setShopPick] = useState<{ runId: string; placeId: string } | null>(null);
@@ -1145,6 +1158,9 @@ export default function App() {
     onRoomOpenChange: setRoomOpen,
     highlightedFriendId,
     onHighlightFriend: setHighlightedFriendId,
+    hasUnreadUpdate: unreadUpdate,
+    onOpenChangelog: openChangelog,
+    onDismissUpdate: dismissUpdate,
     onOpenRoomPanel: () => {
       roomApi.requestOpenRoom();
       setRoomOpen(true);
@@ -1194,6 +1210,9 @@ export default function App() {
         lockedFriendIds={isFixed ? undefined : lockedFriendIds}
         ownFriendId={isFixed ? null : session.room.selfId}
         highlightedFriendId={highlightedFriendId}
+        onHoverMarker={setHighlightedFriendId}
+        hasUnreadUpdate={unreadUpdate}
+        onOpenChangelog={openChangelog}
         onOffIsland={() => showPlacementMessage("off-island")}
         fitPadding={fitPadding(isPhone, sheetSize, viewportHeight, inspectorOpen, isFixed, session.room.selfId !== null)}
         controlsHost={isPhone ? controlsHost : null}
@@ -1232,6 +1251,7 @@ export default function App() {
       ) : (
         <DesktopChrome model={model} open={inspectorOpen} onToggle={() => setInspectorOpen((value) => !value)} />
       )}
+      <ChangelogDialog open={changelogOpen} onClose={() => setChangelogOpen(false)} />
     </div>
   );
 }

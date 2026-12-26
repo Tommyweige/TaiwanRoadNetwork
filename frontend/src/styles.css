@@ -965,6 +965,210 @@ button.outline.solve-cancel {
 .result-nearby__list {
   transition: opacity 160ms var(--ease);
 }
+/* Marker highlight synchronized with list hover & route spotlight */
+.maplibregl-marker.friend-marker.friend-marker--highlighted {
+  z-index: 6;
+  transform-origin: center;
+  box-shadow: 0 0 0 3px var(--surface), 0 0 0 5px var(--friend-color, var(--accent));
+}
+
+/* Info button unread update dot & version/changelog link */
+.map-capsule__info {
+  position: relative;
+}
+.map-info-dot {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 1.5px solid var(--surface);
+  pointer-events: none;
+}
+.map-attrib__version {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 0.75rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.map-attrib__changelog {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 0.75rem;
+  font-weight: 500;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* One-time non-intrusive update strip above the panel footer */
+.update-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 10px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs, 6px);
+  background: var(--field);
+}
+.update-notice__link {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 500;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+.update-notice__link:hover {
+  color: var(--accent);
+}
+.update-notice__dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.update-notice__dismiss {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.update-notice__dismiss:hover {
+  color: var(--text);
+  background: var(--line-soft);
+}
+
+/* Flat editorial Changelog dialog */
+.changelog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(15, 20, 26, 0.56);
+}
+.changelog-dialog {
+  width: min(440px, 100%);
+  max-height: min(82vh, 640px);
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
+  overflow: hidden;
+}
+.changelog-dialog__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.changelog-dialog__header h2 {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 650;
+}
+.changelog-dialog__version {
+  margin: 2px 0 0;
+  font-size: 0.8125rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.changelog-dialog__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.changelog-dialog__close:hover {
+  color: var(--text);
+  background: var(--field);
+}
+.changelog-dialog__body {
+  padding: 8px 20px 20px;
+  overflow-y: auto;
+}
+.changelog-entry {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+.changelog-entry:last-child {
+  border-bottom: 0;
+}
+.changelog-entry__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 0.8125rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.changelog-entry__ver {
+  font-weight: 700;
+  color: var(--accent);
+}
+.changelog-entry h3 {
+  margin: 0 0 8px;
+  font-size: 0.975rem;
+  font-weight: 600;
+  color: var(--text);
+}
+.changelog-entry ul {
+  margin: 0;
+  padding-left: 1.15rem;
+  font-size: 0.875rem;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.changelog-entry li + li {
+  margin-top: 4px;
+}
+
 .result-nearby__list.is-stale-draft {
   opacity: 0.55;
 }

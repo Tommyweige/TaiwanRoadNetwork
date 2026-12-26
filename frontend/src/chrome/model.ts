@@ -100,6 +100,9 @@ export interface ChromeModel {
   onUseMyLocation: () => void;
   highlightedFriendId?: string | null;
   onHighlightFriend?: (id: string | null) => void;
+  hasUnreadUpdate?: boolean;
+  onOpenChangelog?: () => void;
+  onDismissUpdate?: () => void;
 }
 
 /** Footnote line for the backend and the loaded road network. Wording matches the current panel. */

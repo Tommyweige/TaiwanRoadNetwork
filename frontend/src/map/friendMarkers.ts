@@ -5,6 +5,7 @@ import { onTaiwanIsland } from "./island";
 
 type MoveHandler = (id: string, lng: number, lat: number) => void;
 type PlaceHandler = (id: string, lng: number, lat: number) => void;
+type HoverHandler = (id: string | null) => void;
 
 /** Default names are 朋友A, 朋友B, ...; their initial is the suffix, not the shared 「朋」. */
 const DEFAULT_NAME = /^朋友(.+)$/u;
@@ -208,16 +209,19 @@ export class FriendMarkers {
   private onMove: MoveHandler;
   private onPlace: PlaceHandler | null;
   private onRefuse: () => void;
+  private onHover: HoverHandler | null;
 
   constructor(
     private readonly map: maplibregl.Map,
     onMove: MoveHandler,
     onRefuse: () => void = () => {},
     onPlace: PlaceHandler | null = null,
+    onHover: HoverHandler | null = null,
   ) {
     this.onMove = onMove;
     this.onPlace = onPlace;
     this.onRefuse = onRefuse;
+    this.onHover = onHover;
   }
 
   setMoveHandler(onMove: MoveHandler): void {
@@ -232,6 +236,10 @@ export class FriendMarkers {
     this.onRefuse = onRefuse;
   }
 
+  setHoverHandler(onHover: HoverHandler | null): void {
+    this.onHover = onHover;
+  }
+
   sync(friends: Friend[], warnings: Record<string, string> = {}, locked: ReadonlySet<string> = NONE_LOCKED): void {
     const labels = avatarLabels(friends);
     const seen = new Set<string>();
@@ -240,7 +248,10 @@ export class FriendMarkers {
       const isLocked = locked.has(f.id);
       let marker = this.markers.get(f.id);
       if (!marker) {
-        marker = new maplibregl.Marker({ element: markerElement(), draggable: !isLocked, anchor: "center" })
+        const el = markerElement();
+        el.addEventListener("pointerenter", () => this.onHover?.(f.id));
+        el.addEventListener("pointerleave", () => this.onHover?.(null));
+        marker = new maplibregl.Marker({ element: el, draggable: !isLocked, anchor: "center" })
           .setLngLat([f.lng, f.lat])
           .addTo(this.map);
         const m = marker;
@@ -397,6 +408,13 @@ export class FriendMarkers {
       marker.getElement().classList.toggle("friend-marker--near-meeting", nearMeeting);
       const cur = marker.getOffset();
       if (cur.x !== ox || cur.y !== oy) marker.setOffset([ox, oy]);
+    }
+  }
+
+  /** Highlights the given marker pin to stay in sync with list hover/route spotlight. */
+  setHighlighted(id: string | null): void {
+    for (const [markerId, marker] of this.markers) {
+      marker.getElement().classList.toggle("friend-marker--highlighted", markerId === id);
     }
   }
 

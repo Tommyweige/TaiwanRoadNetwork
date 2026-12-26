@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Copy, LocateFixed, Search, TriangleAlert, Users, X } from "lucide-react";
 import FriendStats from "../components/FriendStats";
 import FriendList, { RowWarning } from "../components/FriendList";
+import { APP_VERSION, CHANGELOG } from "../changelog";
 import { MAX_FRIENDS, friendPlaced } from "../components/friends";
 import PlaybackControls from "../components/PlaybackControls";
 import Pseudocode from "../components/Pseudocode";
@@ -1011,8 +1012,27 @@ export function ResultView({ model, phone = false }: { model: ChromeModel; phone
 export function Footnote({ model }: { model: ChromeModel }) {
   if (!model.graphText) return null;
   const isLoadedSummary = model.graphText.includes("個路口");
+  const latest = CHANGELOG[0];
   return (
     <div className="chrome-meta-footer-wrap">
+      {model.hasUnreadUpdate && latest && (
+        <div className="update-notice" role="status">
+          <button type="button" className="update-notice__link" onClick={model.onOpenChangelog}>
+            <span className="update-notice__dot" aria-hidden />
+            <span>
+              v{APP_VERSION} 更新：{latest.headline}
+            </span>
+          </button>
+          <button
+            type="button"
+            className="update-notice__dismiss"
+            aria-label="關閉更新提示"
+            onClick={model.onDismissUpdate}
+          >
+            <X size={14} aria-hidden />
+          </button>
+        </div>
+      )}
       <p className="chrome-meta-footer" title={isLoadedSummary ? model.graphText : undefined}>
         {isLoadedSummary ? "時間以均速 40 公里粗估，未含即時路況" : model.graphText}
       </p>
