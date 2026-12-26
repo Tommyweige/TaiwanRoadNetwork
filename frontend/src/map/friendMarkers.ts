@@ -138,6 +138,9 @@ export function markerTextColor(background: string): { color: string; shadow: st
 function markerElement(): HTMLDivElement {
   const el = document.createElement("div");
   el.className = "friend-marker";
+  el.style.webkitUserSelect = "none";
+  el.style.userSelect = "none";
+  el.style.setProperty("-webkit-touch-callout", "none");
   // Clicking a marker must not also add a friend on the map underneath.
   el.addEventListener("click", (e) => e.stopPropagation());
   return el;

@@ -2635,6 +2635,12 @@ button.outline.solve-cancel {
   color: var(--muted);
   cursor: pointer;
 }
+.friend-list li {
+  -webkit-touch-callout: none;
+}
+.friend-list li input {
+  -webkit-touch-callout: default;
+}
 .friend-list__more:hover {
   background: var(--field-hover);
   color: var(--text);

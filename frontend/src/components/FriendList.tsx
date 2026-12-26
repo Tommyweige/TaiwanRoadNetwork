@@ -77,26 +77,37 @@ export default function FriendList({
               event.preventDefault();
               onOpenMenu(f.id, { x: event.clientX, y: event.clientY });
             }}
-            onPointerDown={(event) => {
-              if (!onOpenMenu || event.pointerType !== "touch") return;
+            onTouchStart={(event) => {
+              if (!onOpenMenu || event.touches.length !== 1) {
+                cancelPress();
+                return;
+              }
               if (event.target instanceof HTMLInputElement || event.target instanceof HTMLButtonElement) return;
+              const touch = event.touches[0];
+              if (!touch) return;
               cancelPress();
-              const x = event.clientX;
-              const y = event.clientY;
+              const x = touch.clientX;
+              const y = touch.clientY;
               const timer = window.setTimeout(() => {
                 pressRef.current = null;
                 onOpenMenu(f.id, { x, y });
               }, LONG_PRESS_MS);
               pressRef.current = { timer, x, y };
             }}
-            onPointerMove={(event) => {
+            onTouchMove={(event) => {
               if (!pressRef.current) return;
-              if (Math.hypot(event.clientX - pressRef.current.x, event.clientY - pressRef.current.y) > LONG_PRESS_MOVE_PX) {
+              if (event.touches.length !== 1) {
+                cancelPress();
+                return;
+              }
+              const touch = event.touches[0];
+              if (!touch) return;
+              if (Math.hypot(touch.clientX - pressRef.current.x, touch.clientY - pressRef.current.y) > LONG_PRESS_MOVE_PX) {
                 cancelPress();
               }
             }}
-            onPointerUp={cancelPress}
-            onPointerCancel={cancelPress}
+            onTouchEnd={cancelPress}
+            onTouchCancel={cancelPress}
           >
             <span className="swatch" style={{ background: `rgb(${r}, ${g}, ${b})` }} aria-hidden />
             {mine ? (
