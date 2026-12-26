@@ -82,14 +82,17 @@ export default function FriendList({
                 cancelPress();
                 return;
               }
-              if (event.target instanceof HTMLInputElement || event.target instanceof HTMLButtonElement) return;
+              if (event.target instanceof HTMLButtonElement) return;
               const touch = event.touches[0];
               if (!touch) return;
               cancelPress();
               const x = touch.clientX;
               const y = touch.clientY;
+              const target = event.target;
               const timer = window.setTimeout(() => {
                 pressRef.current = null;
+                // Blur inline input when opening the action sheet so the mobile keyboard stays closed.
+                if (target instanceof HTMLInputElement) target.blur();
                 onOpenMenu(f.id, { x, y });
               }, LONG_PRESS_MS);
               pressRef.current = { timer, x, y };
