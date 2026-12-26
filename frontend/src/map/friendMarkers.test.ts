@@ -15,6 +15,7 @@ import {
   FriendMarkers,
   MULTI_TOUCH_COOLDOWN_MS,
   SPREAD_PX,
+  TOUCH_DRAG_COMMIT_MS,
   avatarInitial,
   avatarLabels,
   isMultiTouchSuppressed,
@@ -258,10 +259,13 @@ describe("FriendMarkers staggered multi-touch pinch revert", () => {
     lngLat = { lng: 121.21, lat: 23.85 };
     emit("dragstart");
     emit("drag");
-    // 3. Finger 2 lands -> must revert immediately to resting [120.98, 23.91] and lock dragging.
+    // Before TOUCH_DRAG_COMMIT_MS elapses, no onMove state mutation has been emitted yet.
+    expect(onMove).not.toHaveBeenCalled();
+
+    // 3. Finger 2 lands within grace window -> zero onMove calls, pin snaps straight back to home!
     dispatchTouch("touchstart", 2);
     expect(lngLat).toEqual({ lng: 120.98, lat: 23.91 });
-    expect(onMove).toHaveBeenLastCalledWith("f1", 120.98, 23.91);
+    expect(onMove).not.toHaveBeenCalled();
     expect(draggable).toBe(false);
 
     // 4. Lingering drag event during pinch must NOT visually slide marker even while draggable is false.
@@ -278,11 +282,27 @@ describe("FriendMarkers staggered multi-touch pinch revert", () => {
     emit("dragend");
 
     expect(lngLat).toEqual({ lng: 120.98, lat: 23.91 });
+    expect(onMove).not.toHaveBeenCalled();
     expect(onPlace).not.toHaveBeenCalled();
 
     // 6. After cooldown expires, single-finger dragging is restored.
     vi.advanceTimersByTime(MULTI_TOUCH_COOLDOWN_MS);
     expect(draggable).toBe(true);
+
+    // 7. Late staggered pinch (after TOUCH_DRAG_COMMIT_MS): onMove emits, then reverts to resting home.
+    dispatchTouch("touchstart", 1);
+    lngLat = { lng: 121.21, lat: 23.85 };
+    emit("dragstart");
+    emit("drag");
+    vi.advanceTimersByTime(TOUCH_DRAG_COMMIT_MS);
+    expect(onMove).toHaveBeenCalledWith("f1", 121.21, 23.85);
+    dispatchTouch("touchstart", 2);
+    expect(lngLat).toEqual({ lng: 120.98, lat: 23.91 });
+    expect(onMove).toHaveBeenLastCalledWith("f1", 120.98, 23.91);
+    dispatchTouch("touchend", 1);
+    dispatchTouch("touchend", 0);
+    emit("dragend");
+    expect(onPlace).not.toHaveBeenCalled();
 
     manager.destroy();
   });
