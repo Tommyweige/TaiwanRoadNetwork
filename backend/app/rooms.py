@@ -51,9 +51,19 @@ FRIEND_COLORS: tuple[str, ...] = (
     "#3DDC97",
     "#4D96FF",
     "#FF7AC6",
+    "#2EC4B6",
+    "#F72585",
+    "#B5E48C",
+    "#FF7B00",
+    "#7209B7",
+    "#4CC9F0",
+    "#F9C74F",
+    "#90BE6D",
+    "#577590",
+    "#E76F51",
 )
-LETTERS = "ABCDEFGHIJ"
-MAX_FRIENDS = 10
+LETTERS = "ABCDEFGHIJKLMNOPQRST"
+MAX_FRIENDS = 20
 NAME_MAX = 20
 PASSWORD_MAX = 64
 MAX_MESSAGE_CHARS = 4096
@@ -80,6 +90,16 @@ _OFFSETS: tuple[tuple[float, float], ...] = (
     (0.0, 0.008),
     (0.0, -0.008),
     (0.016, 0.008),
+    (-0.016, 0.008),
+    (0.016, -0.008),
+    (-0.016, -0.008),
+    (0.024, 0.0),
+    (-0.024, 0.0),
+    (0.0, 0.016),
+    (0.0, -0.016),
+    (0.024, 0.008),
+    (-0.024, 0.008),
+    (0.008, 0.016),
 )
 
 MSG_BAD = "無法讀取這則訊息"
@@ -88,7 +108,7 @@ MSG_CODE = "房間代碼要 4 位數字"
 MSG_NO_ROOM = "沒有這個房間"
 MSG_PASSWORD = "密碼不對"
 MSG_PASSWORD_LONG = "密碼太長"
-MSG_FULL = "這個房間已經有 10 位朋友"
+MSG_FULL = "這個房間已經有 20 位朋友"
 MSG_IN_ROOM = "你已經在房間裡"
 MSG_NEED_ROOM = "請先加入房間"
 MSG_OFF_ISLAND = "不在台灣本島，不能選"

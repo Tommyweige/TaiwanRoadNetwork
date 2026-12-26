@@ -221,30 +221,30 @@ describe("input changes", () => {
 
   it("removeFriend clears a notice", () => {
     let meeting = initialSession<Run>();
-    for (let i = 0; i < 10; i++) meeting = sessionReducer(meeting, { type: "addFriend", lng: 121 + i * 0.01, lat: 25 });
+    for (let i = 0; i < 20; i++) meeting = sessionReducer(meeting, { type: "addFriend", lng: 121 + i * 0.01, lat: 25 });
     meeting = succeed(meeting, "meeting", 4, MEETING_RUN);
     meeting = sessionReducer(meeting, { type: "addFriend", lng: 130, lat: 20, direct: true });
-    expect(meeting.meeting.notice).toBe("最多 10 位朋友");
+    expect(meeting.meeting.notice).toBe("最多 20 位朋友");
     const removed = sessionReducer(meeting, {
       type: "removeFriend",
       tab: "meeting",
       id: meeting.meeting.friends[0]!.id,
     });
     expect(removed.meeting.notice).toBeNull();
-    expect(removed.meeting.friends).toHaveLength(9);
+    expect(removed.meeting.friends).toHaveLength(19);
     expectInvalidated(removed.meeting);
   });
 });
 
 describe("addFriend", () => {
-  it("at 10 friends sets notice and leaves friends and the run unchanged", () => {
+  it("at 20 friends sets notice and leaves friends and the run unchanged", () => {
     let s = initialSession<Run>();
-    for (let i = 0; i < 10; i++) s = sessionReducer(s, { type: "addFriend", lng: 121 + i * 0.01, lat: 25 });
+    for (let i = 0; i < 20; i++) s = sessionReducer(s, { type: "addFriend", lng: 121 + i * 0.01, lat: 25 });
     s = succeed(s, "meeting", 6, MEETING_RUN);
     const next = sessionReducer(s, { type: "addFriend", lng: 130, lat: 20, name: "多的一位", direct: true });
-    expect(next.meeting.notice).toBe("最多 10 位朋友");
+    expect(next.meeting.notice).toBe("最多 20 位朋友");
     expect(next.meeting.friends).toBe(s.meeting.friends);
-    expect(next.meeting.friends).toHaveLength(10);
+    expect(next.meeting.friends).toHaveLength(20);
     expect(next.meeting.run).toBe(MEETING_RUN);
     expect(next.meeting.token).toBe(6);
     expect(next.meeting.solving).toBe(true);
@@ -469,7 +469,7 @@ describe("map clicks while a run exists", () => {
 
   it("defers the friend-limit notice until the pending click is confirmed", () => {
     let s = initialSession<Run>();
-    for (let i = 0; i < 10; i++) s = sessionReducer(s, { type: "addFriend", lng: 121 + i * 0.01, lat: 25 });
+    for (let i = 0; i < 20; i++) s = sessionReducer(s, { type: "addFriend", lng: 121 + i * 0.01, lat: 25 });
     s = settle(s, "meeting", 6, MEETING_RUN);
     const held = sessionReducer(s, { type: "addFriend", lng: 130, lat: 20, name: "多的一位" });
     expect(held.meeting.pending).toEqual({ lng: 130, lat: 20 });
@@ -478,7 +478,7 @@ describe("map clicks while a run exists", () => {
     expect(held.meeting.run).toBe(MEETING_RUN);
 
     const confirmed = sessionReducer(held, { type: "confirmPending" });
-    expect(confirmed.meeting.notice).toBe("最多 10 位朋友");
+    expect(confirmed.meeting.notice).toBe("最多 20 位朋友");
     expect(confirmed.meeting.pending).toBeNull();
     expect(confirmed.meeting.friends).toBe(s.meeting.friends);
     expect(confirmed.meeting.run).toBe(MEETING_RUN);
@@ -1145,9 +1145,9 @@ describe("search target placement", () => {
     expect(next.fixed.notice).toBeNull();
   });
 
-  it("fixedClick as person stops at 10 people", () => {
+  it("fixedClick as person stops at 20 people", () => {
     let s = initialSession<Run>();
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 20; i++) {
       s = sessionReducer(s, {
         type: "fixedClick",
         lng: 121 + i * 0.01,
@@ -1158,7 +1158,7 @@ describe("search target placement", () => {
       });
     }
     expect(s.fixed.destination).toBeNull();
-    expect(s.fixed.friends).toHaveLength(10);
+    expect(s.fixed.friends).toHaveLength(20);
     const next = sessionReducer(s, {
       type: "fixedClick",
       lng: 130,
@@ -1167,7 +1167,7 @@ describe("search target placement", () => {
       direct: true,
       as: "person",
     });
-    expect(next.fixed.notice).toBe("最多 10 位朋友");
+    expect(next.fixed.notice).toBe("最多 20 位朋友");
     expect(next.fixed.friends).toBe(s.fixed.friends);
     expect(next.fixed.destination).toBeNull();
     expect(next.meeting).toBe(s.meeting);

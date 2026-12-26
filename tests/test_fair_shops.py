@@ -122,7 +122,7 @@ def test_rank_keeps_ten_and_the_fairer_same_name_shop():
     # Same name about 20 m from 店1, but a longer drive. It must not take a slot.
     rows.append(_shop("dup", "店1", "convenience", 30, lon=121.01 + 0.0002, lat=25.0))
     dists = {fid: {i: float(i) for i in list(range(1, 12)) + [30]} for fid in ("A", "B")}
-    ranked = rank_shops(_frame(rows), dists, ["convenience"], "min_sum")
+    ranked = rank_shops(_frame(rows), dists, ["convenience"], "min_sum", limit=10)
 
     assert [row["name"] for row in ranked] == [f"店{i}" for i in range(1, 11)]
     assert ranked[0]["node_id"] == 1
@@ -169,7 +169,7 @@ def test_rank_balances_multi_category_selection_and_filters_generic_names():
         "B": {**{i: float(i * 10) for i in range(1, 13)}, 20: 150.0},
     }
 
-    ranked = rank_shops(_frame(rows), dists, ["hotpot", "yakiniku"], "minimax")
+    ranked = rank_shops(_frame(rows), dists, ["hotpot", "yakiniku"], "minimax", limit=10)
     names = [row["name"] for row in ranked]
     assert len(ranked) == 10
     assert names[0] == "鍋物1"
@@ -181,3 +181,10 @@ def test_rank_balances_multi_category_selection_and_filters_generic_names():
     rest_names = [row["name"] for row in rest_ranked]
     assert "上海" not in rest_names
     assert "餐廳" not in rest_names
+
+
+def test_rank_default_limit_returns_up_to_thirty_shops():
+    rows = [_shop(f"s{i}", f"火鍋{i}", "hotpot", i, lon=121.0 + i * 0.005) for i in range(1, 36)]
+    dists = {fid: {i: float(i * 10) for i in range(1, 36)} for fid in ("A", "B")}
+    ranked = rank_shops(_frame(rows), dists, ["hotpot"], "minimax")
+    assert len(ranked) == 30

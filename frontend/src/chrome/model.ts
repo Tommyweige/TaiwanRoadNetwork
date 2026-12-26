@@ -98,6 +98,8 @@ export interface ChromeModel {
   onRoomOpenChange: (open: boolean) => void;
   onOpenRoomPanel: () => void;
   onUseMyLocation: () => void;
+  highlightedFriendId?: string | null;
+  onHighlightFriend?: (id: string | null) => void;
 }
 
 /** Footnote line for the backend and the loaded road network. Wording matches the current panel. */

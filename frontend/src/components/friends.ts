@@ -1,11 +1,11 @@
 import type { FriendInput, SolveOk } from "../types/api";
 
-export const MAX_FRIENDS = 10;
-export const MAX_FRIENDS_MESSAGE = "最多 10 位朋友";
+export const MAX_FRIENDS = 20;
+export const MAX_FRIENDS_MESSAGE = "最多 20 位朋友";
 
-const LETTERS = "ABCDEFGHIJ";
+const LETTERS = "ABCDEFGHIJKLMNOPQRST";
 
-/** One fixed Apple system colour per slot (slot = letter index). */
+/** One fixed colour per slot (slot = letter index). */
 export const FRIEND_COLORS: readonly string[] = [
   "#00C3D0",
   "#6155F5",
@@ -17,6 +17,16 @@ export const FRIEND_COLORS: readonly string[] = [
   "#00C0E8",
   "#00C8B3",
   "#0088FF",
+  "#2EC4B6",
+  "#E63946",
+  "#8AC926",
+  "#F4A261",
+  "#7209B7",
+  "#4CC9F0",
+  "#F9C74F",
+  "#52B788",
+  "#577590",
+  "#E76F51",
 ];
 
 export interface Friend {

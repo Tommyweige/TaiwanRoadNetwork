@@ -95,7 +95,7 @@ describe("nextPointHint", () => {
   it("adds a friend until there are 10, or moves self when in a room", () => {
     expect(nextPointHint("friend", empty)).toBe("加入朋友");
     expect(nextPointHint("friend", { ...empty, friendCount: 9 })).toBe("加入朋友");
-    expect(nextPointHint("friend", { ...empty, friendCount: 10 })).toBe("人數已滿（10 位）");
+    expect(nextPointHint("friend", { ...empty, friendCount: 20 })).toBe("人數已滿（20 位）");
     expect(nextPointHint("friend", { ...empty, friendCount: 10, inRoom: true })).toBe("設為我的位置");
     expect(targetPlaceholder("friend", true)).toContain("你的位置");
   });
@@ -103,7 +103,7 @@ describe("nextPointHint", () => {
   it("adds a person until there are 10", () => {
     expect(nextPointHint("person", empty)).toBe("加入出發的人");
     expect(nextPointHint("person", { ...empty, friendCount: 9 })).toBe("加入出發的人");
-    expect(nextPointHint("person", { ...empty, friendCount: 10 })).toBe("人數已滿（10 位）");
+    expect(nextPointHint("person", { ...empty, friendCount: 20 })).toBe("人數已滿（20 位）");
   });
 });
 

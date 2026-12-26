@@ -170,11 +170,11 @@ def test_move_before_joining_and_off_the_island_are_rejected():
     assert ws.sent[-1]["message"] == MSG_OFF_ISLAND
 
 
-def test_room_holds_at_most_ten_friends():
+def test_room_holds_at_most_twenty_friends():
     hub = RoomHub()
     opened = _create(hub, FakeWS(), name="")
     assert opened["friends"][0]["name"] == "朋友A"
-    for index in range(9):
+    for index in range(19):
         guest = FakeWS()
         run(
             hub.handle(
@@ -184,7 +184,7 @@ def test_room_holds_at_most_ten_friends():
         )
         assert guest.sent[-1]["op"] == "room"
     extra = FakeWS()
-    run(hub.handle(extra, {"op": "join", "code": opened["code"], "name": "第11位", "lng": 121.5, "lat": 25.0}))
+    run(hub.handle(extra, {"op": "join", "code": opened["code"], "name": "第21位", "lng": 121.5, "lat": 25.0}))
     assert extra.sent[-1]["message"] == MSG_FULL
 
 
@@ -295,13 +295,13 @@ def test_resume_into_a_full_room_still_works():
     hub = RoomHub()
     host = FakeWS()
     opened = _create(hub, host)
-    for _ in range(9):
+    for _ in range(19):
         run(hub.handle(FakeWS(), {"op": "join", "code": opened["code"]}))
     run(hub.disconnect(host))
     again = FakeWS()
     run(hub.handle(again, {"op": "join", "code": opened["code"], "resume": opened["resume"]}))
     assert again.sent[-1]["op"] == "room"
-    assert len(again.sent[-1]["friends"]) == 10
+    assert len(again.sent[-1]["friends"]) == 20
 
 
 def test_second_create_on_the_same_connection_is_rejected():

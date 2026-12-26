@@ -27,8 +27,8 @@ describe("friend allocation", () => {
     expect(addN(3).map((f) => f.name)).toEqual(["朋友A", "朋友B", "朋友C"]);
   });
 
-  it("has 10 distinct colours and avoids MRT orange/green/red in primary slots 0..2", () => {
-    expect(FRIEND_COLORS).toEqual([
+  it("has 20 distinct colours and avoids MRT orange/green/red in primary slots 0..2", () => {
+    expect(FRIEND_COLORS.slice(0, 10)).toEqual([
       "#00C3D0",
       "#6155F5",
       "#FF2D55",
@@ -40,15 +40,16 @@ describe("friend allocation", () => {
       "#00C8B3",
       "#0088FF",
     ]);
-    expect(new Set(FRIEND_COLORS).size).toBe(10);
-    expect(new Set(addN(10).map((f) => f.color)).size).toBe(10);
+    expect(FRIEND_COLORS).toHaveLength(20);
+    expect(new Set(FRIEND_COLORS).size).toBe(20);
+    expect(new Set(addN(20).map((f) => f.color)).size).toBe(20);
   });
 
-  it("stops at 10 with the Chinese message", () => {
+  it("stops at 20 with the Chinese message", () => {
     const full = addN(MAX_FRIENDS);
     const r = addFriend(full, 121, 25);
     expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.message).toBe("最多 10 位朋友");
+    if (!r.ok) expect(r.message).toBe("最多 20 位朋友");
   });
 
   it("reuses the smallest freed letter and its colour, with a new id", () => {

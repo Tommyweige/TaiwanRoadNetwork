@@ -7,6 +7,9 @@ import { formatCoord, formatKm, formatLocation, formatMeters, formatMs } from ".
 import { allDriveTimesSummary, cleanNotes, driveTimeText, rankFriends, travelImbalanceHint } from "./resultView";
 import { useGooglePlaceId } from "./useGooglePlaceId";
 
+const COMPACT_RANKED_THRESHOLD = 8;
+const COMPACT_FARTHEST_COUNT = 3;
+
 /** Shares the place with the system sheet, or copies the link where there is none. */
 export async function sharePlace(
   title: string,
@@ -47,14 +50,26 @@ export default function ResultPanel({
   title = "集合點",
   objective,
   compareText,
+  ownFriendId = null,
+  highlightedFriendId = null,
+  onHighlightFriend,
 }: {
   result: SolveOk;
   title?: string;
   objective?: "min_sum" | "minimax";
   compareText?: string | null;
+  ownFriendId?: string | null;
+  highlightedFriendId?: string | null;
+  onHighlightFriend?: (id: string | null) => void;
 }) {
   const scheme = useColorScheme();
   const [shareStatus, setShareStatus] = useState<"idle" | "copied" | "failed">("idle");
+  const [showAllRanked, setShowAllRanked] = useState(false);
+
+  useEffect(() => {
+    setShowAllRanked(false);
+  }, [result.run_id]);
+
   useEffect(() => {
     if (shareStatus === "idle") return;
     const timer = window.setTimeout(() => setShareStatus("idle"), 2000);
@@ -70,6 +85,20 @@ export default function ResultPanel({
     ranked.length > 0 ? ranked.reduce((sum, f) => sum + f.distance_m, 0) / ranked.length : 0;
   const avgPct = ranked.length >= 2 ? Math.min(96, Math.max(4, (avgDistance / barScale) * 100)) : null;
   const avgMin = ranked.length >= 2 ? Math.max(1, Math.round((avgDistance / 1000 / 40) * 60)) : null;
+  const minMin = driveTimeText(minDistance).replace(/^約\s*/, "");
+  const maxMin = driveTimeText(maxDistance).replace(/^約\s*/, "");
+  const isCompactable = ranked.length > COMPACT_RANKED_THRESHOLD;
+  const displayedRanked =
+    !isCompactable || showAllRanked
+      ? ranked
+      : ranked.filter(
+          (f, idx) =>
+            idx >= ranked.length - COMPACT_FARTHEST_COUNT ||
+            (ownFriendId !== null && f.friend_id === ownFriendId) ||
+            (highlightedFriendId !== null && f.friend_id === highlightedFriendId),
+        );
+  const hiddenCount = ranked.length - displayedRanked.length;
+
   const imbalance =
     title === "集合點" && objective !== undefined ? travelImbalanceHint(result, objective) : null;
   const placeName = m.name ? m.name : formatLocation(m.county, m.district);
@@ -131,14 +160,45 @@ export default function ResultPanel({
             <span className="result-legs-header__title">大家的車程比較</span>
             {avgMin !== null && <span className="result-legs-header__avg">刻度為平均 {avgMin} 分</span>}
           </div>
+          {isCompactable && (
+            <div className="result-legs-dist">
+              <p className="result-legs-dist__text">
+                最短 {minMin} · 平均 {avgMin ?? 1} 分鐘 · 最遠 {maxMin}
+              </p>
+              <div className="result-legs-dist__track" aria-hidden="true">
+                {avgPct !== null && (
+                  <span className="result-legs-dist__avg" style={{ left: `${avgPct.toFixed(1)}%` }} />
+                )}
+                {ranked.map((f) => {
+                  const [r, g, b] = schemeRouteColor(f.color, scheme);
+                  const pct = Math.max(2, Math.min(98, (f.distance_m / barScale) * 100));
+                  const active = highlightedFriendId === f.friend_id || f.farthest;
+                  return (
+                    <span
+                      key={f.friend_id}
+                      className={`result-legs-dist__dot${active ? " is-active" : ""}`}
+                      style={{ left: `${pct.toFixed(1)}%`, background: `rgb(${r}, ${g}, ${b})` }}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+          )}
           <ol className="ranked result-legs">
-            {ranked.map((f) => {
+            {displayedRanked.map((f) => {
               const [r, g, b] = schemeRouteColor(f.color, scheme);
               const color = `rgb(${r}, ${g}, ${b})`;
               const isNearest = ranked.length >= 2 && f.distance_m === minDistance;
               const pct = Math.max(4, Math.min(100, (f.distance_m / barScale) * 100));
+              const isHighlighted = highlightedFriendId === f.friend_id;
               return (
-                <li key={f.friend_id}>
+                <li
+                  key={f.friend_id}
+                  className={isHighlighted ? "is-highlighted" : undefined}
+                  onMouseEnter={() => onHighlightFriend?.(f.friend_id)}
+                  onMouseLeave={() => onHighlightFriend?.(null)}
+                  onClick={() => onHighlightFriend?.(isHighlighted ? null : f.friend_id)}
+                >
                   <div className="ranked__top">
                     <span className="swatch" style={{ background: color }} aria-hidden />
                     <span className="ranked__name">
@@ -165,7 +225,21 @@ export default function ResultPanel({
               );
             })}
           </ol>
-          <p className="hint result-legs__caption">開車時間以平均時速 40 公里粗估，不是導航時間</p>
+          {isCompactable && (
+            <button
+              type="button"
+              className="link result-legs__toggle"
+              aria-expanded={showAllRanked}
+              onClick={() => setShowAllRanked((prev) => !prev)}
+            >
+              {showAllRanked ? "收合名單" : `展開全部 ${ranked.length} 位（還有 ${hiddenCount} 位）`}
+            </button>
+          )}
+          <p className="hint result-legs__caption">
+            {ranked.length > 10
+              ? "超過 10 位時地圖進入聚光燈模式，移到或點選名字可高亮路線。時間以平均時速 40 公里粗估。"
+              : "開車時間以平均時速 40 公里粗估，不是導航時間"}
+          </p>
         </div>
       )}
     </section>

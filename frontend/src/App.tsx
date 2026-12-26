@@ -139,6 +139,7 @@ export default function App() {
   );
   /** Desktop right card. Collapsed, it is not on the map. */
   const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [highlightedFriendId, setHighlightedFriendId] = useState<string | null>(null);
   const [panelView, setPanelView] = useState<Record<Mode, PanelView>>({ meeting: "edit", fixed: "edit" });
   const viewboxRef = useRef<(() => ViewBox | null) | null>(null);
   const [shopPick, setShopPick] = useState<{ runId: string; placeId: string } | null>(null);
@@ -1142,6 +1143,8 @@ export default function App() {
     room: roomApi.panel,
     roomOpen,
     onRoomOpenChange: setRoomOpen,
+    highlightedFriendId,
+    onHighlightFriend: setHighlightedFriendId,
     onOpenRoomPanel: () => {
       roomApi.requestOpenRoom();
       setRoomOpen(true);
@@ -1189,6 +1192,8 @@ export default function App() {
         onMoveMarker={isFixed ? onFixedMove : onMoveFriend}
         onPlaceMarker={isFixed ? onPlaceFixed : onPlaceFriend}
         lockedFriendIds={isFixed ? undefined : lockedFriendIds}
+        ownFriendId={isFixed ? null : session.room.selfId}
+        highlightedFriendId={highlightedFriendId}
         onOffIsland={() => showPlacementMessage("off-island")}
         fitPadding={fitPadding(isPhone, sheetSize, viewportHeight, inspectorOpen, isFixed, session.room.selfId !== null)}
         controlsHost={isPhone ? controlsHost : null}

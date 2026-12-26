@@ -89,10 +89,10 @@ class LatLng(BaseModel):
 
 
 class SolveRequest(BaseModel):
-    """Without ``destination``: 2–10 friends and a 集合點 search. With it: 1–10 friends,
+    """Without ``destination``: 2–20 friends and a 集合點 search. With it: 1–20 friends,
     each routed to the fixed destination; ``objective`` is then ignored."""
 
-    friends: list[Friend] = Field(min_length=1, max_length=10)
+    friends: list[Friend] = Field(min_length=1, max_length=20)
     objective: Literal["min_sum", "minimax"] = "min_sum"
     destination: LatLng | None = None
     categories: list[str] = Field(default_factory=list, max_length=8)

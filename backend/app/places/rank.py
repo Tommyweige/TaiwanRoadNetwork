@@ -13,7 +13,7 @@ import pandas as pd
 
 from app.places.categories import display_label
 
-TOP_SHOPS = 10
+TOP_SHOPS = 30
 SAME_SHOP_M = 100.0
 _M_PER_DEG = 111_320.0
 
@@ -214,7 +214,7 @@ def rank_shops(
             deduped.append(row)
 
     if len(selected) > 1 and len(deduped) > limit:
-        quota = max(1, min(3, limit // len(selected)))
+        quota = max(2, min(10, limit // len(selected)))
         chosen: list[dict] = []
         chosen_ids: set[str] = set()
         for cat_id in category_ids:

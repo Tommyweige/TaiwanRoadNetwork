@@ -1034,7 +1034,7 @@ describe("App", () => {
     await searchPlace(user, "台北101");
     expect(await screen.findByRole("textbox", { name: "名字" })).toHaveProperty("value", "台北101");
     expect(screen.getByText("台北車站")).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "② 出發的人（1/10）" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "② 出發的人（1/20）" })).toBeTruthy();
 
     await user.click(screen.getByRole("radio", { name: "目的地" }));
     expect(screen.getByRole("radio", { name: "目的地", checked: true })).toBeTruthy();

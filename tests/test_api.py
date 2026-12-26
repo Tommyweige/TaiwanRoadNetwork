@@ -256,7 +256,7 @@ def test_solve_ranks_real_shops(client, objective):
     assert body["nearby_places"] == []
     assert body["tie_note"] == "依規則選出的店，可能有其他同樣公平的店"
     shops = body["shops"]
-    assert 1 <= len(shops) <= 10
+    assert 1 <= len(shops) <= 30
     assert {shop["name"] for shop in shops} <= {"咖啡甲", "便利乙", "遠方餐廳"}
     assert "公園丙" not in {shop["name"] for shop in shops}
     top = shops[0]
@@ -304,9 +304,9 @@ def test_solve_asks_to_preprocess_when_shops_are_not_snapped(tmp_path, monkeypat
 def test_solve_rejects_bad_requests(client):
     one = _request(THREE[:1])
     dup = _request([THREE[0], THREE[0]])
-    eleven = _request([_friend(f"f_{i}", str(i), 121.0, 25.0) for i in range(11)])
+    twenty_one = _request([_friend(f"f_{i}", str(i), 121.0, 25.0) for i in range(21)])
     bad_objective = _request(THREE, "fastest")
-    for req in (one, dup, eleven, bad_objective):
+    for req in (one, dup, twenty_one, bad_objective):
         assert client.post("/api/meeting/solve", json=req).status_code == 422
 
 
@@ -959,14 +959,14 @@ def test_fixed_destination_distances_match_single_routes(client):
     assert client.get(f"/api/runs/{body['run_id']}/result").json() == body
 
 
-def test_fixed_destination_allows_one_friend_but_not_zero_or_eleven(client):
+def test_fixed_destination_allows_one_friend_but_not_zero_or_twenty_one(client):
     body = client.post("/api/meeting/solve", json=_fixed(THREE[:1])).json()
     assert body["status"] == "ok" and len(body["friends"]) == 1
     assert body["total_distance_m"] == body["max_distance_m"] == body["friends"][0]["distance_m"]
 
-    eleven = [_friend(f"f_{i}", str(i), 121.0, 25.0) for i in range(11)]
+    twenty_one = [_friend(f"f_{i}", str(i), 121.0, 25.0) for i in range(21)]
     reserved = [dict(THREE[0], friend_id="destination")]
-    for friends in ([], eleven, [THREE[0], THREE[0]], reserved):
+    for friends in ([], twenty_one, [THREE[0], THREE[0]], reserved):
         assert client.post("/api/meeting/solve", json=_fixed(friends)).status_code == 422
     assert client.post("/api/meeting/solve", json=_request(THREE[:1])).status_code == 422
     bad = _fixed(THREE[:1])

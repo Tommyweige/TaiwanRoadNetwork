@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Copy, LocateFixed, Search, TriangleAlert, Users, X } from "lucide-react";
 import FriendStats from "../components/FriendStats";
 import FriendList, { RowWarning } from "../components/FriendList";
-import { friendPlaced } from "../components/friends";
+import { MAX_FRIENDS, friendPlaced } from "../components/friends";
 import PlaybackControls from "../components/PlaybackControls";
 import Pseudocode from "../components/Pseudocode";
 import SearchLegend from "../components/SearchLegend";
@@ -151,7 +151,7 @@ function nextStep(model: ChromeModel): string | null {
   }
   if (model.isFixed) {
     if (model.destination === null) return "搜尋或在地圖上點一下，先放目的地。";
-    if (model.friends.length === 0) return "再加入出發的人，1 到 10 位都可以。";
+    if (model.friends.length === 0) return `再加入出發的人，1 到 ${MAX_FRIENDS} 位都可以。`;
     return null;
   }
   if (model.friends.length === 0) {
@@ -674,7 +674,7 @@ export function EditView({ model, phone = false }: { model: ChromeModel; phone?:
           </section>
           <section className={model.destination === null ? "step-locked" : undefined}>
             <div className="section-header">
-              <h2>② 出發的人（{model.friends.length}/10）</h2>
+              <h2>② 出發的人（{model.friends.length}/{MAX_FRIENDS}）</h2>
               {showHeaderLocate && (
                 <button type="button" className="section-locate-btn" onClick={model.onUseMyLocation}>
                   <LocateFixed size={15} aria-hidden />
@@ -732,7 +732,7 @@ export function EditView({ model, phone = false }: { model: ChromeModel; phone?:
         <>
           <section>
             <div className="section-header">
-              <h2>朋友（{model.friends.length}/10）</h2>
+              <h2>朋友（{model.friends.length}/{MAX_FRIENDS}）</h2>
               {showHeaderLocate && (
                 <button type="button" className="section-locate-btn" onClick={model.onUseMyLocation}>
                   <LocateFixed size={15} aria-hidden />
@@ -958,6 +958,9 @@ export function ResultView({ model, phone = false }: { model: ChromeModel; phone
             title={model.isFixed ? "目的地" : "集合點"}
             objective={model.isFixed ? undefined : model.objective}
             compareText={model.isFixed ? null : model.compareText}
+            ownFriendId={model.isFixed ? null : model.room.selfId}
+            highlightedFriendId={model.highlightedFriendId ?? null}
+            onHighlightFriend={model.onHighlightFriend}
           />
         ) : (
           <p className="hint">
@@ -979,21 +982,25 @@ export function ResultView({ model, phone = false }: { model: ChromeModel; phone
       {model.slowNote && <p className="hint">這台裝置畫搜尋動畫太慢，已直接顯示結果。</p>}
       <div className="result-bottom-links">
         {!model.animated && (
-          <>
-            <button
-              type="button"
-              className="link result-bottom-links__anim"
-              onClick={model.onLoadAnimation}
-              disabled={model.animationLoading !== null}
-            >
-              {model.animationLoading === null
-                ? "播放搜尋動畫"
-                : `正在準備動畫… ${Math.round(model.animationLoading)}%`}
-            </button>
-            <span className="result-bottom-links__sep" aria-hidden>
-              |
-            </span>
-          </>
+          model.shownResult.friends.length > 10 ? (
+            <span className="result-bottom-links__note muted">人數超過 10 位時暫不播放全體擴散動畫</span>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="link result-bottom-links__anim"
+                onClick={model.onLoadAnimation}
+                disabled={model.animationLoading !== null}
+              >
+                {model.animationLoading === null
+                  ? "播放搜尋動畫"
+                  : `正在準備動畫… ${Math.round(model.animationLoading)}%`}
+              </button>
+              <span className="result-bottom-links__sep" aria-hidden>
+                |
+              </span>
+            </>
+          )
         )}
         <AlgoBlock model={model} />
       </div>

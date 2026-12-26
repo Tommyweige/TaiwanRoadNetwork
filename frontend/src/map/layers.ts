@@ -1,7 +1,7 @@
 import { COORDINATE_SYSTEM, type Layer } from "@deck.gl/core";
 import { DataFilterExtension, PathStyleExtension } from "@deck.gl/extensions";
 import { PathLayer, ScatterplotLayer, TextLayer } from "@deck.gl/layers";
-import { mapThemeTokens, schemeRouteColor, type ColorScheme, type RGB } from "../theme";
+import { mapThemeTokens, schemeRouteColor, type ColorScheme, type RGB, type RGBA } from "../theme";
 import type { FriendResult, SolveOk } from "../types/api";
 import { frontierFilterRange, treeFilterRange } from "./binary";
 import { labelBox, placeLabels, type LabelCandidate, type LabelSpec } from "./labelPlacement";
@@ -89,12 +89,40 @@ export interface SceneInput {
   scheme?: ColorScheme;
   /** Keep the solved routes, pin, and labels visible while animating (e.g. manual replay). */
   showResult?: boolean;
+  /** Current user's friend id (room mode); always highlighted in spotlight mode (> 10 friends). */
+  ownFriendId?: string | null;
+  /** Friend hovered/selected in the inspector; highlighted on the map in spotlight mode. */
+  highlightedFriendId?: string | null;
   /** Time-sliced chunks + how many chunks are active this frame (used on software WebGL). */
   sliced?: { run: SlicedRun; activeChunks: number };
   /** Phone optimization: fade exploration trees fully out once the result settles, avoiding heavy additive overdraw on pan/zoom. */
   hideSettledTrees?: boolean;
   /** Phone optimization: skip background analysis roads (basemap already draws roads) to avoid an extra shader compile and overdraw. */
   hideRoads?: boolean;
+}
+
+/** Above this many friends, non-spotlight routes fade to quiet neutral lines so the map stays readable. */
+export const SPOTLIGHT_THRESHOLD = 10;
+
+/**
+ * Friend ids to keep vividly highlighted in spotlight mode (> 10 friends):
+ * the farthest 2 bottleneck friends, `ownFriendId` (if present), and `highlightedFriendId` (if present).
+ * Returns `null` when `result.friends.length <= SPOTLIGHT_THRESHOLD` (all friends highlighted).
+ */
+export function spotlightFriendIds(
+  result: SolveOk,
+  ownFriendId?: string | null,
+  highlightedFriendId?: string | null,
+): Set<string> | null {
+  if (result.friends.length <= SPOTLIGHT_THRESHOLD) return null;
+  const ids = new Set<string>();
+  const byDist = [...result.friends].sort((a, b) => b.distance_m - a.distance_m);
+  for (const f of byDist.slice(0, 2)) ids.add(f.friend_id);
+  if (ownFriendId && result.friends.some((f) => f.friend_id === ownFriendId)) ids.add(ownFriendId);
+  if (highlightedFriendId && result.friends.some((f) => f.friend_id === highlightedFriendId)) {
+    ids.add(highlightedFriendId);
+  }
+  return ids;
 }
 
 /** Settled-tree opacity while the search plays. */
@@ -131,6 +159,8 @@ export function buildLayers({
   project,
   scheme = "dark",
   showResult = finished,
+  ownFriendId = null,
+  highlightedFriendId = null,
   sliced,
   hideSettledTrees = false,
   hideRoads = false,
@@ -244,11 +274,13 @@ export function buildLayers({
 
   const effectiveReveal = finished ? reveal : 1;
   const revealed = effectiveReveal >= 1;
+  const spotlight = spotlightFriendIds(result, ownFriendId, highlightedFriendId);
   const pinTitle = endLabel ?? meetingTitle(result);
-  const routes = revealed ? cachedRouteLabels(result) : [];
+  const allRoutes = revealed ? cachedRouteLabels(result) : [];
+  const routes = spotlight ? allRoutes.filter((r) => spotlight.has(r.friendId)) : allRoutes;
   const shown = project ? visibleLabels(project, result, pinTitle, revealed, routes) : undefined;
   const sharedOrigin = run.friends[0]?.tree.coordinateOrigin ?? run.roads.coordinateOrigin;
-  layers.push(...routeLayers(result, effectiveReveal, scheme, sharedOrigin));
+  layers.push(...routeLayers(result, effectiveReveal, scheme, sharedOrigin, spotlight, highlightedFriendId));
   if (revealed) {
     layers.push(
       ...meetingPinLayers(result, scheme, sharedOrigin),
@@ -398,6 +430,8 @@ function routeLayers(
   reveal: number,
   scheme: ColorScheme,
   origin?: [number, number, number],
+  spotlight?: Set<string> | null,
+  highlightedFriendId?: string | null,
 ): Layer[] {
   const tokens = mapThemeTokens(scheme);
   const drawn = drawnRoutesFor(result, reveal, scheme, origin);
@@ -418,6 +452,53 @@ function routeLayers(
   const ROUTE_CASING_WIDTH = 9;
   const ROUTE_CORE_WIDTH = 4.5;
   const casingOffsetScale = ROUTE_CORE_WIDTH / ROUTE_CASING_WIDTH;
+  if (spotlight) {
+    const dimColor: RGBA = scheme === "dark" ? [148, 163, 184, 92] : [71, 85, 105, 76];
+    const backgroundRoutes = drawn.filter((d) => !spotlight.has(d.friendId));
+    const focusRoutes = drawn.filter((d) => spotlight.has(d.friendId));
+    const focusKey = `${spotlight.size}:${[...spotlight].join(",")}:${highlightedFriendId ?? ""}`;
+    return [
+      new PathLayer<DrawnRoute>({
+        id: "route-dim",
+        data: backgroundRoutes,
+        getPath: (d) => d.path,
+        getColor: dimColor,
+        getWidth: 2.2,
+        widthUnits: "pixels",
+        capRounded: true,
+        jointRounded: true,
+        updateTriggers: { getPath: `${reveal >= 1 ? result.run_id : reveal}:${focusKey}`, getColor: scheme },
+        ...shared,
+        ...({ getOffset: (d: DrawnRoute) => d.offset * (ROUTE_CORE_WIDTH / 2.2) } as object),
+      }),
+      new PathLayer<DrawnRoute>({
+        id: "route-casing",
+        data: focusRoutes,
+        getPath: (d) => d.path,
+        getColor: tokens.routeCasing,
+        getWidth: ROUTE_CASING_WIDTH,
+        widthUnits: "pixels",
+        capRounded: true,
+        jointRounded: true,
+        updateTriggers: { getPath: `${reveal >= 1 ? result.run_id : reveal}:${focusKey}`, getColor: scheme },
+        ...shared,
+        ...({ getOffset: (d: DrawnRoute) => d.offset * casingOffsetScale } as object),
+      }),
+      new PathLayer<DrawnRoute>({
+        id: "route-core",
+        data: focusRoutes,
+        getPath: (d) => d.path,
+        getColor: (d) => [...d.color, 255],
+        getWidth: ROUTE_CORE_WIDTH,
+        widthUnits: "pixels",
+        capRounded: true,
+        jointRounded: true,
+        updateTriggers: { getPath: `${reveal >= 1 ? result.run_id : reveal}:${focusKey}`, getColor: scheme },
+        ...shared,
+        ...({ getOffset: (d: DrawnRoute) => d.offset } as object),
+      }),
+    ];
+  }
   return [
     new PathLayer<DrawnRoute>({
       id: "route-casing",

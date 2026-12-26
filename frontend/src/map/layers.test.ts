@@ -3,7 +3,14 @@ import type { SolveOk } from "../types/api";
 import type { FriendPlayback } from "../types/playback";
 import { COORDINATE_SYSTEM } from "@deck.gl/core";
 import { TWIN_COPY, TWIN_KEPT, type Roads } from "../types/roads";
-import { buildLayers, prepareRun, recolorPreparedRun, TREE_OPACITY_PLAYING, TREE_OPACITY_SETTLED } from "./layers";
+import {
+  buildLayers,
+  prepareRun,
+  recolorPreparedRun,
+  spotlightFriendIds,
+  TREE_OPACITY_PLAYING,
+  TREE_OPACITY_SETTLED,
+} from "./layers";
 import { meetingTitle, trimPath } from "./routeGeometry";
 
 // 3 nodes, 2 edges: e0 = 0->1, e1 = 1->2
@@ -504,5 +511,46 @@ describe("desktop runs", () => {
   it("keep 64-bit absolute positions", () => {
     expect(run.roads.coordinateOrigin).toBeUndefined();
     expect(run.roads.attributes.getPath!.value).toBeInstanceOf(Float64Array);
+  });
+});
+
+describe("spotlight mode (> 10 friends)", () => {
+  const twelveResult: SolveOk = {
+    ...result,
+    friends: Array.from({ length: 12 }, (_, i) => ({
+      ...result.friends[0]!,
+      friend_id: `f${i}`,
+      name: `朋友${i}`,
+      distance_m: (i + 1) * 1000,
+      path: [
+        [121.5 + i * 0.002, 25.04],
+        [121.55, 25.04],
+      ],
+    })),
+  };
+
+  it("stays off for <= 10 friends and highlights farthest 2 + own + hovered above 10", () => {
+    expect(spotlightFriendIds(result)).toBeNull();
+    const ids = spotlightFriendIds(twelveResult, "f2", "f5");
+    expect(ids).not.toBeNull();
+    expect([...ids!].sort()).toEqual(["f10", "f11", "f2", "f5"]);
+  });
+
+  it("emits route-dim under route-casing/route-core and only labels spotlighted friends", () => {
+    const all = buildLayers({
+      run,
+      result: twelveResult,
+      stepOf: () => 1,
+      finished: true,
+      reveal: 1,
+      ownFriendId: "f1",
+    });
+    const ids = all.map((l) => l.id);
+    expect(ids).toContain("route-dim");
+    const dimCount = (props(all, "route-dim").data as unknown[]).length;
+    const focusCount = (props(all, "route-core").data as unknown[]).length;
+    expect(dimCount).toBe(9);
+    expect(focusCount).toBe(3);
+    expect(mapData<string>(all, "route-labels", "getText")).toHaveLength(3);
   });
 });

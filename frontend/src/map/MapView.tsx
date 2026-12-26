@@ -84,6 +84,10 @@ interface Props {
   fitPadding?: FitPadding;
   /** Result whose names label the routes (e.g. after a rename); defaults to run.result. */
   labelResult?: SolveOk;
+  /** Current user's friend id (room mode), kept highlighted in spotlight mode (> 10 friends). */
+  ownFriendId?: string | null;
+  /** Friend hovered/selected in the inspector, highlighted on the map in spotlight mode. */
+  highlightedFriendId?: string | null;
   /** Plans a camera move whenever `seq` changes. */
   camera?: CameraRequest | null;
   /** A map click waiting for confirmation; shows a popup there. */
@@ -391,6 +395,8 @@ export default function MapView({
   onOffIsland,
   fitPadding,
   labelResult,
+  ownFriendId = null,
+  highlightedFriendId = null,
   camera,
   pending,
   pendingLabel,
@@ -449,6 +455,10 @@ export default function MapView({
   // Read on every draw, so a rename relabels the routes without restarting the run.
   const labelResultRef = useRef(labelResult);
   labelResultRef.current = labelResult;
+  const ownFriendIdRef = useRef(ownFriendId);
+  ownFriendIdRef.current = ownFriendId;
+  const highlightedFriendIdRef = useRef(highlightedFriendId);
+  highlightedFriendIdRef.current = highlightedFriendId;
   /** Redraws the current run's frame; null when there is no run. */
   const drawRef = useRef<(() => void) | null>(null);
   const scheme = useColorScheme();
@@ -945,6 +955,8 @@ export default function MapView({
           project: projectToScreen,
           scheme: schemeRef.current,
           showResult: player.status === "finished" || Boolean(run.keepResultVisible),
+          ownFriendId: ownFriendIdRef.current,
+          highlightedFriendId: highlightedFriendIdRef.current,
           ...(activeSliced && activeChunks !== undefined ? { sliced: { run: activeSliced, activeChunks } } : {}),
           hideSettledTrees: true,
           hideRoads: true,
@@ -1185,7 +1197,7 @@ export default function MapView({
   // New labels or theme change: redraw the current frame without refitting or resetting reveal.
   useEffect(() => {
     drawRef.current?.();
-  }, [labelResult, scheme, themedPrepared]);
+  }, [labelResult, scheme, themedPrepared, ownFriendId, highlightedFriendId]);
 
   // The phone menu portals the capsule into another node, so park the attribution there again.
   useLayoutEffect(() => {
