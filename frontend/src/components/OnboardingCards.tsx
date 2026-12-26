@@ -125,12 +125,12 @@ export default function OnboardingCards({
                   <span className="ob-chip">餐廳</span>
                 </div>
                 <div className="ob-shop">
-                  <strong>精彩火鍋-館前店</strong>
-                  <span>最遠 11 分 · 臺北 1 分 / 松山 10 分 / 板橋 11 分</span>
+                  <strong>Mo-Mo Paradise 台北衡陽牧場</strong>
+                  <span>最遠 11 分 · 臺北 2 分 / 松山 10 分 / 板橋 11 分</span>
                 </div>
                 <div className="ob-shop is-dim">
-                  <strong>小蒙牛頂級麻辣養生鍋</strong>
-                  <span>最遠 11 分 · 平均 7 分 · 總距 14.9 km</span>
+                  <strong>旺角石頭火鍋</strong>
+                  <span>最遠 12 分 · 平均 8 分 · 總距 15.1 km</span>
                 </div>
               </div>
               <h2 id="onboarding-title">

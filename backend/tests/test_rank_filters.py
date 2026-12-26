@@ -53,3 +53,26 @@ def test_filters_obvious_non_cafe_and_tobacco_mistags() -> None:
 
     conv = rank_shops(places, dists, ["convenience"], "minimax")
     assert [s["name"] for s in conv] == ["全家便利商店"]
+
+
+def test_filters_verified_closed_demo_places() -> None:
+    places = pd.DataFrame(
+        [
+            {"place_id": "way/926955940", "name": "山姐姐海鮮燒烤", "category_ids": "yakiniku,restaurant", "lon": 120.303, "lat": 22.653, "node_id": 1},
+            {"place_id": "way/926953490", "name": "鹿・燒肉屋", "category_ids": "yakiniku,restaurant", "lon": 120.296, "lat": 22.657, "node_id": 2},
+            {"place_id": "node/14213737020", "name": "韓屋村精緻銅盤烤肉", "category_ids": "yakiniku,restaurant", "lon": 120.306, "lat": 22.655, "node_id": 3},
+            {"place_id": "node/4123045289", "name": "小蒙牛頂級麻辣養生鍋", "category_ids": "hotpot,restaurant", "lon": 121.515, "lat": 25.046, "node_id": 4},
+            {"place_id": "node/4118443952", "name": "精彩火鍋-館前店", "category_ids": "hotpot,restaurant", "lon": 121.515, "lat": 25.046, "node_id": 5},
+            {"place_id": "node/4794229024", "name": "Mo-Mo Paradise", "category_ids": "hotpot,restaurant", "lon": 121.513, "lat": 25.042, "node_id": 6},
+        ]
+    )
+    dists = {
+        "a": {1: 100.0, 2: 110.0, 3: 120.0, 4: 100.0, 5: 110.0, 6: 120.0},
+        "b": {1: 100.0, 2: 110.0, 3: 120.0, 4: 100.0, 5: 110.0, 6: 120.0},
+    }
+
+    yk = rank_shops(places, dists, ["yakiniku"], "minimax")
+    assert [s["name"] for s in yk] == ["韓屋村精緻銅盤烤肉"]
+
+    hp = rank_shops(places, dists, ["hotpot"], "minimax")
+    assert [s["name"] for s in hp] == ["Mo-Mo Paradise"]

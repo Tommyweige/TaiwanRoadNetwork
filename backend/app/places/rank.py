@@ -160,6 +160,17 @@ _CAFE_NOISE_MARKERS = (
 _CAFE_KEEP_MARKERS = ("咖啡", "coffee", "café", "cafe", "espresso", "珈琲", "早午餐", "brunch")
 
 
+# Verified permanently closed places still marked open in the OSM snapshot.
+_CLOSED_PLACE_IDS = frozenset(
+    {
+        "way/926955940",   # 山姐姐海鮮燒烤 (高雄鼓山) — 已歇業
+        "way/926953490",   # 鹿・燒肉屋 (高雄鼓山) — 已歇業
+        "node/4123045289", # 小蒙牛頂級麻辣養生鍋 (台北站前/中正) — 台北市已全數歇業
+        "node/4118443952", # 精彩火鍋-館前店 (台北館前) — 2016 已歇業
+    }
+)
+
+
 def _is_meetup_friendly(name: str, matched: set[str], selected: set[str]) -> bool:
     """Drop obvious OSM mis-tags from convenience, yakiniku, and cafe rankings."""
     low = name.strip().lower()
@@ -211,6 +222,9 @@ def rank_shops(
     maps = [dists[fid] for fid in friend_ids]
     rows: list[dict] = []
     for rec in places.itertuples(index=False):
+        place_id = str(rec.place_id)
+        if place_id in _CLOSED_PLACE_IDS:
+            continue
         matched = _ids(getattr(rec, "category_ids", ""))
         if not matched & selected:
             continue
