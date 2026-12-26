@@ -1218,6 +1218,7 @@ def test_geocode_endpoint_short_circuits_only_for_exact_canonical_local_match(tm
                 ("測試公園", "測試公園"),
                 ("信義區", "臺北市信義區"),
                 ("台北車站", "臺北車站"),
+                ("台中車站", "臺中車站"),
             ):
                 r = c.get("/api/geocode", params={"q": query})
                 assert r.status_code == 200
@@ -1227,7 +1228,7 @@ def test_geocode_endpoint_short_circuits_only_for_exact_canonical_local_match(tm
         app.dependency_overrides.pop(get_geocoder, None)
 
 
-@pytest.mark.parametrize("query", ["海岸", "公園", "台中車站"])
+@pytest.mark.parametrize("query", ["海岸", "公園", "花蓮車站"])
 def test_geocode_endpoint_calls_upstream_for_shops_and_substrings(tmp_path, monkeypatch, query):
     path = tmp_path / "shop_cache"
     _write_cache(path)

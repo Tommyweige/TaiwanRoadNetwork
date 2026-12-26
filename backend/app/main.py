@@ -51,7 +51,8 @@ async def lifespan(app: FastAPI):
     )
     app.state.google_places = GooglePlaceIdResolver(cache_path=place_cache)
     yield
-    app.state.google_places.close()
+    if app.state.google_places is not None:
+        app.state.google_places.close()
     app.state.google_places = None
     app.state.service = None
 
