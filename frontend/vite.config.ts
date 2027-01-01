@@ -16,7 +16,7 @@ export default defineConfig({
       output: {
         // Libraries in their own chunks: an app-only deploy keeps them cached.
         // deck.gl is not listed: it stays in the lazily loaded deckRuntime chunk.
-        advancedChunks: {
+        codeSplitting: {
           groups: [
             { name: "maplibre", test: /node_modules[\\/]maplibre-gl[\\/]/ },
             { name: "react", test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ },

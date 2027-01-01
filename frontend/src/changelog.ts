@@ -5,9 +5,19 @@ export interface ChangelogEntry {
   items: string[];
 }
 
-export const APP_VERSION: string = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "1.4.5";
+export const APP_VERSION: string = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "1.4.6";
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
+  {
+    version: "1.4.6",
+    date: "2027-01-01",
+    headline: "最佳化手機與電腦版效能、降低記憶體與繪圖負擔",
+    items: [
+      "中文字型改為非阻塞載入，首屏先以系統字體即時呈現，明顯縮短手機與桌機首次開啟的等待時間。",
+      "移除共享房間彈窗殘留的高耗能高斯模糊效果，並限縮地圖向量圖磚快取與背景分頁動畫重繪，減少手機發熱、耗電與記憶體占用。",
+      "為長名單（朋友／附近店家）啟用視口外跳過繪製與零延遲點擊優化，捲動與切換更滑順。",
+    ],
+  },
   {
     version: "1.4.5",
     date: "2027-01-01",

@@ -263,6 +263,7 @@ button {
   background: var(--field);
   color: var(--text);
   cursor: pointer;
+  touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
   transition: transform 160ms var(--ease), background-color 160ms var(--ease);
 }
@@ -362,6 +363,8 @@ input::placeholder {
   padding: 0;
 }
 .friend-list li {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 44px;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -1817,6 +1820,10 @@ button.outline.solve-cancel {
   margin: 0 -20px;
   padding: 0;
   border-top: 1px solid var(--line-soft);
+}
+.shop-list li {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 76px;
 }
 .shop-list li + li {
   margin-top: 0;

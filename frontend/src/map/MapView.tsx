@@ -203,7 +203,8 @@ const LAYER_FRAME_MS = 1000 / 30 - 2;
  * pixels of 2 for thin lines that look the same.
  */
 function maxPixelRatio(): number {
-  return Math.min(typeof window === "undefined" ? 1 : window.devicePixelRatio || 1, 2);
+  const cap = lowGraphics() ? 1.5 : 2;
+  return Math.min(typeof window === "undefined" ? 1 : window.devicePixelRatio || 1, cap);
 }
 
 /** deck.gl overlay resolution: cap at 1.5 on phones (44% fewer pixels shaded than 2, same visual line weight). */
@@ -517,6 +518,7 @@ export default function MapView({
     const initialScheme = schemeRef.current;
     appliedSchemeRef.current = initialScheme;
     const wideDesktop = typeof window !== "undefined" && window.innerWidth > 960;
+    const compactPhone = typeof window !== "undefined" && window.innerWidth < 768;
     const map = new maplibregl.Map({
       container: container.current,
       style: baseStyleUrl(initialScheme),
@@ -524,7 +526,11 @@ export default function MapView({
       zoom: wideDesktop ? 7.25 : 6.75,
       attributionControl: false,
       pixelRatio: maxPixelRatio(),
-      fadeDuration: typeof window !== "undefined" && window.innerWidth < 768 ? 100 : 150,
+      fadeDuration: compactPhone ? 80 : 120,
+      maxTileCacheSize: compactPhone ? 36 : 96,
+      maxTileCacheZoomLevels: 4,
+      refreshExpiredTiles: false,
+      collectResourceTiming: false,
     });
     map.on("style.load", () => {
       styleReadyRef.current = true;
@@ -1221,7 +1227,7 @@ export default function MapView({
     const started = performance.now();
     const spreadPacer = new PaintPacer(LAYER_FRAME_MS, UI_UPDATE_MS);
     let frame = requestAnimationFrame(function tick(now: number) {
-      if (spreadPacer.frame(now)) paint(now - started);
+      if (!document.hidden && spreadPacer.frame(now)) paint(now - started);
       frame = requestAnimationFrame(tick);
     });
     return () => {
