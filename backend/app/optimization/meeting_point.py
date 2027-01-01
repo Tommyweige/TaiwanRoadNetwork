@@ -102,7 +102,8 @@ def meeting_from_results(
         raise ValueError(f"unknown objective {objective!r}; expected one of {OBJECTIVES}")
     found = list(results.values())
     if candidates is None and found and all(
-        isinstance(r, SearchResult) and r.graph is found[0].graph for r in found
+        isinstance(r, SearchResult) and r.graph.node_ids is found[0].graph.node_ids
+        for r in found
     ):
         picked = _best_node_arrays(found, objective)
         if picked is None:

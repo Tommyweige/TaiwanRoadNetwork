@@ -48,6 +48,7 @@ import shapely
 from app.algorithms.dijkstra import Dijkstra
 from app.algorithms.fast import SearchGraph, SearchResult, search, warm_up
 from app.algorithms.trace import Trace
+from app.algorithms.weights import scooter_graph_view
 from app.chinese import match_key
 from app.graph.snap import (
     SnapOverlay,
@@ -259,20 +260,38 @@ class _RunIndex:
                              np.array([e["to_node"] for e in added], dtype=np.int64)])
         length = np.concatenate([g.edge_length[kept],
                                  np.array([e["length_m"] for e in added], dtype=np.float64)])
+        self.edge_scooter_ok = np.concatenate([
+            g.edge_scooter_ok[kept],
+            np.array([bool(e.get("scooter_ok", True)) for e in added], dtype=bool),
+        ])
         self.edge_from_index = self.node_index(frm)
         self.edge_to_index = self.node_index(to)
         self.graph = SearchGraph.build(
             np.concatenate([self.real_ids, self.virtual_ids]), self.edge_ids,
             self.edge_from_index, self.edge_to_index, length,
         )
+        self._scooter_graph: SearchGraph | None = None
 
-    def search(self, sources: dict[str, int], target: int | None = None
-               ) -> dict[str, SearchResult]:
+    @property
+    def scooter_graph(self) -> SearchGraph:
+        if self._scooter_graph is None:
+            self._scooter_graph = scooter_graph_view(self.graph, self.edge_scooter_ok)
+        return self._scooter_graph
+
+    def search(
+        self,
+        sources: dict[str, int],
+        target: int | None = None,
+        modes: dict[str, str] | None = None,
+    ) -> dict[str, SearchResult]:
         """One search per friend (node ids), in parallel; stop at ``target`` when given."""
         pos = {fid: int(self.node_index(np.array([n]))[0]) for fid, n in sources.items()}
         stop = -1 if target is None else int(self.node_index(np.array([target]))[0])
-        futures = {fid: _SEARCH_POOL.submit(search, self.graph, p, stop)
-                   for fid, p in pos.items()}
+        futures = {}
+        for fid, p in pos.items():
+            mode = modes.get(fid, "car") if modes else "car"
+            g = self.scooter_graph if mode == "scooter" else self.graph
+            futures[fid] = _SEARCH_POOL.submit(search, g, p, stop)
         return {fid: f.result() for fid, f in futures.items()}
 
     def node_index(self, ids: np.ndarray) -> np.ndarray:
@@ -324,6 +343,7 @@ class PlaygroundService:
             "data_version": self.data_version,
             "node_count": len(self.graph.node_id),
             "edge_count": len(self.graph.edge_length),
+            "scooter_mask_available": bool(self.graph.has_scooter_mask),
         }
 
     def check_points(self, points: list[dict]) -> list[dict]:
@@ -522,6 +542,7 @@ class PlaygroundService:
             return run.rename(friends)
 
         points = [(float(f["lng"]), float(f["lat"])) for f in friends]
+        modes = {f["friend_id"]: str(f.get("mode") or "car") for f in friends}
         g = self.graph
         regions = self._regions(points)
         names = {f["friend_id"]: f["name"] for f in friends}
@@ -531,6 +552,7 @@ class PlaygroundService:
             overlay = snap_friends(
                 g, region, [(f["friend_id"], p[0], p[1]) for f, p in zip(friends, points)],
                 max_snap_m=MAX_SNAP_M,
+                modes=modes,
             )
             failed = [f for f in friends if not overlay.results[f["friend_id"]].ok]
             if failed:
@@ -542,7 +564,9 @@ class PlaygroundService:
             index = _RunIndex(region, overlay)
             sources = {f["friend_id"]: overlay.results[f["friend_id"]].node_id for f in friends}
             try:
-                meeting = meeting_from_results(sources, index.search(sources), objective)
+                meeting = meeting_from_results(
+                    sources, index.search(sources, modes=modes), objective
+                )
             except UnreachableFriendsError as exc:
                 unreachable = exc.friend_ids
                 continue
@@ -577,6 +601,7 @@ class PlaygroundService:
         g = self.graph
         ends = [*friends, {"friend_id": DESTINATION_ID, "name": DESTINATION_NAME}]
         points = [(float(f["lng"]), float(f["lat"])) for f in friends] + [dest]
+        modes = {f["friend_id"]: str(f.get("mode") or "car") for f in friends}
         names = {f["friend_id"]: f["name"] for f in friends}
         unreachable: list[str] = []
         for make_region in self._regions(points):
@@ -584,6 +609,7 @@ class PlaygroundService:
             overlay = snap_friends(
                 g, region, [(e["friend_id"], p[0], p[1]) for e, p in zip(ends, points)],
                 max_snap_m=MAX_SNAP_M,
+                modes=modes,
             )
             failed = [e for e in ends if not overlay.results[e["friend_id"]].ok]
             if failed:
@@ -595,8 +621,11 @@ class PlaygroundService:
                 break
             index = _RunIndex(region, overlay)
             dst_node = overlay.results[DESTINATION_ID].node_id
-            results = index.search({fid: overlay.results[fid].node_id for fid in names},
-                                   target=dst_node)
+            results = index.search(
+                {fid: overlay.results[fid].node_id for fid in names},
+                target=dst_node,
+                modes=modes,
+            )
             unreachable = [fid for fid, res in results.items() if not res.reaches(dst_node)]
             if unreachable:
                 continue
@@ -762,12 +791,17 @@ class PlaygroundService:
         return existing.rename(run.result["friends"])
 
     def _request_key(self, friends: list[dict], objective: str | list) -> str:
-        """Friend ids and rounded positions, objective, data version: not names or colours.
+        """Friend ids, rounded positions and modes, objective, data version: not names or colours.
 
         A fixed-destination solve passes ``["fixed", lon, lat]`` as ``objective``.
         """
         parts = [
-            (f["friend_id"], round(float(f["lng"]), 6), round(float(f["lat"]), 6))
+            (
+                f["friend_id"],
+                round(float(f["lng"]), 6),
+                round(float(f["lat"]), 6),
+                str(f.get("mode") or "car"),
+            )
             for f in friends
         ]
         raw = json.dumps([parts, objective, self.data_version], ensure_ascii=False)
@@ -974,6 +1008,7 @@ class PlaygroundService:
                 "friend_id": fid,
                 "name": f["name"],
                 "color": f["color"],
+                "mode": str(f.get("mode") or "car"),
                 "snapped_lon": snap.snapped_lon,
                 "snapped_lat": snap.snapped_lat,
                 "snap_distance_m": snap.snap_distance_m,

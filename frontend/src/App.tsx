@@ -59,7 +59,7 @@ import { scrollBehavior } from "./map/motion";
 import { selectedPointLabel } from "./map/pointLabel";
 import { meetingTitle } from "./map/routeGeometry";
 import { currentColorScheme } from "./theme";
-import type { GraphStatus, MetroRoute, Objective, SolveOk, ViewBox } from "./types/api";
+import type { GraphStatus, MetroRoute, Objective, SolveOk, TravelMode, ViewBox } from "./types/api";
 import "./styles.css";
 
 function objectiveLabel(objective: Objective): string {
@@ -689,6 +689,11 @@ export default function App() {
     dispatch({ type: "removeFriend", tab: mode, id });
   };
 
+  const onChangeMode = (id: string, nextMode: TravelMode) => {
+    dispatch({ type: "setFriendMode", tab: mode, id, mode: nextMode });
+    if (mode === "meeting") roomApi.setModeIfSelf(id, nextMode);
+  };
+
   /** Starts a request on one tab: new token, that tab's previous run cleared. */
   const beginRun = (tab: Mode): number => {
     const token = ++counter.current;
@@ -1204,6 +1209,7 @@ export default function App() {
     friends,
     onRename,
     onRemove,
+    onChangeMode,
     warnings,
     notice,
     undo:

@@ -1,6 +1,7 @@
 /** Wire types for the backend HTTP API (JSON as received). */
 
 export type Objective = "min_sum" | "minimax";
+export type TravelMode = "car" | "scooter";
 
 export interface FriendInput {
   friend_id: string;
@@ -8,6 +9,7 @@ export interface FriendInput {
   lat: number;
   lng: number;
   color: string;
+  mode?: TravelMode;
 }
 
 export interface LatLng {
@@ -42,6 +44,7 @@ export interface FriendResult {
   friend_id: string;
   name: string;
   color: string;
+  mode?: TravelMode;
   snapped_lon: number;
   snapped_lat: number;
   snap_distance_m: number;

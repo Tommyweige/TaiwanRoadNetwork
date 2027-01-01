@@ -1,3 +1,4 @@
+import type { TravelMode } from "../types/api";
 import {
   ROOM_MOVE_INTERVAL_MS,
   parseServerMessage,
@@ -89,6 +90,10 @@ export class RoomConnection {
 
   setLocationMode(mode: RoomLocationMode): void {
     this.send({ op: "set_mode", location_mode: mode });
+  }
+
+  setTravelMode(mode: TravelMode): void {
+    this.send({ op: "set_travel_mode", mode });
   }
 
   leave(): void {

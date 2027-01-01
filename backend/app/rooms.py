@@ -267,6 +267,7 @@ class Member:
     resume: str = ""
     # When the socket dropped without "leave". None while connected.
     away_since: float | None = None
+    travel_mode: str = "car"
 
 
 @dataclass
@@ -278,6 +279,17 @@ class Room:
     touched: float = 0.0
     host_id: str = ""
     location_mode: str = "free"
+
+
+TRAVEL_MODES = frozenset({"car", "scooter"})
+
+
+def _clean_travel_mode(value: object) -> str | None:
+    if value is None:
+        return "car"
+    if isinstance(value, str) and value in TRAVEL_MODES:
+        return value
+    return None
 
 
 def _clean_location_mode(value: object) -> str | None:
@@ -318,6 +330,7 @@ def public_friend(member: Member) -> dict[str, Any]:
         "placed": member.placed,
         # False while the seat waits for its browser to come back.
         "online": member.away_since is None,
+        "mode": member.travel_mode,
     }
 
 
@@ -682,6 +695,20 @@ class RoomHub:
         room.touched = self.now()
         await self._broadcast(room, friends_payload(room))
 
+    async def set_travel_mode(self, ws: Any, msg: dict[str, Any]) -> None:
+        found = self._room_of(ws)
+        if found is None:
+            await self._send(ws, {"op": "error", "message": MSG_NEED_ROOM})
+            return
+        room, member = found
+        mode = _clean_travel_mode(msg.get("mode"))
+        if mode is None or msg.get("mode") is None:
+            await self._send(ws, {"op": "error", "message": MSG_BAD_MODE})
+            return
+        member.travel_mode = mode
+        room.touched = self.now()
+        await self._broadcast(room, friends_payload(room))
+
     async def leave(self, ws: Any) -> None:
         await self.disconnect(ws, keep_seat=False)
         await self._send(ws, {"op": "left"})
@@ -733,6 +760,8 @@ class RoomHub:
             await self.rename(ws, msg)
         elif op == "set_mode":
             await self.set_mode(ws, msg)
+        elif op == "set_travel_mode":
+            await self.set_travel_mode(ws, msg)
         elif op == "leave":
             await self.leave(ws)
         elif op == "ping":
@@ -760,6 +789,7 @@ class RoomHub:
                         "placed": member.placed,
                         "resume": member.resume,
                         "away_s": away,
+                        "mode": member.travel_mode,
                     }
                 )
             rooms.append(
@@ -824,6 +854,7 @@ class RoomHub:
                         ws=None,
                         resume=resume,
                         away_since=now - away_s,
+                        travel_mode=_clean_travel_mode(raw.get("mode")) or "car",
                     )
                     room.members[member.member_id] = member
                 if room.members:

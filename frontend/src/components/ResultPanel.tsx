@@ -4,7 +4,14 @@ import { selectedPointLabel } from "../map/pointLabel";
 import { schemeRouteColor, useColorScheme } from "../theme";
 import type { SolveOk } from "../types/api";
 import { formatCoord, formatKm, formatLocation, formatMeters, formatMs } from "./format";
-import { allDriveTimesSummary, cleanNotes, driveTimeText, rankFriends, travelImbalanceHint } from "./resultView";
+import {
+  allDriveTimesSummary,
+  cleanNotes,
+  driveTimeText,
+  hasScooterFriend,
+  rankFriends,
+  travelImbalanceHint,
+} from "./resultView";
 import { useGooglePlaceId } from "./useGooglePlaceId";
 
 const COMPACT_RANKED_THRESHOLD = 8;
@@ -109,6 +116,10 @@ export default function ResultPanel({
   const googlePlaceId = useGooglePlaceId(m);
   const href = selectedPointLabel({ ...m, googlePlaceId }).href;
   const who = allDriveTimesSummary(result);
+  const mixedMode = hasScooterFriend(result);
+  const farthest = ranked.find((f) => f.farthest) ?? ranked[ranked.length - 1];
+  const farthestVerb = farthest?.mode === "scooter" ? "騎車" : "開車";
+  const farthestTime = farthest ? farthest.driveText : driveTimeText(result.max_distance_m);
 
   return (
     <section className="result">
@@ -120,7 +131,7 @@ export default function ResultPanel({
         <p className="result-hero__summary">
           {m.name && <span className="result-hero__loc">{locationText}</span>}
           <span className="result-hero__stats">
-            <span className="nowrap">最遠開車{driveTimeText(result.max_distance_m)}</span>
+            <span className="nowrap">最遠{mixedMode ? farthestVerb : "開車"}{farthestTime}</span>
             {" · "}
             <span className="nowrap">總距離 {formatKm(result.total_distance_m)}</span>
           </span>
@@ -222,11 +233,12 @@ export default function ResultPanel({
                       <span className="swatch" style={{ background: color }} aria-hidden />
                       <span className="ranked__name">
                         <strong>{f.name}</strong>
+                        {f.mode === "scooter" && <span className="tag">機車</span>}
                         {ranked.length >= 2 && f.farthest && <span className="tag tag--amber">最遠</span>}
                         {objective === "min_sum" && isNearest && !f.farthest && <span className="tag tag--jade">最近</span>}
                       </span>
                       <span className="ranked__metric">
-                        <span className="ranked__drive">開車{f.driveText}</span>
+                        <span className="ranked__drive">{f.mode === "scooter" ? "騎車" : "開車"}{f.driveText}</span>
                         <span className="ranked__dist muted">{f.distanceText}</span>
                       </span>
                     </div>

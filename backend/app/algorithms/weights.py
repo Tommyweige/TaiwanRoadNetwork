@@ -84,3 +84,24 @@ def travel_time_graph(graph: SearchGraph, highways: Sequence[object]) -> SearchG
         csr_to=graph.csr_to,
         csr_len=csr_time,
     )
+
+
+def scooter_graph_view(graph: SearchGraph, scooter_ok: np.ndarray) -> SearchGraph:
+    """Return a shared-topology ``SearchGraph`` view that blocks ``~scooter_ok`` edges.
+
+    ``scooter_ok`` is aligned with the caller's edge array (indexed by ``graph.csr_edge``).
+    Blocked edges get ``np.inf`` weight, which ``fast._search`` skips during relaxation.
+    """
+    mask = np.asarray(scooter_ok, dtype=bool)
+    if len(mask) != len(graph.edge_ids):
+        raise ValueError("scooter_ok and graph.edge_ids must have the same length")
+    csr_len = np.where(mask[graph.csr_edge], graph.csr_len, np.inf)
+    return SearchGraph(
+        node_ids=graph.node_ids,
+        edge_from=graph.edge_from,
+        edge_ids=graph.edge_ids,
+        indptr=graph.indptr,
+        csr_edge=graph.csr_edge,
+        csr_to=graph.csr_to,
+        csr_len=np.ascontiguousarray(csr_len, dtype=np.float64),
+    )

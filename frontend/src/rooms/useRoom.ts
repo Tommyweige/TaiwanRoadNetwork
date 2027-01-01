@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { TravelMode } from "../types/api";
 import type { SessionAction } from "../components/session";
 import { RoomConnection } from "./connection";
 import {
@@ -71,6 +72,7 @@ export interface RoomApi {
   /** Commits self position to the room server (search / drag end). */
   commitSelfPosition: (lng: number, lat: number) => void;
   renameIfSelf: (id: string, name: string) => void;
+  setModeIfSelf: (id: string, mode: TravelMode) => void;
 }
 
 /** Waits before each rejoin after an unexpected drop. The last delay repeats. */
@@ -548,6 +550,11 @@ export function useRoom<R>(
     connRef.current?.rename(name);
   }, []);
 
+  const setModeIfSelf = useCallback((id: string, mode: TravelMode) => {
+    if (selfIdRef.current === null || id !== selfIdRef.current) return;
+    connRef.current?.setTravelMode(mode);
+  }, []);
+
   // Liveness: a socket that silently died (sleeping tab, dropped proxy) is closed so the retry
   // loop takes the seat back. A timer that ran late means this tab was busy, not the line.
   useEffect(() => {
@@ -641,5 +648,6 @@ export function useRoom<R>(
     moveIfSelf,
     commitSelfPosition,
     renameIfSelf,
+    setModeIfSelf,
   };
 }

@@ -64,7 +64,11 @@ def _timed_step(bar: tqdm, label: str, fn, *args, **kwargs):
 def _read_network(pbf: Path):
     import pyrosm
 
-    return pyrosm.OSM(str(pbf)).get_network(network_type="driving+service", nodes=True)
+    return pyrosm.OSM(str(pbf)).get_network(
+        network_type="driving+service",
+        extra_attributes=["motorcycle", "moped", "motor_vehicle", "motorcar", "motorroad", "ref"],
+        nodes=True,
+    )
 
 
 POI_FILTER = {
@@ -189,12 +193,14 @@ def main(argv: list[str] | None = None) -> int:
 
     stat = pbf.stat()
     meta = {
+        "schema_version": 2,
         "pbf_name": pbf.name,
         "pbf_size": stat.st_size,
         "pbf_mtime_iso": datetime.fromtimestamp(stat.st_mtime, UTC).isoformat(),
         "built_at_iso": datetime.now(UTC).isoformat(),
         "node_count": len(nodes),
         "edge_count": len(edges),
+        "scooter_edge_count": int(edges["scooter_ok"].sum()) if "scooter_ok" in edges.columns else len(edges),
         "admin_area_count": len(admin),
         "place_count": len(places),
     }

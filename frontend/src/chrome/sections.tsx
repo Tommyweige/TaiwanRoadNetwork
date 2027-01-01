@@ -17,6 +17,7 @@ import {
   roomInviteCopyText,
 } from "../rooms/roomLink";
 import ResultPanel, { MeetingDetails, ResultNotes } from "../components/ResultPanel";
+import { hasScooterFriend } from "../components/resultView";
 import ShopList from "../components/ShopList";
 import SolveControls, { OBJECTIVE_LABEL, ShopCategories } from "../components/SolveControls";
 import { SHOP_CATEGORIES, type ShopCategoryId } from "../components/shopCategories";
@@ -715,6 +716,7 @@ export function EditView({ model, phone = false }: { model: ChromeModel; phone?:
               friends={model.friends}
               onRename={model.onRename}
               onRemove={model.onRemove}
+              onChangeMode={model.onChangeMode}
               nameLabel="名字"
               warnings={model.warnings}
               emptyHint=""
@@ -776,6 +778,7 @@ export function EditView({ model, phone = false }: { model: ChromeModel; phone?:
               friends={model.friends}
               onRename={model.onRename}
               onRemove={model.onRemove}
+              onChangeMode={model.onChangeMode}
               warnings={model.warnings}
               ownFriendId={model.room.selfId}
               gpsOnly={model.room.selfId !== null && model.room.locationMode === "gps"}
@@ -1066,7 +1069,11 @@ export function Footnote({ model }: { model: ChromeModel }) {
         </div>
       )}
       <p className="chrome-meta-footer" title={isLoadedSummary ? model.graphText : undefined}>
-        {isLoadedSummary ? "時間以平均時速 40 公里粗估，未含即時路況" : model.graphText}
+        {isLoadedSummary
+          ? model.shownResult && hasScooterFriend(model.shownResult)
+            ? "時間以平均時速粗估（汽車 40 / 機車 30 公里），未含即時路況"
+            : "時間以平均時速 40 公里粗估，未含即時路況"
+          : model.graphText}
       </p>
       <p className="chrome-meta-author">
         由{" "}

@@ -1,6 +1,7 @@
 import { useRef } from "react";
-import { MoreHorizontal, TriangleAlert, X } from "lucide-react";
+import { Bike, Car, MoreHorizontal, TriangleAlert, X } from "lucide-react";
 import { schemeRouteColor, useColorScheme } from "../theme";
+import type { TravelMode } from "../types/api";
 import type { Friend } from "./friends";
 
 const LONG_PRESS_MS = 480;
@@ -10,6 +11,8 @@ interface Props {
   friends: Friend[];
   onRename: (id: string, name: string) => void;
   onRemove: (id: string) => void;
+  /** Toggle one friend between car and scooter. */
+  onChangeMode?: (id: string, mode: TravelMode) => void;
   /** Shown when the list is empty. */
   emptyHint?: string;
   /** aria-label of each name input. */
@@ -39,6 +42,7 @@ export default function FriendList({
   friends,
   onRename,
   onRemove,
+  onChangeMode,
   emptyHint = DEFAULT_EMPTY_HINT,
   nameLabel = "朋友名字",
   warnings,
@@ -137,6 +141,21 @@ export default function FriendList({
             {shared && f.online !== false && f.placed === false && (
               <span className="offline-tag">{mine ? (gpsOnly ? "請按定位" : "點地圖放點") : "未放點"}</span>
             )}
+            {onChangeMode && (mine ? (
+              <button
+                type="button"
+                className={`friend-list__mode${f.mode === "scooter" ? " is-scooter" : ""}`}
+                aria-label={`${displayName} 交通方式：目前${f.mode === "scooter" ? "機車" : "汽車"}，點擊切換`}
+                title={f.mode === "scooter" ? "目前：機車（點擊切換為汽車）" : "目前：汽車（點擊切換為機車）"}
+                onClick={() => onChangeMode(f.id, f.mode === "scooter" ? "car" : "scooter")}
+              >
+                {f.mode === "scooter" ? <Bike size={15} aria-hidden /> : <Car size={15} aria-hidden />}
+              </button>
+            ) : f.mode === "scooter" ? (
+              <span className="friend-list__mode-badge" title="機車">
+                <Bike size={13} aria-hidden />
+              </span>
+            ) : null)}
             {onOpenMenu && (
               <button
                 type="button"

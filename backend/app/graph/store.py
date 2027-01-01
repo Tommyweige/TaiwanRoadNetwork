@@ -89,6 +89,12 @@ class RoadGraph:
         self.edge_to = edges["to_node"].to_numpy(dtype=np.int64)
         self.edge_length = edges["length_m"].to_numpy(dtype=np.float64)
         self.edge_oneway = edges["oneway"].to_numpy(dtype=bool)
+        self.has_scooter_mask = "scooter_ok" in edges.columns
+        self.edge_scooter_ok = (
+            edges["scooter_ok"].fillna(True).to_numpy(dtype=bool)
+            if self.has_scooter_mask
+            else np.ones(len(edges), dtype=bool)
+        )
         self.edge_geoms = edges.geometry.to_numpy()
         self.edge_from_pos = self._node_pos(self.edge_from)
         self.edge_to_pos = self._node_pos(self.edge_to)

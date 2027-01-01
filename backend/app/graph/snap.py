@@ -163,7 +163,15 @@ def _geodesic(lon1, lat1, lon2, lat2) -> float:
     return float(_GEOD.inv(lon1, lat1, lon2, lat2)[2])
 
 
-def _nearest_edge(graph, region, lines, lon, lat, max_snap_m):
+def _nearest_edge(
+    graph,
+    region,
+    lines,
+    lon,
+    lat,
+    max_snap_m,
+    allowed_edge_mask: np.ndarray | None = None,
+):
     """(edge_id, distance_m, along_tm_m, (lon, lat)) of the nearest region edge, or None.
 
     Queries a box that is at least ``radius`` metres from the point on every side; the
@@ -175,12 +183,13 @@ def _nearest_edge(graph, region, lines, lon, lat, max_snap_m):
     pt = Point(px, py)
     radius = max(float(max_snap_m), 1.0)
     rb = region.bbox
+    mask = region.edge_mask if allowed_edge_mask is None else (region.edge_mask & allowed_edge_mask)
     while True:
         _, dlat = buffer_degrees(radius, 0.0)
         dlon, _ = buffer_degrees(radius, min(abs(lat) + dlat, 89.0))
         box = (lon - dlon, lat - dlat, lon + dlon, lat + dlat)
         idx = np.asarray(graph.tree.query(shapely.box(*box)), dtype=np.int64)
-        eids = np.sort(idx[region.edge_mask[idx]])
+        eids = np.sort(idx[mask[idx]])
         best = _measure(graph, eids, pt, lon, lat) if len(eids) else None
         if best is not None and best[1] <= radius:
             return best
@@ -277,6 +286,7 @@ def _split_group(graph, line: _Line, group: _Group, next_edge_id: int):
             "to_node": to,
             "length_m": length,
             "oneway": bool(g.edge_oneway[src]),
+            "scooter_ok": bool(g.edge_scooter_ok[src]),
             "highway": _attr(row["highway"]),
             "name": _attr(row["name"]),
             "geometry": LineString(coords),
@@ -302,15 +312,22 @@ def snap_friends(
     region: Region,
     friends: list[tuple[str, float, float]],
     max_snap_m: float = 300,
+    modes: Mapping[str, str] | None = None,
 ) -> SnapOverlay:
-    """Snap ``friends`` [(friend_id, lon, lat)] onto region edges; see module docstring."""
+    """Snap ``friends`` [(friend_id, lon, lat)] onto region edges; see module docstring.
+
+    When ``modes[friend_id] == "scooter"``, snapping skips edges where
+    ``graph.edge_scooter_ok`` is False so scooters do not snap onto expressways.
+    """
     overlay = SnapOverlay(graph)
     lines = _Lines(graph)
     groups: dict[int, _Group] = {}
     next_vid = -1
 
     for friend_id, lon, lat in friends:
-        found = _nearest_edge(graph, region, lines, lon, lat, max_snap_m)
+        mode = modes.get(friend_id, "car") if modes else "car"
+        allowed = graph.edge_scooter_ok if (mode == "scooter" and graph.has_scooter_mask) else None
+        found = _nearest_edge(graph, region, lines, lon, lat, max_snap_m, allowed)
         if found is None:
             overlay.results[friend_id] = SnapResult(False, "no_road", None, None, None, None, None)
             continue

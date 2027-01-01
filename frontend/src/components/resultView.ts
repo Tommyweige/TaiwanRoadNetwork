@@ -1,13 +1,28 @@
-import type { Objective, SolveOk } from "../types/api";
+import type { Objective, SolveOk, TravelMode } from "../types/api";
 import { formatKm } from "./format";
 import { OBJECTIVE_LABEL } from "./objective";
 
 export const DRIVE_KMH = 40;
+export const SCOOTER_KMH = 30;
 export const SNAP_NOTE_MIN_M = 50;
 
-/** "約 N 分鐘" with N = Math.round(distance_m / 1000 / DRIVE_KMH * 60); "不到 1 分鐘" when that rounds to 0. 60+ minutes: "約 H 小時 M 分鐘" (M omitted when 0). */
-export function driveTimeText(distance_m: number): string {
-  const minutes = Math.round((distance_m / 1000 / DRIVE_KMH) * 60);
+export const TRAVEL_MODE_LABEL: Record<TravelMode, string> = {
+  car: "汽車",
+  scooter: "機車",
+};
+
+export function modeSpeedKmh(mode: TravelMode = "car"): number {
+  return mode === "scooter" ? SCOOTER_KMH : DRIVE_KMH;
+}
+
+export function hasScooterFriend(result: SolveOk): boolean {
+  return result.friends.some((f) => f.mode === "scooter");
+}
+
+/** "約 N 分鐘" using mode-specific average speed (car 40 km/h, scooter 30 km/h); "不到 1 分鐘" when rounding to 0. */
+export function driveTimeText(distance_m: number, mode: TravelMode = "car"): string {
+  const kmh = modeSpeedKmh(mode);
+  const minutes = Math.round((distance_m / 1000 / kmh) * 60);
   if (minutes <= 0) return "不到 1 分鐘";
   if (minutes < 60) return `約 ${minutes} 分鐘`;
   const hours = Math.floor(minutes / 60);
@@ -25,6 +40,7 @@ export interface RankedFriend {
   friend_id: string;
   name: string;
   color: string;
+  mode: TravelMode;
   distance_m: number;
   distanceText: string;
   driveText: string;
@@ -34,16 +50,20 @@ export interface RankedFriend {
 
 /** Friends sorted by distance ascending (stable for ties). */
 export function rankFriends(result: SolveOk): RankedFriend[] {
-  const ranked: RankedFriend[] = result.friends.map((friend) => ({
-    friend_id: friend.friend_id,
-    name: friend.name,
-    color: friend.color,
-    distance_m: friend.distance_m,
-    distanceText: formatKm(friend.distance_m),
-    driveText: driveTimeText(friend.distance_m),
-    snapNote: snapNote(friend.snap_distance_m),
-    farthest: false,
-  }));
+  const ranked: RankedFriend[] = result.friends.map((friend) => {
+    const mode: TravelMode = friend.mode === "scooter" ? "scooter" : "car";
+    return {
+      friend_id: friend.friend_id,
+      name: friend.name,
+      color: friend.color,
+      mode,
+      distance_m: friend.distance_m,
+      distanceText: formatKm(friend.distance_m),
+      driveText: driveTimeText(friend.distance_m, mode),
+      snapNote: snapNote(friend.snap_distance_m),
+      farthest: false,
+    };
+  });
   ranked.sort((a, b) => a.distance_m - b.distance_m);
   if (ranked.length < 2) return ranked;
   const maxDistance = ranked[ranked.length - 1]?.distance_m;

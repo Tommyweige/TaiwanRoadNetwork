@@ -11,7 +11,7 @@ import type { MapRun } from "../map/MapView";
 import type { RoomPanelModel } from "../rooms/useRoom";
 import type { ShopCategoryId } from "../components/shopCategories";
 import type { SolvePhase } from "../components/solveProgress";
-import type { GraphStatus, Objective, SolveOk, ViewBox } from "../types/api";
+import type { GraphStatus, Objective, SolveOk, TravelMode, ViewBox } from "../types/api";
 
 export type PanelView = "edit" | "result";
 
@@ -52,6 +52,7 @@ export interface ChromeModel {
   friends: Friend[];
   onRename: (id: string, name: string) => void;
   onRemove: (id: string) => void;
+  onChangeMode?: (id: string, mode: TravelMode) => void;
   warnings: Record<string, string>;
   notice: string | null;
   undo: { name: string; onUndo: () => void } | null;

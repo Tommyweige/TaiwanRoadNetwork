@@ -62,6 +62,7 @@ function isFriend(value: unknown): value is Friend {
   if (typeof friend.lng !== "number" || typeof friend.lat !== "number") return false;
   if (!Number.isFinite(friend.lng) || !Number.isFinite(friend.lat)) return false;
   if (friend.online !== undefined && typeof friend.online !== "boolean") return false;
+  if (friend.mode !== undefined && friend.mode !== "car" && friend.mode !== "scooter") return false;
   if (friend.placed === false) return true;
   return onTaiwanIsland(friend.lng, friend.lat);
 }

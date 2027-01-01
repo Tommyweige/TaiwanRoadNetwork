@@ -81,6 +81,7 @@ describe("rankFriends", () => {
         friend_id: "b",
         name: "近",
         color: "#222222",
+        mode: "car",
         distance_m: 1000,
         distanceText: "1.00 公里",
         driveText: "約 2 分鐘",
@@ -91,6 +92,7 @@ describe("rankFriends", () => {
         friend_id: "d",
         name: "中",
         color: "#444444",
+        mode: "car",
         distance_m: 2000,
         distanceText: "2.00 公里",
         driveText: "約 3 分鐘",
@@ -101,6 +103,7 @@ describe("rankFriends", () => {
         friend_id: "e",
         name: "另一個中",
         color: "#555555",
+        mode: "car",
         distance_m: 2000,
         distanceText: "2.00 公里",
         driveText: "約 3 分鐘",
@@ -111,6 +114,7 @@ describe("rankFriends", () => {
         friend_id: "a",
         name: "遠",
         color: "#111111",
+        mode: "car",
         distance_m: 5000,
         distanceText: "5.00 公里",
         driveText: "約 8 分鐘",
@@ -121,6 +125,7 @@ describe("rankFriends", () => {
         friend_id: "c",
         name: "同樣遠",
         color: "#333333",
+        mode: "car",
         distance_m: 5000,
         distanceText: "5.00 公里",
         driveText: "約 8 分鐘",
@@ -140,6 +145,7 @@ describe("rankFriends", () => {
         friend_id: "only",
         name: "一人",
         color: "#abcdef",
+        mode: "car",
         distance_m: 8000,
         distanceText: "8.00 公里",
         driveText: "約 12 分鐘",
@@ -177,12 +183,22 @@ describe("farthestFriend", () => {
       friend_id: "a",
       name: "遠",
       color: "#111111",
+      mode: "car",
       distance_m: 5000,
       distanceText: "5.00 公里",
       driveText: "約 8 分鐘",
       snapNote: null,
       farthest: true,
     });
+  });
+
+  it("estimates scooter travel time using 30 km/h", () => {
+    expect(driveTimeText(15_000, "scooter")).toBe("約 30 分鐘");
+    const result = solve([
+      friend({ friend_id: "a", name: "機車", color: "#111111", mode: "scooter", distance_m: 15_000, snap_distance_m: 0 }),
+    ]);
+    expect(rankFriends(result)[0]?.driveText).toBe("約 30 分鐘");
+    expect(rankFriends(result)[0]?.mode).toBe("scooter");
   });
 });
 
