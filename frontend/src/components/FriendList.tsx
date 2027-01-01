@@ -48,6 +48,7 @@ export default function FriendList({
 }: Props) {
   const scheme = useColorScheme();
   const pressRef = useRef<{ timer: number; x: number; y: number } | null>(null);
+  const lastValidNameRef = useRef<Map<string, string>>(new Map());
   const cancelPress = () => {
     if (pressRef.current !== null) {
       window.clearTimeout(pressRef.current.timer);
@@ -66,6 +67,7 @@ export default function FriendList({
         const mine = !shared || f.id === ownFriendId;
         const [r, g, b] = schemeRouteColor(f.color, scheme);
         const displayName = f.name.trim() || "朋友";
+        if (f.name.trim()) lastValidNameRef.current.set(f.id, f.name);
         return (
           <li
             key={f.id}
@@ -114,7 +116,17 @@ export default function FriendList({
           >
             <span className="swatch" style={{ background: `rgb(${r}, ${g}, ${b})` }} aria-hidden />
             {mine ? (
-              <input aria-label={nameLabel} value={f.name} maxLength={20} onChange={(e) => onRename(f.id, e.target.value)} />
+              <input
+                aria-label={nameLabel}
+                value={f.name}
+                maxLength={20}
+                onChange={(e) => onRename(f.id, e.target.value)}
+                onBlur={(e) => {
+                  if (!e.target.value.trim()) {
+                    onRename(f.id, lastValidNameRef.current.get(f.id) ?? "朋友");
+                  }
+                }}
+              />
             ) : (
               <span className="name">{displayName}</span>
             )}

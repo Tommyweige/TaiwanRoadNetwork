@@ -31,6 +31,8 @@ interface Props {
   onOffIsland?: (refused: boolean) => void;
   /** Bounds of the visible map, read when a search runs. */
   getViewbox?: () => ViewBox | null;
+  /** True when the shared room restricts manual location edits to device GPS only. */
+  gpsOnly?: boolean;
 }
 
 type SearchState =
@@ -48,7 +50,7 @@ function onIsland<T extends { lng: number; lat: number }>(rows: T[]): T[] {
   return rows.filter((row) => onTaiwanIsland(row.lng, row.lat));
 }
 
-export default function PlaceSearch({ mode, points, onPick, onOffIsland, getViewbox }: Props) {
+export default function PlaceSearch({ mode, points, onPick, onOffIsland, getViewbox, gpsOnly = false }: Props) {
   const [text, setText] = useState("");
   const [state, setState] = useState<SearchState>(IDLE);
   /** User's choice when it differs from the mode default. Cleared after a pick and when the mode changes. */
@@ -57,6 +59,7 @@ export default function PlaceSearch({ mode, points, onPick, onOffIsland, getView
   const [suggestBusy, setSuggestBusy] = useState(false);
   const [placing, setPlacing] = useState(false);
   const [suggestOpen, setSuggestOpen] = useState(false);
+  const [suggestEmpty, setSuggestEmpty] = useState(false);
   const [highlight, setHighlight] = useState<number | null>(null);
   /** Bumped per search (and when the list is closed) so a late response is ignored. */
   const requestId = useRef(0);
@@ -74,6 +77,7 @@ export default function PlaceSearch({ mode, points, onPick, onOffIsland, getView
     setState(IDLE);
     setSuggestions([]);
     setSuggestOpen(false);
+    setSuggestEmpty(false);
     setHighlight(null);
   }, [mode]);
 
@@ -149,18 +153,21 @@ export default function PlaceSearch({ mode, points, onPick, onOffIsland, getView
       if (q !== "" && fetched.length > 0 && rows.length === 0) {
         onOffIsland?.(true);
         setSuggestions([]);
+        setSuggestEmpty(false);
         setSuggestOpen(false);
         setHighlight(null);
         return;
       }
       if (rows.length > 0) onOffIsland?.(false);
       setSuggestions(rows.slice(0, SUGGEST_LIMIT));
+      setSuggestEmpty(q !== "" && rows.length === 0);
       setHighlight(null);
       setSuggestOpen(true);
     } catch (err) {
       if (seq !== suggestSeq.current) return;
       if (!(err instanceof ApiError)) console.error(err);
       setSuggestions([]);
+      setSuggestEmpty(false);
       setSuggestOpen(false);
       setHighlight(null);
     } finally {
@@ -277,7 +284,9 @@ export default function PlaceSearch({ mode, points, onPick, onOffIsland, getView
   };
 
   const loading = state.kind === "loading" || placing;
-  const suggestLoading = suggestBusy && text.trim() !== "" && !placing && state.kind === "idle";
+  const inputDisabled = gpsOnly;
+  const suggestLoading = !gpsOnly && suggestBusy && text.trim() !== "" && !placing && state.kind === "idle";
+  const showSuggestEmpty = !gpsOnly && suggestOpen && suggestEmpty && !online && !suggestLoading;
   const hint = nextPointHint(target, points);
 
   return (
@@ -288,21 +297,22 @@ export default function PlaceSearch({ mode, points, onPick, onOffIsland, getView
           role="combobox"
           aria-autocomplete="list"
           aria-label="搜尋地點或地址"
-          aria-expanded={showSuggest}
-          aria-controls={showSuggest ? "place-suggestions" : undefined}
-          aria-activedescendant={showSuggest && highlight !== null ? `place-suggestion-${highlight}` : undefined}
-          placeholder={targetPlaceholder(target, points.inRoom)}
+          aria-expanded={!gpsOnly && showSuggest}
+          aria-controls={!gpsOnly && showSuggest ? "place-suggestions" : undefined}
+          aria-activedescendant={!gpsOnly && showSuggest && highlight !== null ? `place-suggestion-${highlight}` : undefined}
+          placeholder={gpsOnly ? "此房間僅限 GPS，請按「用我的位置」" : targetPlaceholder(target, points.inRoom)}
           enterKeyHint="search"
           maxLength={MAX_QUERY_LENGTH}
-          value={text}
+          value={gpsOnly ? "" : text}
           ref={inputRef}
+          disabled={inputDisabled}
           readOnly={placing}
           aria-busy={placing || undefined}
           onChange={(e) => onText(e.target.value)}
           onFocus={onFocus}
           onBlur={onBlur}
         />
-        <button type="submit" disabled={loading}>
+        <button type="submit" disabled={loading || inputDisabled}>
           {loading ? (
             <>
               <span className="search-spinner" aria-hidden />
@@ -339,7 +349,7 @@ export default function PlaceSearch({ mode, points, onPick, onOffIsland, getView
           載入建議…
         </p>
       )}
-      {showSuggest && (
+      {showSuggest && !gpsOnly && (
         <ul id="place-suggestions" className="search-results" role="listbox" aria-label="地點建議">
           {suggestions.map((s, i) => {
             const subtitle = suggestionSubtitle(s);
@@ -371,6 +381,11 @@ export default function PlaceSearch({ mode, points, onPick, onOffIsland, getView
             </li>
           ))}
         </ul>
+      )}
+      {showSuggestEmpty && (
+        <p className="hint" role="status">
+          找不到相符的地點，按 Enter 嘗試搜尋地址。
+        </p>
       )}
       {state.kind === "empty" && (
         <p className="hint" role="status">

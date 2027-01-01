@@ -2,7 +2,7 @@
   "name": "taiwan-road-network-frontend",
   "private": true,
   "license": "AGPL-3.0-only",
-  "version": "1.4.4",
+  "version": "1.4.5",
   "type": "module",
   "scripts": {
     "dev": "vite",

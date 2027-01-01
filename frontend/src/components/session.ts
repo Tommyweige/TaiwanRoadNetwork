@@ -97,6 +97,22 @@ export type SessionAction<R> =
   | { type: "copyMeetingFriendsToFixed" }
   | { type: "fixedClick"; lng: number; lat: number; name?: string; direct?: boolean; as?: "destination" | "person" }
   | { type: "moveFixed"; id: string; lng: number; lat: number }
+  | {
+      type: "restoreDrag";
+      tab: "meeting";
+      friends: Friend[];
+      checks: Checks;
+      stale: boolean;
+      previous: ObjectiveSummary | null;
+    }
+  | {
+      type: "restoreDrag";
+      tab: "fixed";
+      friends: Friend[];
+      destination: Destination | null;
+      checks: Checks;
+      stale: boolean;
+    }
   | { type: "resetDestination" }
   | { type: "confirmPending" }
   | { type: "cancelPending" }
@@ -322,6 +338,31 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
       return {
         ...s,
         meeting: editMeeting(s.meeting, { friends, checks, solveExcluded }),
+      };
+    }
+
+    case "restoreDrag": {
+      if (a.tab === "meeting") {
+        return {
+          ...s,
+          meeting: {
+            ...s.meeting,
+            friends: a.friends,
+            checks: a.checks,
+            stale: a.stale,
+            previous: a.previous,
+          },
+        };
+      }
+      return {
+        ...s,
+        fixed: {
+          ...s.fixed,
+          friends: a.friends,
+          destination: a.destination,
+          checks: a.checks,
+          stale: a.stale,
+        },
       };
     }
 

@@ -128,6 +128,7 @@ export function StatusRail({ model, className = "status-rail" }: { model: Chrome
  * capsule stays one row tall and shows the status as a floating toast below it instead.
  */
 export function SearchBlock({ model, status = true }: { model: ChromeModel; status?: boolean }) {
+  const gpsOnly = model.room.selfId !== null && model.room.locationMode === "gps";
   return (
     <div className="chrome-search">
       <Search className="chrome-search__glyph" size={20} strokeWidth={2} aria-hidden />
@@ -137,6 +138,7 @@ export function SearchBlock({ model, status = true }: { model: ChromeModel; stat
         onPick={model.onSearchPick}
         onOffIsland={model.onOffIsland}
         getViewbox={model.getViewbox}
+        gpsOnly={gpsOnly}
       />
       {status && <StatusRail model={model} />}
     </div>
@@ -735,7 +737,9 @@ export function EditView({ model, phone = false }: { model: ChromeModel; phone?:
               {!model.canFixed && !model.solving && (
                 <p className="solve-ready-hint">
                   {model.destination === null
-                    ? "先設目的地，再加入出發的人"
+                    ? model.friends.length > 0
+                      ? "請重新設定目的地，即可重新計算"
+                      : "先設目的地，再加入出發的人"
                     : "再加 1 位出發的人即可開始計算"}
                 </p>
               )}

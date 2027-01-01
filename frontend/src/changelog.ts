@@ -5,9 +5,21 @@ export interface ChangelogEntry {
   items: string[];
 }
 
-export const APP_VERSION: string = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "1.4.4";
+export const APP_VERSION: string = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "1.4.5";
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
+  {
+    version: "1.4.5",
+    date: "2027-01-01",
+    headline: "最佳化搜尋排序、拖曳回彈與多項操作細節",
+    items: [
+      "修正輸入「台北」等城市關鍵字時的聯想排序：臺北車站等主要轉運樞紐現在優先排在最前面。",
+      "修正將朋友圓點拖進海裡彈回原位後，已算好的結果仍被誤標成「需要重新計算」的問題。",
+      "新增地圖快速雙擊防誤觸保護，避免在空白處連點兩下誤加兩個疊在一起的標記。",
+      "搜尋無即時聯想結果時補上提示文案；行內改名清空失焦後自動還原原名，避免標記變成「?」。",
+      "在「僅限 GPS」房間內直接停用並標示手動搜尋欄位；修正重置目的地後的提示文案並提升深色模式停用按鈕對比度。",
+    ],
+  },
   {
     version: "1.4.4",
     date: "2027-01-01",

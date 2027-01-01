@@ -9,6 +9,7 @@ import {
   pointWarnings,
   toChecks,
   warningSummary,
+  type Checks,
 } from "./components/checks";
 import { sheetReducer } from "./components/sheet";
 import {
@@ -25,7 +26,7 @@ import ChangelogDialog from "./components/ChangelogDialog";
 import FriendActionMenu, { type FriendMenuRequest } from "./components/FriendActionMenu";
 import type { DemoPreset } from "./components/demoPresets";
 import OnboardingCards, { hasSeenOnboarding, markOnboardingSeen } from "./components/OnboardingCards";
-import { friendPlaced, toFriendInputs, withFriendNames } from "./components/friends";
+import { friendPlaced, toFriendInputs, withFriendNames, type Friend } from "./components/friends";
 import type { StepMode } from "./components/PlaybackControls";
 import { defaultTarget, suggestionCenter, type SearchTarget } from "./components/search";
 import type { ShopCategoryId } from "./components/shopCategories";
@@ -382,11 +383,42 @@ export default function App() {
     }
   }, []);
 
+  const dragSnapshotRef = useRef<
+    | {
+        tab: "meeting";
+        id: string;
+        friends: Friend[];
+        checks: Checks;
+        stale: boolean;
+        previous: import("./components/session").ObjectiveSummary | null;
+      }
+    | {
+        tab: "fixed";
+        id: string;
+        friends: Friend[];
+        destination: import("./components/destination").Destination | null;
+        checks: Checks;
+        stale: boolean;
+      }
+    | null
+  >(null);
+
   const onMoveFriend = useCallback(
     (id: string, lng: number, lat: number) => {
       if (!onTaiwanIsland(lng, lat)) {
         setOffIsland(true);
         return;
+      }
+      if (dragSnapshotRef.current === null) {
+        const cur = sessionRef.current.meeting;
+        dragSnapshotRef.current = {
+          tab: "meeting",
+          id,
+          friends: cur.friends,
+          checks: cur.checks,
+          stale: cur.stale,
+          previous: cur.previous,
+        };
       }
       setOffIsland(false);
       dispatch({ type: "moveFriend", id, lng, lat });
@@ -397,6 +429,7 @@ export default function App() {
 
   const onPlaceFriend = useCallback(
     async (id: string, lng: number, lat: number) => {
+      dragSnapshotRef.current = null;
       if (!onTaiwanIsland(lng, lat)) {
         showPlacementMessage("off-island");
         return;
@@ -426,12 +459,24 @@ export default function App() {
       setOffIsland(true);
       return;
     }
+    if (dragSnapshotRef.current === null) {
+      const cur = sessionRef.current.fixed;
+      dragSnapshotRef.current = {
+        tab: "fixed",
+        id,
+        friends: cur.friends,
+        destination: cur.destination,
+        checks: cur.checks,
+        stale: cur.stale,
+      };
+    }
     setOffIsland(false);
     dispatch({ type: "moveFixed", id, lng, lat });
   }, []);
 
   const onPlaceFixed = useCallback(
     async (id: string, lng: number, lat: number) => {
+      dragSnapshotRef.current = null;
       if (!onTaiwanIsland(lng, lat)) {
         setOffIsland(true);
         return;
@@ -447,6 +492,35 @@ export default function App() {
     },
     [mergePlacementCheck, snapPlace],
   );
+
+  const onDragRefusedOffIsland = useCallback(() => {
+    const snap = dragSnapshotRef.current;
+    dragSnapshotRef.current = null;
+    if (snap) {
+      if (snap.tab === "meeting") {
+        dispatch({
+          type: "restoreDrag",
+          tab: "meeting",
+          friends: snap.friends,
+          checks: snap.checks,
+          stale: snap.stale,
+          previous: snap.previous,
+        });
+        const homeFriend = snap.friends.find((f) => f.id === snap.id);
+        if (homeFriend) moveIfSelf(snap.id, homeFriend.lng, homeFriend.lat);
+      } else {
+        dispatch({
+          type: "restoreDrag",
+          tab: "fixed",
+          friends: snap.friends,
+          destination: snap.destination,
+          checks: snap.checks,
+          stale: snap.stale,
+        });
+      }
+    }
+    showPlacementMessage("off-island");
+  }, [moveIfSelf, showPlacementMessage]);
 
   const onResetDestination = () => {
     dispatch({ type: "resetDestination" });
@@ -1270,7 +1344,7 @@ export default function App() {
         hasUnreadUpdate={unreadUpdate}
         onOpenChangelog={openChangelog}
         onOpenOnboarding={openOnboarding}
-        onOffIsland={() => showPlacementMessage("off-island")}
+        onOffIsland={onDragRefusedOffIsland}
         fitPadding={fitPadding(isPhone, sheetSize, viewportHeight, inspectorOpen, isFixed, session.room.selfId !== null)}
         controlsHost={isPhone ? controlsHost : null}
         labelResult={shownResult ?? undefined}

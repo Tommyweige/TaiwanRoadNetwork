@@ -441,6 +441,7 @@ export default function MapView({
   placeRef.current = onPlaceMarker;
   const refuseRef = useRef(onOffIsland);
   refuseRef.current = onOffIsland;
+  const lastClickRef = useRef<{ ms: number; x: number; y: number } | null>(null);
   const pendingRef = useRef(pending);
   pendingRef.current = pending;
   const confirmRef = useRef(onConfirmPending);
@@ -584,6 +585,13 @@ export default function MapView({
         return;
       }
       if (isDismissTap()) return;
+      const now = performance.now();
+      const prev = lastClickRef.current;
+      lastClickRef.current = { ms: now, x: e.point.x, y: e.point.y };
+      // Ignore the second click of a fast double-click so it never drops two stacked pins.
+      if (prev && now - prev.ms < 350 && Math.hypot(e.point.x - prev.x, e.point.y - prev.y) < 24) {
+        return;
+      }
       clickRef.current(e.lngLat.lng, e.lngLat.lat);
     });
     // Programmatic moves have no originalEvent, so only a person's pan or zoom counts.
