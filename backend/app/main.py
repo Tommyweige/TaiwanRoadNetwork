@@ -227,6 +227,7 @@ class FriendRoute(BaseModel):
     snapped_lat: float
     snap_distance_m: float
     distance_m: float
+    duration_s: float | None = None
     path: list[list[float]]
     visited_nodes: int
     explored_edges: int
@@ -246,6 +247,7 @@ class ShopLeg(BaseModel):
     friend_id: str
     name: str
     distance_m: float
+    duration_s: float | None = None
     path: list[list[float]]
 
 
@@ -259,6 +261,8 @@ class Shop(BaseModel):
     district: str | None
     total_distance_m: float
     max_distance_m: float
+    total_duration_s: float | None = None
+    max_duration_s: float | None = None
     friends: list[ShopLeg]
     google_place_id: str | None = None
 
@@ -271,6 +275,8 @@ class SolveOk(BaseModel):
     meeting: Meeting
     total_distance_m: float
     max_distance_m: float
+    total_duration_s: float | None = None
+    max_duration_s: float | None = None
     tie_note: str
     friends: list[FriendRoute]
     nearby_places: list[Place]

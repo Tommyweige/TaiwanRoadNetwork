@@ -48,7 +48,7 @@ import shapely
 from app.algorithms.dijkstra import Dijkstra
 from app.algorithms.fast import SearchGraph, SearchResult, search, warm_up
 from app.algorithms.trace import Trace
-from app.algorithms.weights import scooter_graph_view
+from app.algorithms.weights import route_speed_kmh, weighted_graph_view
 from app.chinese import match_key
 from app.graph.snap import (
     SnapOverlay,
@@ -260,23 +260,52 @@ class _RunIndex:
                              np.array([e["to_node"] for e in added], dtype=np.int64)])
         length = np.concatenate([g.edge_length[kept],
                                  np.array([e["length_m"] for e in added], dtype=np.float64)])
+        self.edge_lengths = length
         self.edge_scooter_ok = np.concatenate([
             g.edge_scooter_ok[kept],
             np.array([bool(e.get("scooter_ok", True)) for e in added], dtype=bool),
         ])
+        added_time_car = np.array(
+            [float(e["length_m"]) / (route_speed_kmh(e.get("highway"), "car") / 3.6) for e in added],
+            dtype=np.float64,
+        )
+        added_time_scooter = np.array(
+            [
+                float(e["length_m"]) / (route_speed_kmh(e.get("highway"), "scooter") / 3.6)
+                if bool(e.get("scooter_ok", True))
+                else np.inf
+                for e in added
+            ],
+            dtype=np.float64,
+        )
+        self.edge_time_car = np.concatenate([g.edge_time_car_s[kept], added_time_car])
+        self.edge_time_scooter = np.concatenate([g.edge_time_scooter_s[kept], added_time_scooter])
         self.edge_from_index = self.node_index(frm)
         self.edge_to_index = self.node_index(to)
         self.graph = SearchGraph.build(
             np.concatenate([self.real_ids, self.virtual_ids]), self.edge_ids,
             self.edge_from_index, self.edge_to_index, length,
         )
+        self._car_time_graph: SearchGraph | None = None
         self._scooter_graph: SearchGraph | None = None
+
+    @property
+    def car_time_graph(self) -> SearchGraph:
+        if self._car_time_graph is None:
+            self._car_time_graph = weighted_graph_view(self.graph, self.edge_time_car)
+        return self._car_time_graph
 
     @property
     def scooter_graph(self) -> SearchGraph:
         if self._scooter_graph is None:
-            self._scooter_graph = scooter_graph_view(self.graph, self.edge_scooter_ok)
+            self._scooter_graph = weighted_graph_view(self.graph, self.edge_time_scooter)
         return self._scooter_graph
+
+    def path_length_m(self, edge_ids: list[int]) -> float:
+        if not edge_ids:
+            return 0.0
+        pos = self.edge_pos[np.asarray(edge_ids, dtype=np.int64)]
+        return float(self.edge_lengths[pos].sum())
 
     def search(
         self,
@@ -284,13 +313,13 @@ class _RunIndex:
         target: int | None = None,
         modes: dict[str, str] | None = None,
     ) -> dict[str, SearchResult]:
-        """One search per friend (node ids), in parallel; stop at ``target`` when given."""
+        """One time-weighted search per friend (node ids), in parallel; stop at ``target`` when given."""
         pos = {fid: int(self.node_index(np.array([n]))[0]) for fid, n in sources.items()}
         stop = -1 if target is None else int(self.node_index(np.array([target]))[0])
         futures = {}
         for fid, p in pos.items():
             mode = modes.get(fid, "car") if modes else "car"
-            g = self.scooter_graph if mode == "scooter" else self.graph
+            g = self.scooter_graph if mode == "scooter" else self.car_time_graph
             futures[fid] = _SEARCH_POOL.submit(search, g, p, stop)
         return {fid: f.result() for fid, f in futures.items()}
 
@@ -572,7 +601,7 @@ class PlaygroundService:
                 continue
             if categories:
                 shops = self._fair_shops(
-                    region, overlay, meeting, friends, categories, objective, client_ip=client_ip
+                    region, overlay, index, meeting, friends, categories, objective, client_ip=client_ip
                 )
                 if not shops:
                     return {"status": "no_shop", "message": NO_SHOP_MESSAGE}
@@ -753,7 +782,8 @@ class PlaygroundService:
                     "snap_distance_m": snap.snap_distance_m}
 
         src, dst = end("source"), end("target")
-        _, edge_ids, distance = res.path(overlay.results["target"].node_id)
+        _, edge_ids, _duration_s = res.path(overlay.results["target"].node_id)
+        distance = index.path_length_m(edge_ids)
         result = {
             "status": "ok",
             "run_id": key,
@@ -915,8 +945,8 @@ class PlaygroundService:
             rows.sort(key=lambda r: (r["max_distance_m"], r["total_distance_m"], r["place_id"]))
         return rows[:TOP_SHOPS]
 
-    def _fair_shops(self, region, overlay, meeting: MeetingResult, friends: list[dict],
-                    categories: list[str], objective: str,
+    def _fair_shops(self, region, overlay, index: _RunIndex, meeting: MeetingResult,
+                    friends: list[dict], categories: list[str], objective: str,
                     client_ip: str | None = None) -> list[dict]:
         """Top shops inside this region, with a road path for every friend."""
         dists = {f["friend_id"]: meeting.results[f["friend_id"]].dist for f in friends}
@@ -932,6 +962,11 @@ class PlaygroundService:
         shops = []
         for row in ranked:
             where = locate(self.admin_areas, row["lon"], row["lat"])
+            shop_legs = self._shop_legs(
+                overlay, index, meeting, friends, row["node_id"], (row["lon"], row["lat"])
+            )
+            leg_dists = [leg["distance_m"] for leg in shop_legs]
+            leg_durs = [leg["duration_s"] for leg in shop_legs]
             entry = {
                 "place_id": row["place_id"],
                 "name": row["name"],
@@ -940,10 +975,11 @@ class PlaygroundService:
                 "lat": row["lat"],
                 "county": where[0] if where else None,
                 "district": where[1] if where else None,
-                "total_distance_m": row["total_distance_m"],
-                "max_distance_m": row["max_distance_m"],
-                "friends": self._shop_legs(overlay, meeting, friends, row["node_id"],
-                                           (row["lon"], row["lat"])),
+                "total_distance_m": sum(leg_dists),
+                "max_distance_m": max(leg_dists) if leg_dists else 0.0,
+                "total_duration_s": sum(leg_durs),
+                "max_duration_s": max(leg_durs) if leg_durs else 0.0,
+                "friends": shop_legs,
                 "node_id": row["node_id"],
             }
             if row.get("google_place_id"):
@@ -951,14 +987,14 @@ class PlaygroundService:
             shops.append(entry)
         return shops
 
-    def _shop_legs(self, overlay: SnapOverlay, meeting: MeetingResult, friends: list[dict],
-                   node_id: int, shop: tuple[float, float]) -> list[dict]:
+    def _shop_legs(self, overlay: SnapOverlay, index: _RunIndex, meeting: MeetingResult,
+                   friends: list[dict], node_id: int, shop: tuple[float, float]) -> list[dict]:
         """Road path to ``node_id``, with a last point on the shop itself."""
         node_lon, node_lat = self.graph.node_lonlat(node_id)
         legs = []
         for friend in friends:
             fid = friend["friend_id"]
-            _nodes, edge_ids, distance = meeting.results[fid].path(node_id)
+            _nodes, edge_ids, duration_s = meeting.results[fid].path(node_id)
             coords = self._path_coords(overlay, edge_ids, (node_lon, node_lat))
             end = [shop[0], shop[1]]
             if not coords or coords[-1] != end:
@@ -966,7 +1002,8 @@ class PlaygroundService:
             legs.append({
                 "friend_id": fid,
                 "name": friend["name"],
-                "distance_m": distance,
+                "distance_m": index.path_length_m(edge_ids),
+                "duration_s": float(duration_s),
                 "path": coords,
             })
         return legs
@@ -1004,6 +1041,12 @@ class PlaygroundService:
             route = meeting.per_friend[fid]
             res = meeting.results[fid]
             leg = legs.get(fid)
+            if leg is not None:
+                dist_m = float(leg["distance_m"])
+                dur_s = float(leg["duration_s"])
+            else:
+                dist_m = index.path_length_m(route.path_edge_ids)
+                dur_s = float(route.distance_m)
             friend_out.append({
                 "friend_id": fid,
                 "name": f["name"],
@@ -1012,12 +1055,17 @@ class PlaygroundService:
                 "snapped_lon": snap.snapped_lon,
                 "snapped_lat": snap.snapped_lat,
                 "snap_distance_m": snap.snap_distance_m,
-                "distance_m": leg["distance_m"] if leg else route.distance_m,
+                "distance_m": dist_m,
+                "duration_s": dur_s,
                 "path": leg["path"] if leg else self._path_coords(overlay, route.path_edge_ids, (mlon, mlat)),
                 "visited_nodes": res.visited_nodes,
                 "explored_edges": res.explored_edges,
                 "execution_time_ms": res.execution_time_ms,
             })
+        total = sum(f["distance_m"] for f in friend_out)
+        worst = max((f["distance_m"] for f in friend_out), default=0.0)
+        total_dur = sum(f["duration_s"] for f in friend_out)
+        worst_dur = max((f["duration_s"] for f in friend_out), default=0.0)
         public_shops = [{k: v for k, v in shop.items() if k != "node_id"} for shop in (shops or [])]
         result = {
             "status": "ok",
@@ -1036,6 +1084,8 @@ class PlaygroundService:
             },
             "total_distance_m": total,
             "max_distance_m": worst,
+            "total_duration_s": total_dur,
+            "max_duration_s": worst_dur,
             "tie_note": tie_note,
             "friends": friend_out,
             "nearby_places": nearby,

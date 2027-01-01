@@ -17,6 +17,8 @@ import pandas as pd
 import shapely
 from shapely import STRtree
 
+from app.algorithms.weights import route_speeds_array
+
 # Metres per degree, chosen so a buffer of ``buffer_m`` metres in degrees is never shorter
 # than ``buffer_m`` on the WGS84 ellipsoid:
 # - latitude: one degree is shortest at the equator, 110 574 m;
@@ -94,6 +96,15 @@ class RoadGraph:
             edges["scooter_ok"].fillna(True).to_numpy(dtype=bool)
             if self.has_scooter_mask
             else np.ones(len(edges), dtype=bool)
+        )
+        highways = edges["highway"].tolist() if "highway" in edges.columns else [""] * len(edges)
+        self.edge_speed_car_mps = route_speeds_array(highways, "car") / 3.6
+        self.edge_speed_scooter_mps = route_speeds_array(highways, "scooter") / 3.6
+        self.edge_time_car_s = self.edge_length / self.edge_speed_car_mps
+        self.edge_time_scooter_s = np.where(
+            self.edge_scooter_ok,
+            self.edge_length / self.edge_speed_scooter_mps,
+            np.inf,
         )
         self.edge_geoms = edges.geometry.to_numpy()
         self.edge_from_pos = self._node_pos(self.edge_from)

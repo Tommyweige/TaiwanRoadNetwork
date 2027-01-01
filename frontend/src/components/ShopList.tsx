@@ -3,7 +3,7 @@ import { Check, Copy } from "lucide-react";
 import { schemeRouteColor, useColorScheme } from "../theme";
 import type { FairShop, Objective } from "../types/api";
 import { formatKm, formatLocation } from "./format";
-import { driveTimeText } from "./resultView";
+import { driveTimeText, formatDurationSeconds } from "./resultView";
 import { SHOP_LIST_TITLE, sortShopsForObjective, topShopBadge } from "./shopRanking";
 import { selectedShop, shopShareText } from "./shops";
 import { useGooglePlaceId } from "./useGooglePlaceId";
@@ -181,8 +181,17 @@ export default function ShopList({
                 </span>
                 {compactLegs ? (
                   <span className="shop-list__summary">
-                    最遠 {driveTimeText(shop.max_distance_m).replace(/^約\s*/, "")} · 平均{" "}
-                    {driveTimeText(avgDist).replace(/^約\s*/, "")} · 總距 {formatKm(shop.total_distance_m)}
+                    最遠{" "}
+                    {(typeof shop.max_duration_s === "number"
+                      ? formatDurationSeconds(shop.max_duration_s)
+                      : driveTimeText(shop.max_distance_m)
+                    ).replace(/^約\s*/, "")}{" "}
+                    · 平均{" "}
+                    {(typeof shop.total_duration_s === "number" && shop.friends.length > 0
+                      ? formatDurationSeconds(shop.total_duration_s / shop.friends.length)
+                      : driveTimeText(avgDist)
+                    ).replace(/^約\s*/, "")}{" "}
+                    · 總距 {formatKm(shop.total_distance_m)}
                   </span>
                 ) : (
                   <span className="shop-list__legs">
@@ -191,7 +200,11 @@ export default function ShopList({
                       const dotColor = hex
                         ? `rgb(${schemeRouteColor(hex, scheme).join(", ")})`
                         : undefined;
-                      const compactTime = driveTimeText(leg.distance_m).replace(/^約\s*/, "");
+                      const compactTime = (
+                        typeof leg.duration_s === "number"
+                          ? formatDurationSeconds(leg.duration_s)
+                          : driveTimeText(leg.distance_m)
+                      ).replace(/^約\s*/, "");
                       return (
                         <span key={leg.friend_id} className="shop-list__leg">
                           {dotColor && (

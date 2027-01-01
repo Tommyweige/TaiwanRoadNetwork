@@ -11,7 +11,7 @@ import {
 } from "./resultView";
 
 function friend(
-  over: Pick<FriendResult, "friend_id" | "name" | "color" | "distance_m" | "snap_distance_m">,
+  over: Pick<FriendResult, "friend_id" | "name" | "color" | "distance_m" | "snap_distance_m" | "mode">,
 ): FriendResult {
   return {
     snapped_lon: 121,

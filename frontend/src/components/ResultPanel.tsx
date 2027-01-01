@@ -8,6 +8,8 @@ import {
   allDriveTimesSummary,
   cleanNotes,
   driveTimeText,
+  formatDurationSeconds,
+  hasRealDuration,
   hasScooterFriend,
   rankFriends,
   travelImbalanceHint,
@@ -93,9 +95,21 @@ export default function ResultPanel({
   const avgDistance =
     ranked.length > 0 ? ranked.reduce((sum, f) => sum + f.distance_m, 0) / ranked.length : 0;
   const avgPct = ranked.length >= 2 ? Math.min(96, Math.max(4, (avgDistance / barScale) * 100)) : null;
-  const avgMin = ranked.length >= 2 ? Math.max(1, Math.round((avgDistance / 1000 / 40) * 60)) : null;
-  const minMin = driveTimeText(minDistance).replace(/^約\s*/, "");
-  const maxMin = driveTimeText(maxDistance).replace(/^約\s*/, "");
+  const hasDur = hasRealDuration(result);
+  const avgDurS =
+    hasDur && result.friends.length > 0
+      ? result.friends.reduce((sum, f) => sum + (f.duration_s ?? 0), 0) / result.friends.length
+      : null;
+  const avgMin =
+    avgDurS !== null
+      ? Math.max(1, Math.round(avgDurS / 60))
+      : ranked.length >= 2
+        ? Math.max(1, Math.round((avgDistance / 1000 / 40) * 60))
+        : null;
+  const minDurS = hasDur ? Math.min(...result.friends.map((f) => f.duration_s ?? 0)) : null;
+  const maxDurS = hasDur ? Math.max(...result.friends.map((f) => f.duration_s ?? 0)) : null;
+  const minMin = (minDurS !== null ? formatDurationSeconds(minDurS) : driveTimeText(minDistance)).replace(/^約\s*/, "");
+  const maxMin = (maxDurS !== null ? formatDurationSeconds(maxDurS) : driveTimeText(maxDistance)).replace(/^約\s*/, "");
   const isCompactable = ranked.length > COMPACT_RANKED_THRESHOLD;
   const displayedRanked =
     !isCompactable || showAllRanked

@@ -402,7 +402,7 @@ def test_roads_and_playback_agree_with_the_result(client):
             assert edges["from_index"][edge] in seen
             seen.add(node)
         dist = dict(zip(settle, p["settleDist"]))
-        assert dist[meeting_index] == pytest.approx(f["distance_m"])
+        assert dist[meeting_index] == pytest.approx(f["duration_s"])
 
         assert p["discoverNode"][0] == settle[0] and p["discoverStep"][0] == 0
         assert len(set(p["discoverNode"])) == len(p["discoverNode"])

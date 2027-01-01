@@ -49,6 +49,7 @@ export interface FriendResult {
   snapped_lat: number;
   snap_distance_m: number;
   distance_m: number;
+  duration_s?: number | null;
   path: [number, number][];
   visited_nodes: number;
   explored_edges: number;
@@ -69,6 +70,7 @@ export interface ShopLeg {
   friend_id: string;
   name: string;
   distance_m: number;
+  duration_s?: number | null;
   path: [number, number][];
 }
 
@@ -83,6 +85,8 @@ export interface FairShop {
   district: string | null;
   total_distance_m: number;
   max_distance_m: number;
+  total_duration_s?: number | null;
+  max_duration_s?: number | null;
   friends: ShopLeg[];
   /** Pre-resolved Google Maps place_id when fetched live via Places API. */
   google_place_id?: string | null;
@@ -97,6 +101,8 @@ export interface SolveOk {
   meeting: MeetingPoint;
   total_distance_m: number;
   max_distance_m: number;
+  total_duration_s?: number | null;
+  max_duration_s?: number | null;
   tie_note: string;
   friends: FriendResult[];
   nearby_places: NearbyPlace[];

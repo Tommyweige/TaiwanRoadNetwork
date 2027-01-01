@@ -17,7 +17,7 @@ import {
   roomInviteCopyText,
 } from "../rooms/roomLink";
 import ResultPanel, { MeetingDetails, ResultNotes } from "../components/ResultPanel";
-import { hasScooterFriend } from "../components/resultView";
+import { hasRealDuration, hasScooterFriend } from "../components/resultView";
 import ShopList from "../components/ShopList";
 import SolveControls, { OBJECTIVE_LABEL, ShopCategories } from "../components/SolveControls";
 import { SHOP_CATEGORIES, type ShopCategoryId } from "../components/shopCategories";
@@ -1070,9 +1070,11 @@ export function Footnote({ model }: { model: ChromeModel }) {
       )}
       <p className="chrome-meta-footer" title={isLoadedSummary ? model.graphText : undefined}>
         {isLoadedSummary
-          ? model.shownResult && hasScooterFriend(model.shownResult)
-            ? "時間以平均時速粗估（汽車 40 / 機車 30 公里），未含即時路況"
-            : "時間以平均時速 40 公里粗估，未含即時路況"
+          ? model.shownResult && hasRealDuration(model.shownResult)
+            ? "時間依道路等級與平均車速估算（含停等），未含即時路況"
+            : model.shownResult && hasScooterFriend(model.shownResult)
+              ? "時間以平均時速粗估（汽車 40 / 機車 30 公里），未含即時路況"
+              : "時間以平均時速 40 公里粗估，未含即時路況"
           : model.graphText}
       </p>
       <p className="chrome-meta-author">

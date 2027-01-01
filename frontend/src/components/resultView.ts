@@ -19,15 +19,23 @@ export function hasScooterFriend(result: SolveOk): boolean {
   return result.friends.some((f) => f.mode === "scooter");
 }
 
-/** "約 N 分鐘" using mode-specific average speed (car 40 km/h, scooter 30 km/h); "不到 1 分鐘" when rounding to 0. */
-export function driveTimeText(distance_m: number, mode: TravelMode = "car"): string {
-  const kmh = modeSpeedKmh(mode);
-  const minutes = Math.round((distance_m / 1000 / kmh) * 60);
+export function formatDurationSeconds(duration_s: number): string {
+  const minutes = Math.round(duration_s / 60);
   if (minutes <= 0) return "不到 1 分鐘";
   if (minutes < 60) return `約 ${minutes} 分鐘`;
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
   return rest === 0 ? `約 ${hours} 小時` : `約 ${hours} 小時 ${rest} 分鐘`;
+}
+
+export function hasRealDuration(result: SolveOk): boolean {
+  return result.friends.some((f) => typeof f.duration_s === "number" && Number.isFinite(f.duration_s));
+}
+
+/** "約 N 分鐘" using mode-specific average speed (car 40 km/h, scooter 30 km/h); "不到 1 分鐘" when rounding to 0. */
+export function driveTimeText(distance_m: number, mode: TravelMode = "car"): string {
+  const kmh = modeSpeedKmh(mode);
+  return formatDurationSeconds((distance_m / 1000 / kmh) * 3600);
 }
 
 /** null when snap_m <= SNAP_NOTE_MIN_M, else "從 N 公尺外最近的道路算起" with N = Math.round(snap_m). */
@@ -59,7 +67,10 @@ export function rankFriends(result: SolveOk): RankedFriend[] {
       mode,
       distance_m: friend.distance_m,
       distanceText: formatKm(friend.distance_m),
-      driveText: driveTimeText(friend.distance_m, mode),
+      driveText:
+        typeof friend.duration_s === "number" && Number.isFinite(friend.duration_s)
+          ? formatDurationSeconds(friend.duration_s)
+          : driveTimeText(friend.distance_m, mode),
       snapNote: snapNote(friend.snap_distance_m),
       farthest: false,
     };
