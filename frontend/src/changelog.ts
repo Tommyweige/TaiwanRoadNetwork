@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   items: string[];
 }
 
-export const APP_VERSION: string = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "1.4.3";
+export const APP_VERSION: string = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "1.4.4";
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
+  {
+    version: "1.4.4",
+    date: "2027-01-01",
+    headline: "修正手機多指縮放誤拖圓點與清單長按體驗",
+    items: [
+      "修正手機兩指捏合或平移（包含第一指先壓到朋友圓點、第二指再落下的錯開捏合）時，圓點被誤拖動或觸發重複座標檢查的問題。",
+      "觸控拖曳前 100 毫秒改為僅預覽標記位置；若第二指落下即靜默彈回原位，不會把已算好的結果標成過期、不會中斷計算，也不會發出多餘的房間同步。",
+      "修正手機長按朋友清單圓點區時容易被輸入框攔截的問題，現在整列皆可長按開啟操作選單並自動失焦輸入框；同時抑制 iOS 長按系統選單干擾。",
+      "補齊 12 項真實多點觸控與手勢回歸測試並全數通過（出界彈回、快速雙擊、長按／滑動與旋轉螢幕皆驗證正常）。",
+    ],
+  },
   {
     version: "1.4.3",
     date: "2026-12-26",
