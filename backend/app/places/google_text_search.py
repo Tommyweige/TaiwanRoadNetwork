@@ -28,6 +28,7 @@ from pathlib import Path
 import httpx
 
 from app.places.categories import SHOP_CATEGORIES
+from app.places.names import clean_display_name as _clean_display_name
 from app.places.rank import _is_meetup_friendly
 from app.ratelimit import SlidingWindowLimiter
 
@@ -87,17 +88,6 @@ def _env_enabled(name: str, default: bool = True) -> bool:
     if not raw:
         return default
     return raw not in {"0", "false", "no", "off"}
-
-
-def _clean_display_name(raw: str) -> str:
-    """Trim SEO pipe suffixes from Google display names while keeping the branch name."""
-    name = raw.strip()
-    for sep in ("|", "｜"):
-        if sep in name:
-            head = name.split(sep, 1)[0].strip(" -–—·")
-            if head:
-                name = head
-    return name
 
 
 def _utc_keys(now: float) -> tuple[str, str]:
