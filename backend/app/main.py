@@ -204,6 +204,7 @@ class GraphStatus(BaseModel):
     data_version: str | None
     node_count: int
     edge_count: int
+    scooter_mask_available: bool = False
 
 
 class Meeting(BaseModel):
@@ -221,6 +222,7 @@ class FriendRoute(BaseModel):
     friend_id: str
     name: str
     color: str
+    mode: Literal["car", "scooter"] = "car"
     snapped_lon: float
     snapped_lat: float
     snap_distance_m: float

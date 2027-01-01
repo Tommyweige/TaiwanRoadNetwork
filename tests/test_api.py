@@ -177,6 +177,7 @@ def test_status_reports_loaded_graph_counts(client, cache):
         "data_version": DATA_VERSION,
         "node_count": len(nodes),
         "edge_count": len(edges),
+        "scooter_mask_available": True,
     }
 
 
