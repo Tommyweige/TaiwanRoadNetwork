@@ -761,7 +761,7 @@ describe("App", () => {
 
   it("pads a fitted run clear of the toolbar and the inspector", () => {
     render(<App />);
-    expect(mapState.props?.fitPadding).toEqual({ top: 140, bottom: 60, left: 60, right: 440 });
+    expect(mapState.props?.fitPadding).toEqual({ top: 140, bottom: 84, left: 60, right: 440 });
   });
 
   it("collapses the desktop panel so it no longer covers the map, then expands it", async () => {
@@ -782,14 +782,14 @@ describe("App", () => {
     expect(toolbar.contains(screen.getByRole("tab", { name: "找集合點" }))).toBe(true);
     expect(toolbar.contains(search)).toBe(true);
     expect(search.closest(".chrome-search")?.contains(reopen)).toBe(false);
-    expect(mapState.props?.fitPadding).toEqual({ top: 140, bottom: 60, left: 60, right: 60 });
+    expect(mapState.props?.fitPadding).toEqual({ top: 140, bottom: 84, left: 60, right: 60 });
 
     await user.click(reopen);
 
     expect(screen.getByRole("complementary", { name: "控制面板" }).contains(screen.getByRole("heading", { name: /^朋友（/ }))).toBe(
       true,
     );
-    expect(mapState.props?.fitPadding).toEqual({ top: 140, bottom: 60, left: 60, right: 440 });
+    expect(mapState.props?.fitPadding).toEqual({ top: 140, bottom: 84, left: 60, right: 440 });
   });
 
   it("opens the shared-map room popover outside the inspector and dismisses on tab switch, Escape, or outside click", async () => {
