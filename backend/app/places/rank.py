@@ -7,8 +7,11 @@ this only looks those nodes up in the per-friend distance maps.
 from __future__ import annotations
 
 import math
+import weakref
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 
+import numpy as np
 import pandas as pd
 
 from app.places.categories import display_label
@@ -199,6 +202,115 @@ def _metres(lon1: float, lat1: float, lon2: float, lat2: float) -> float:
     return math.hypot(dx, dy)
 
 
+@dataclass(frozen=True)
+class _RankIndex:
+    """Lazily cached, column-oriented index on a places DataFrame for fast exact ranking."""
+
+    size: int
+    place_ids: tuple[str, ...]
+    names: tuple[str, ...]
+    lons: np.ndarray  # float64
+    lats: np.ndarray  # float64
+    nodes: np.ndarray  # int64
+    matched_sets: tuple[frozenset[str], ...]
+    cat_bits: np.ndarray  # int32 bitmask aligned with cat_to_bit
+    cat_to_bit: dict[str, int]
+    # Pre-filtered candidate row indices per category (valid name, not closed, node >= 0).
+    cat_rows: dict[str, np.ndarray]
+    # Same, additionally filtered by `_is_meetup_friendly(name, {cat}, {cat})`.
+    cat_rows_single_ok: dict[str, np.ndarray]
+
+
+def _build_rank_index(places: pd.DataFrame) -> _RankIndex:
+    n = len(places)
+    place_id_col = places["place_id"].tolist()
+    name_col = places["name"].tolist()
+    cat_ids_col = (
+        places["category_ids"].tolist()
+        if "category_ids" in places.columns
+        else [""] * n
+    )
+    lons = places["lon"].to_numpy(dtype=np.float64, copy=True)
+    lats = places["lat"].to_numpy(dtype=np.float64, copy=True)
+    nodes = (
+        places["node_id"].to_numpy(dtype=np.int64, copy=True)
+        if "node_id" in places.columns
+        else np.full(n, -1, dtype=np.int64)
+    )
+
+    place_ids: list[str] = [""] * n
+    names: list[str] = [""] * n
+    matched_sets: list[frozenset[str]] = [frozenset()] * n
+    cat_to_bit: dict[str, int] = {}
+    cat_bits = np.zeros(n, dtype=np.int32)
+    by_cat: dict[str, list[int]] = {}
+    by_cat_single: dict[str, list[int]] = {}
+
+    for i in range(n):
+        node = int(nodes[i])
+        if node < 0:
+            continue
+        pid = str(place_id_col[i])
+        if pid in _CLOSED_PLACE_IDS:
+            continue
+        raw_cat = cat_ids_col[i]
+        matched_set = _ids(raw_cat)
+        if not matched_set:
+            continue
+        name = str(name_col[i])
+        if not _is_helpful_name(name):
+            continue
+        place_ids[i] = pid
+        names[i] = name
+        frozen = frozenset(matched_set)
+        matched_sets[i] = frozen
+        mask = 0
+        for cid in frozen:
+            bit = cat_to_bit.get(cid)
+            if bit is None:
+                if len(cat_to_bit) >= 30:
+                    continue
+                bit = 1 << len(cat_to_bit)
+                cat_to_bit[cid] = bit
+            mask |= bit
+            by_cat.setdefault(cid, []).append(i)
+            if _is_meetup_friendly(name, {cid}, {cid}):
+                by_cat_single.setdefault(cid, []).append(i)
+        cat_bits[i] = mask
+
+    return _RankIndex(
+        size=n,
+        place_ids=tuple(place_ids),
+        names=tuple(names),
+        lons=lons,
+        lats=lats,
+        nodes=nodes,
+        matched_sets=tuple(matched_sets),
+        cat_bits=cat_bits,
+        cat_to_bit=cat_to_bit,
+        cat_rows={cid: np.asarray(rows, dtype=np.int32) for cid, rows in by_cat.items()},
+        cat_rows_single_ok={
+            cid: np.asarray(rows, dtype=np.int32) for cid, rows in by_cat_single.items()
+        },
+    )
+
+
+# Key by object id with a weakref finalizer so DataFrame remains unhashable AND
+# pandas `.iloc` / `.copy()` never deep-copies the cached index from `df.attrs`.
+_RANK_INDEX_CACHE: dict[int, tuple[weakref.ReferenceType[pd.DataFrame], _RankIndex]] = {}
+
+
+def _get_rank_index(places: pd.DataFrame) -> _RankIndex:
+    key = id(places)
+    entry = _RANK_INDEX_CACHE.get(key)
+    if entry is not None and entry[0]() is places and entry[1].size == len(places):
+        return entry[1]
+    index = _build_rank_index(places)
+    ref = weakref.ref(places, lambda _dead, k=key: _RANK_INDEX_CACHE.pop(k, None))
+    _RANK_INDEX_CACHE[key] = (ref, index)
+    return index
+
+
 def rank_shops(
     places: pd.DataFrame,
     dists: Mapping[str, Mapping[int, float]],
@@ -218,121 +330,151 @@ def rank_shops(
     if not selected or len(places) == 0 or not dists:
         return []
 
+    idx = _get_rank_index(places)
     friend_ids = list(dists)
     maps = [dists[fid] for fid in friend_ids]
-    rows: list[dict] = []
-    cat_ids_col = (
-        places["category_ids"].tolist()
-        if "category_ids" in places.columns
-        else [""] * len(places)
-    )
-    node_col = places["node_id"].tolist() if "node_id" in places.columns else [-1] * len(places)
-    place_id_col = places["place_id"].tolist()
-    name_col = places["name"].tolist()
-    lon_col = places["lon"].tolist()
-    lat_col = places["lat"].tolist()
     selected_is_single = len(selected) == 1
-    single_label = display_label(selected, selected) if selected_is_single else ""
-    for place_id_raw, name_raw, cat_raw, lon_raw, lat_raw, node_raw in zip(
-        place_id_col, name_col, cat_ids_col, lon_col, lat_col, node_col, strict=True
-    ):
-        place_id = str(place_id_raw)
-        if place_id in _CLOSED_PLACE_IDS:
-            continue
-        matched = _ids(cat_raw)
-        if not matched & selected:
-            continue
-        name = str(name_raw)
-        if not _is_helpful_name(name):
-            continue
-        if not _is_meetup_friendly(name, matched, selected):
-            continue
-        node = int(node_raw)
-        if node < 0:
-            continue
-        legs: list[float] = []
-        reachable = True
-        for dist in maps:
-            metres = dist.get(node)
+
+    if selected_is_single:
+        only_cat = next(iter(selected))
+        single_label = display_label(selected, selected)
+        if not single_label:
+            return []
+        cand_rows = idx.cat_rows_single_ok.get(only_cat)
+        if cand_rows is None or len(cand_rows) == 0:
+            return []
+    else:
+        pieces = [idx.cat_rows[cid] for cid in selected if cid in idx.cat_rows]
+        if not pieces:
+            return []
+        cand_rows = pieces[0] if len(pieces) == 1 else np.unique(np.concatenate(pieces))
+        single_label = ""
+
+    # Score only candidate rows without allocating per-shop dicts for losing rows.
+    scored: list[tuple[float, float, str, int]] = []
+    place_ids = idx.place_ids
+    names = idx.names
+    nodes = idx.nodes
+    matched_sets = idx.matched_sets
+    is_min_sum = objective == "min_sum"
+    n_friends = len(maps)
+    if n_friends == 1:
+        m0 = maps[0]
+        for row_i in cand_rows.tolist():
+            metres = m0.get(int(nodes[row_i]))
             if metres is None:
-                reachable = False
-                break
-            legs.append(float(metres))
-        if not reachable:
-            continue
-        label = single_label if selected_is_single else display_label(matched, selected)
-        if not label:
-            continue
-        total = sum(legs)
-        worst = max(legs)
-        rows.append(
-            {
-                "place_id": place_id,
-                "name": name,
-                "category": label,
-                "lon": float(lon_raw),
-                "lat": float(lat_raw),
-                "node_id": node,
-                "total_distance_m": total,
-                "max_distance_m": worst,
-                "distances": dict(zip(friend_ids, legs, strict=True)),
-                "_matched": matched,
-            }
-        )
+                continue
+            if not selected_is_single:
+                matched = matched_sets[row_i]
+                if not _is_meetup_friendly(names[row_i], matched, selected):
+                    continue
+                if not display_label(matched, selected):
+                    continue
+            d0 = float(metres)
+            scored.append((d0, d0, place_ids[row_i], row_i))
+    else:
+        for row_i in cand_rows.tolist():
+            node = int(nodes[row_i])
+            total = 0.0
+            worst = 0.0
+            ok = True
+            for dist in maps:
+                metres = dist.get(node)
+                if metres is None:
+                    ok = False
+                    break
+                val = float(metres)
+                total += val
+                worst = max(worst, val)
+            if not ok:
+                continue
+            if not selected_is_single:
+                matched = matched_sets[row_i]
+                if not _is_meetup_friendly(names[row_i], matched, selected):
+                    continue
+                if not display_label(matched, selected):
+                    continue
+            if is_min_sum:
+                scored.append((total, worst, place_ids[row_i], row_i))
+            else:
+                scored.append((worst, total, place_ids[row_i], row_i))
 
-    def _sort_key(row: dict):
-        if objective == "min_sum":
-            return (row["total_distance_m"], row["max_distance_m"], row["place_id"])
-        return (row["max_distance_m"], row["total_distance_m"], row["place_id"])
+    if not scored:
+        return []
 
-    rows.sort(key=_sort_key)
+    scored.sort()
 
-    # Hash by shop name for O(1) dedup instead of O(N^2) scanning over 10k+ restaurants.
-    deduped: list[dict] = []
-    seen_by_name: dict[str, list[dict]] = {}
-    for row in rows:
-        bucket = seen_by_name.get(row["name"])
+    # Hash by shop name for O(1) dedup; stop early for single-category queries.
+    lons = idx.lons
+    lats = idx.lats
+    deduped_entries: list[tuple[float, float, str, int]] = []
+    seen_by_name: dict[str, list[tuple[float, float]]] = {}
+    for entry in scored:
+        row_i = entry[3]
+        name = names[row_i]
+        lon = float(lons[row_i])
+        lat = float(lats[row_i])
+        bucket = seen_by_name.get(name)
         if bucket is not None and any(
-            _metres(other["lon"], other["lat"], row["lon"], row["lat"]) <= SAME_SHOP_M
-            for other in bucket
+            _metres(olon, olat, lon, lat) <= SAME_SHOP_M for olon, olat in bucket
         ):
             continue
-        deduped.append(row)
+        deduped_entries.append(entry)
         if bucket is None:
-            seen_by_name[row["name"]] = [row]
+            seen_by_name[name] = [(lon, lat)]
         else:
-            bucket.append(row)
-        if selected_is_single and len(deduped) >= limit:
+            bucket.append((lon, lat))
+        if selected_is_single and len(deduped_entries) >= limit:
             break
 
-    if len(selected) > 1 and len(deduped) > limit:
+    if len(selected) > 1 and len(deduped_entries) > limit:
         quota = max(2, min(10, limit // len(selected)))
-        chosen: list[dict] = []
+        chosen: list[tuple[float, float, str, int]] = []
         chosen_ids: set[str] = set()
         for cat_id in category_ids:
             if cat_id not in selected:
                 continue
             count = 0
-            for row in deduped:
-                if row["place_id"] in chosen_ids:
+            for entry in deduped_entries:
+                pid = entry[2]
+                if pid in chosen_ids:
                     continue
-                if cat_id in row["_matched"]:
-                    chosen.append(row)
-                    chosen_ids.add(row["place_id"])
+                if cat_id in matched_sets[entry[3]]:
+                    chosen.append(entry)
+                    chosen_ids.add(pid)
                     count += 1
                     if count >= quota:
                         break
-        for row in deduped:
+        for entry in deduped_entries:
             if len(chosen) >= limit:
                 break
-            if row["place_id"] not in chosen_ids:
-                chosen.append(row)
-                chosen_ids.add(row["place_id"])
-        chosen.sort(key=_sort_key)
-        kept = chosen[:limit]
+            if entry[2] not in chosen_ids:
+                chosen.append(entry)
+                chosen_ids.add(entry[2])
+        chosen.sort()
+        kept_entries = chosen[:limit]
     else:
-        kept = deduped[:limit]
+        kept_entries = deduped_entries[:limit]
 
-    for row in kept:
-        row.pop("_matched", None)
-    return kept
+    # Build output dicts ONLY for the final winning shops.
+    results: list[dict] = []
+    for primary, secondary, pid, row_i in kept_entries:
+        node = int(nodes[row_i])
+        total = primary if is_min_sum else secondary
+        worst = secondary if is_min_sum else primary
+        label = single_label if selected_is_single else display_label(matched_sets[row_i], selected)
+        distances = {fid: float(dist[node]) for fid, dist in zip(friend_ids, maps, strict=True)}
+        results.append(
+            {
+                "place_id": pid,
+                "name": names[row_i],
+                "category": label,
+                "lon": float(lons[row_i]),
+                "lat": float(lats[row_i]),
+                "node_id": node,
+                "total_distance_m": total,
+                "max_distance_m": worst,
+                "distances": distances,
+            }
+        )
+    return results

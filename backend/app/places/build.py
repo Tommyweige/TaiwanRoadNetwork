@@ -11,6 +11,7 @@ The functions here take the GeoDataFrames that pyrosm returns
 from __future__ import annotations
 
 import math
+import weakref
 from pathlib import Path
 
 import geopandas as gpd
@@ -297,21 +298,66 @@ def _normalize_query(q: str) -> str:
     return match_key(collapsed)
 
 
+# Key by object id with weakref cleanup so GeoDataFrame stays unhashable AND
+# pandas `.iloc` / `.copy()` never deep-copies large arrays from `df.attrs`.
+_MATCH_NAMES_CACHE: dict[
+    int, tuple[weakref.ReferenceType[gpd.GeoDataFrame], int, pd.Series, tuple[str, ...]]
+] = {}
+_SUGGEST_CACHE: dict[
+    int,
+    tuple[
+        weakref.ReferenceType[gpd.GeoDataFrame],
+        tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray],
+    ],
+] = {}
+
+
+def _match_data(places: gpd.GeoDataFrame) -> tuple[pd.Series, tuple[str, ...]]:
+    """Taiwan Traditional match key Series + plain tuple cached without mutating df.attrs."""
+    key = id(places)
+    entry = _MATCH_NAMES_CACHE.get(key)
+    if entry is not None and entry[0]() is places and entry[1] == len(places):
+        return entry[2], entry[3]
+    memo: dict[str, str] = {}
+    raw_names = places["name"].astype(str).tolist()
+    folded = [memo.setdefault(s, match_key(s)) for s in raw_names]
+    keys = pd.Series(folded, index=places.index)
+    folded_tuple = tuple(folded)
+    ref = weakref.ref(places, lambda _dead, k=key: _MATCH_NAMES_CACHE.pop(k, None))
+    _MATCH_NAMES_CACHE[key] = (ref, len(places), keys, folded_tuple)
+    return keys, folded_tuple
+
+
 def _match_names(places: gpd.GeoDataFrame) -> pd.Series:
-    """Taiwan Traditional match key for each name, cached on the frame."""
-    cached = places.attrs.get("match_names")
-    if isinstance(cached, pd.Series) and cached.index.equals(places.index):
-        return cached
-    keys = places["name"].astype(str).map(match_key)
-    places.attrs["match_names"] = keys
-    return keys
+    return _match_data(places)[0]
+
+
+def _suggest_cache(
+    places: gpd.GeoDataFrame,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Cached (lon, lat, on_island, is_attraction, names, categories) arrays aligned with `places`."""
+    key = id(places)
+    entry = _SUGGEST_CACHE.get(key)
+    if entry is not None and entry[0]() is places and len(entry[1][0]) == len(places):
+        return entry[1]
+    lon = places["lon"].to_numpy(dtype=np.float64)
+    lat = places["lat"].to_numpy(dtype=np.float64)
+    on_island = coverage.on_island(lon, lat)
+    categories = places["category"].to_numpy()
+    is_attraction = (categories == "景點") & on_island
+    names = places["name"].to_numpy()
+    arrays = (lon, lat, on_island, is_attraction, names, categories)
+    ref = weakref.ref(places, lambda _dead, k=key: _SUGGEST_CACHE.pop(k, None))
+    _SUGGEST_CACHE[key] = (ref, arrays)
+    return arrays
 
 
 def cache_match_names(places: gpd.GeoDataFrame) -> None:
-    """Fill the match-key cache so the first typed suggestion does not pay for it."""
+    """Fill match-key & spatial suggestion caches so the first typed query is instant."""
     if len(places) == 0:
         return
     _match_names(places)
+    _suggest_cache(places)
 
 
 def suggest_places(
@@ -333,22 +379,14 @@ def suggest_places(
     if len(places) == 0:
         return []
 
-    lon = places["lon"].to_numpy(dtype=np.float64)
-    lat = places["lat"].to_numpy(dtype=np.float64)
-    lat0 = np.deg2rad(center_lat)
-    dx = np.deg2rad(lon - center_lon) * np.cos(lat0)
-    dy = np.deg2rad(lat - center_lat)
-    dist = dx * dx + dy * dy
-
-    on_island = coverage.on_island(lon, lat)
+    lon, lat, on_island, is_attraction, names, categories = _suggest_cache(places)
     norm_q = _normalize_query(q)
     if norm_q == "":
-        attraction = (places["category"].to_numpy() == "景點") & on_island
-        mask = attraction
+        mask = is_attraction
         if viewbox is not None:
             min_lng, min_lat, max_lng, max_lat = viewbox
             inside = (
-                attraction
+                is_attraction
                 & (lon >= min_lng)
                 & (lon <= max_lng)
                 & (lat >= min_lat)
@@ -359,19 +397,33 @@ def suggest_places(
         idx = np.flatnonzero(mask)
         if len(idx) == 0:
             return []
-        idx = idx[np.argsort(dist[idx], kind="mergesort")]
+        lat0 = np.deg2rad(center_lat)
+        cos_lat = math.cos(lat0)
+        dx = np.deg2rad(lon[idx] - center_lon) * cos_lat
+        dy = np.deg2rad(lat[idx] - center_lat)
+        dist_sub = dx * dx + dy * dy
+        idx = idx[np.argsort(dist_sub, kind="mergesort")]
     else:
-        folded = _match_names(places)
+        folded, folded_tuple = _match_data(places)
         contains = folded.str.contains(norm_q, regex=False).to_numpy() & on_island
         idx = np.flatnonzero(contains)
         if len(idx) == 0:
             return []
-        prefix = folded.str.startswith(norm_q).to_numpy()
-        attraction = places["category"].to_numpy() == "景點"
-        order = np.lexsort((dist[idx], ~attraction[idx], ~prefix[idx]))
+        # Compute prefix, attraction flag, and distance ONLY on matching rows!
+        prefix_sub = np.fromiter(
+            (folded_tuple[i].startswith(norm_q) for i in idx.tolist()),
+            dtype=bool,
+            count=len(idx),
+        )
+        attraction_sub = is_attraction[idx]
+        lat0 = np.deg2rad(center_lat)
+        cos_lat = math.cos(lat0)
+        dx = np.deg2rad(lon[idx] - center_lon) * cos_lat
+        dy = np.deg2rad(lat[idx] - center_lat)
+        dist_sub = dx * dx + dy * dy
+        order = np.lexsort((dist_sub, ~attraction_sub, ~prefix_sub))
         idx = idx[order]
 
-    names = places["name"].to_numpy()
     kept: list[int] = []
     for i in idx:
         if len(kept) == limit:
@@ -380,21 +432,14 @@ def suggest_places(
             continue
         kept.append(int(i))
 
-    picked = places.iloc[kept]
     return [
         {
-            "name": str(name),
-            "category": str(category),
-            "lng": float(p_lon),
-            "lat": float(p_lat),
+            "name": str(names[i]),
+            "category": str(categories[i]),
+            "lng": float(lon[i]),
+            "lat": float(lat[i]),
         }
-        for name, category, p_lon, p_lat in zip(
-            picked["name"].to_numpy(),
-            picked["category"].to_numpy(),
-            picked["lon"].to_numpy(),
-            picked["lat"].to_numpy(),
-            strict=True,
-        )
+        for i in kept
     ]
 
 
