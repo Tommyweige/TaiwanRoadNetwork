@@ -526,6 +526,7 @@ export default function MapView({
       zoom: wideDesktop ? 7.25 : 6.75,
       attributionControl: false,
       pixelRatio: maxPixelRatio(),
+      doubleClickZoom: false,
       fadeDuration: compactPhone ? 80 : 120,
       maxTileCacheSize: compactPhone ? 36 : 96,
       maxTileCacheZoomLevels: 4,
