@@ -7,6 +7,8 @@ merges the shape points in between into the edge geometry. See docs/spec.md 4.3-
 
 from __future__ import annotations
 
+import re
+
 import geopandas as gpd
 import numpy as np
 import pandas as pd
@@ -35,8 +37,35 @@ _GEOD = Geod(ellps="WGS84")
 NODE_COLUMNS = ["node_id", "lon", "lat"]
 EDGE_COLUMNS = [
     "edge_id", "from_node", "to_node", "length_m", "oneway", "scooter_ok",
-    "highway", "name", "way_ids", "geometry",
+    "maxspeed_kmh", "highway", "name", "way_ids", "geometry",
 ]
+
+_MAXSPEED_NUM = re.compile(r"(\d+(?:\.\d+)?)")
+
+
+def _parse_maxspeed(value: object) -> float:
+    """Parse OSM ``maxspeed`` (e.g. '50', '50kmh', '50|50|30') to km/h; 0.0 if absent/invalid."""
+    if value is None or (isinstance(value, float) and np.isnan(value)):
+        return 0.0
+    text = str(value).strip().lower()
+    if not text:
+        return 0.0
+    nums = [float(m.group(1)) for m in _MAXSPEED_NUM.finditer(text)]
+    valid = [n for n in nums if 5.0 <= n <= 130.0]
+    if not valid:
+        return 0.0
+    # When multi-lane values differ (e.g. '50|50|30'), use the conservative median/min.
+    return float(min(valid))
+
+
+def _maxspeed_array(edges: pd.DataFrame) -> np.ndarray:
+    if "maxspeed" not in edges.columns:
+        return np.zeros(len(edges), dtype=np.float32)
+    return np.fromiter(
+        (_parse_maxspeed(v) for v in edges["maxspeed"].tolist()),
+        dtype=np.float32,
+        count=len(edges),
+    )
 
 
 def _tag(edges: pd.DataFrame, column: str) -> pd.Series:
@@ -78,6 +107,7 @@ def _filter_and_orient(edges: gpd.GeoDataFrame) -> pd.DataFrame:
         geoms = geoms.copy()
         geoms[rev] = shapely.reverse(geoms[rev])
     scooter_ok = compute_scooter_ok(edges, load_scooter_overrides())[kept]
+    maxspeed_kmh = _maxspeed_array(edges)[kept]
     name = edges["name"] if "name" in edges.columns else pd.Series(None, index=edges.index)
     return pd.DataFrame(
         {
@@ -85,6 +115,7 @@ def _filter_and_orient(edges: gpd.GeoDataFrame) -> pd.DataFrame:
             "b": np.where(rev, u, v),
             "oneway": oneway.to_numpy()[kept],
             "scooter_ok": scooter_ok,
+            "maxspeed_kmh": maxspeed_kmh,
             "highway": highway.to_numpy()[kept],
             "name": name.to_numpy(dtype=object)[kept],
             "way_id": edges["id"].to_numpy(dtype=np.int64)[kept],
@@ -113,6 +144,7 @@ def _mergeable_nodes(segs: pd.DataFrame) -> pd.Series:
             "seg": np.concatenate([seg_idx, seg_idx]),
             "oneway": np.concatenate([segs["oneway"].to_numpy()] * 2),
             "scooter_ok": np.concatenate([segs["scooter_ok"].to_numpy()] * 2),
+            "maxspeed_kmh": np.concatenate([segs["maxspeed_kmh"].to_numpy()] * 2),
             "is_tail": np.concatenate([np.ones(n, bool), np.zeros(n, bool)]),
             "highway": np.concatenate([segs["highway"].to_numpy()] * 2),
         }
@@ -124,6 +156,7 @@ def _mergeable_nodes(segs: pd.DataFrame) -> pd.Series:
             "neighbours": g["other"].nunique(),
             "highways": g["highway"].nunique(),
             "scooter_oks": g["scooter_ok"].nunique(),
+            "maxspeeds": g["maxspeed_kmh"].nunique(),
             "oneways": g["oneway"].sum(),
             "tails": g["is_tail"].sum(),
         }
@@ -135,6 +168,7 @@ def _mergeable_nodes(segs: pd.DataFrame) -> pd.Series:
         & (stats["neighbours"] == 2)
         & (stats["highways"] == 1)
         & (stats["scooter_oks"] == 1)
+        & (stats["maxspeeds"] == 1)
     )
     merge &= consistent
     merge[merge.index.isin(self_loop_nodes)] = False
@@ -226,14 +260,15 @@ def _number_edges(edges: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
 def _assemble(chains, segs, coords, starts, stops, seg_len):
     oneway_arr = segs["oneway"].to_numpy()
     scooter_arr = segs["scooter_ok"].to_numpy()
+    maxspeed_arr = segs["maxspeed_kmh"].to_numpy()
     highway_arr = segs["highway"].to_numpy()
     name_arr = segs["name"].to_numpy()
     way_arr = segs["way_id"].to_numpy()
     a = segs["a"].to_numpy()
     b = segs["b"].to_numpy()
 
-    rows_from, rows_to, rows_len, rows_oneway, rows_scooter, rows_hw, rows_name, rows_ways = (
-        [], [], [], [], [], [], [], []
+    rows_from, rows_to, rows_len, rows_oneway, rows_scooter, rows_ms, rows_hw, rows_name, rows_ways = (
+        [], [], [], [], [], [], [], [], []
     )
     coord_parts: list[np.ndarray] = []
 
@@ -262,6 +297,7 @@ def _assemble(chains, segs, coords, starts, stops, seg_len):
         rows_len.append(length)
         rows_oneway.append(oneway)
         rows_scooter.append(bool(scooter_arr[first_seg]))
+        rows_ms.append(float(maxspeed_arr[first_seg]))
         rows_hw.append(highway_arr[first_seg])
         rows_name.append(name)
         rows_ways.append(ways)
@@ -287,6 +323,7 @@ def _assemble(chains, segs, coords, starts, stops, seg_len):
             "length_m": np.array(rows_len, dtype=np.float64),
             "oneway": np.array(rows_oneway, dtype=bool),
             "scooter_ok": np.array(rows_scooter, dtype=bool),
+            "maxspeed_kmh": np.array(rows_ms, dtype=np.float32),
             "highway": pd.Series(rows_hw, dtype=object),
             "name": pd.Series(rows_name, dtype=object),
             "way_ids": pd.Series(rows_ways, dtype=object),

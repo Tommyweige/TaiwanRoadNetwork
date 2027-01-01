@@ -735,6 +735,27 @@ export function EditView({ model, phone = false }: { model: ChromeModel; phone?:
           {!phone && model.summaryLine && <PlacementWarning model={model} text={model.summaryLine} />}
           {!phone && (
             <div className="controls">
+              {model.onRouting && (
+                <div className="toggle objective-picker" role="radiogroup" aria-label="路線計算基準">
+                  {(
+                    [
+                      ["time", "預估最快"],
+                      ["distance", "最短路程"],
+                    ] as const
+                  ).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      role="radio"
+                      aria-checked={(model.routing ?? "time") === val}
+                      className={(model.routing ?? "time") === val ? "on" : ""}
+                      onClick={() => model.onRouting?.(val)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
               <SolveWait model={model} />
               {!model.canFixed && !model.solving && (
                 <p className="solve-ready-hint">
@@ -793,6 +814,8 @@ export function EditView({ model, phone = false }: { model: ChromeModel; phone?:
             friendCount={model.friends.length}
             objective={model.objective}
             onObjective={model.onObjective}
+            routing={model.routing}
+            onRouting={model.onRouting}
             canSolve={model.canSolve}
             solving={model.solving}
             onSolve={model.onSolve}

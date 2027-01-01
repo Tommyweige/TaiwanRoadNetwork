@@ -93,6 +93,7 @@ def meeting_from_results(
     objective: str = "min_sum",
     candidates: set[int] | None = None,
     traces: dict[str, Trace] | None = None,
+    allowed_mask: np.ndarray | None = None,
 ) -> MeetingResult:
     """Pick the meeting intersection from finished per-friend searches (see ``solve_meeting``).
 
@@ -105,7 +106,9 @@ def meeting_from_results(
         isinstance(r, SearchResult) and r.graph.node_ids is found[0].graph.node_ids
         for r in found
     ):
-        picked = _best_node_arrays(found, objective)
+        picked = _best_node_arrays(found, objective, allowed_mask=allowed_mask)
+        if picked is None and allowed_mask is not None:
+            picked = _best_node_arrays(found, objective, allowed_mask=None)
         if picked is None:
             raise UnreachableFriendsError(_cut_off_friends(friend_sources, results))
         node, candidate_count = picked
@@ -139,11 +142,17 @@ def meeting_from_results(
     )
 
 
-def _best_node_arrays(results: list[SearchResult], objective: str) -> tuple[int, int] | None:
+def _best_node_arrays(
+    results: list[SearchResult],
+    objective: str,
+    allowed_mask: np.ndarray | None = None,
+) -> tuple[int, int] | None:
     """``_best_node`` over positions every search settled; None when there are none."""
     ids = results[0].graph.node_ids
     rows = [r.dist_by_pos for r in results]
     keep = ids > 0
+    if allowed_mask is not None and len(allowed_mask) == len(ids):
+        keep &= allowed_mask
     for row in rows:
         keep &= np.isfinite(row)
     if not keep.any():

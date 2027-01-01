@@ -97,9 +97,17 @@ class RoadGraph:
             if self.has_scooter_mask
             else np.ones(len(edges), dtype=bool)
         )
+        self.has_maxspeed = "maxspeed_kmh" in edges.columns
+        self.edge_maxspeed_kmh = (
+            edges["maxspeed_kmh"].fillna(0.0).to_numpy(dtype=np.float64)
+            if self.has_maxspeed
+            else np.zeros(len(edges), dtype=np.float64)
+        )
         highways = edges["highway"].tolist() if "highway" in edges.columns else [""] * len(edges)
-        self.edge_speed_car_mps = route_speeds_array(highways, "car") / 3.6
-        self.edge_speed_scooter_mps = route_speeds_array(highways, "scooter") / 3.6
+        self.edge_speed_car_mps = route_speeds_array(highways, "car", self.edge_maxspeed_kmh) / 3.6
+        self.edge_speed_scooter_mps = (
+            route_speeds_array(highways, "scooter", self.edge_maxspeed_kmh) / 3.6
+        )
         self.edge_time_car_s = self.edge_length / self.edge_speed_car_mps
         self.edge_time_scooter_s = np.where(
             self.edge_scooter_ok,
@@ -109,6 +117,16 @@ class RoadGraph:
         self.edge_geoms = edges.geometry.to_numpy()
         self.edge_from_pos = self._node_pos(self.edge_from)
         self.edge_to_pos = self._node_pos(self.edge_to)
+        # Intersections touching at least one surface (non-expressway) road are valid meeting spots.
+        surface_edge = np.array(
+            [str(h or "").strip().lower() not in {"motorway", "motorway_link", "trunk", "trunk_link"} for h in highways],
+            dtype=bool,
+        )
+        meeting_ok = np.zeros(len(self.node_id), dtype=bool)
+        if surface_edge.any():
+            meeting_ok[self.edge_from_pos[surface_edge]] = True
+            meeting_ok[self.edge_to_pos[surface_edge]] = True
+        self.node_meeting_ok = meeting_ok
         self.max_edge_id = int(edge_id[-1]) if len(edge_id) else -1
         # STRtree indices are positions in edge_geoms, which equal edge ids.
         self.tree = STRtree(self.edge_geoms)

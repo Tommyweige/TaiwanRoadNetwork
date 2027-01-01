@@ -130,6 +130,7 @@ class SolveRequest(BaseModel):
 
     friends: list[Friend] = Field(min_length=1, max_length=20)
     objective: Literal["min_sum", "minimax"] = "min_sum"
+    routing: Literal["time", "distance"] = "time"
     destination: LatLng | None = None
     categories: list[str] = Field(default_factory=list, max_length=8)
 
@@ -271,6 +272,7 @@ class SolveOk(BaseModel):
     status: Literal["ok"]
     run_id: str
     objective: str
+    routing: Literal["time", "distance"] = "time"
     region_bbox: list[float]
     meeting: Meeting
     total_distance_m: float
@@ -539,8 +541,12 @@ def meeting_solve(body: SolveRequest, request: Request, service: Service):
     try:
         friends = [f.model_dump() for f in body.friends]
         if body.destination is not None:
-            return service.solve_fixed(friends, body.destination.model_dump())
-        return service.solve(friends, body.objective, body.categories, client_ip=ip)
+            return service.solve_fixed(
+                friends, body.destination.model_dump(), routing=body.routing
+            )
+        return service.solve(
+            friends, body.objective, body.categories, client_ip=ip, routing=body.routing
+        )
     finally:
         slots.release()
 

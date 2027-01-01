@@ -2,6 +2,7 @@
 
 export type Objective = "min_sum" | "minimax";
 export type TravelMode = "car" | "scooter";
+export type RoutingCost = "time" | "distance";
 
 export interface FriendInput {
   friend_id: string;
@@ -20,6 +21,8 @@ export interface LatLng {
 export interface SolveRequest {
   friends: FriendInput[];
   objective: Objective;
+  /** Routing cost: "time" (default, uses OSM maxspeed + highway drag) or "distance". */
+  routing?: RoutingCost;
   /** Fixed-destination mode: route every friend here instead of choosing a meeting point (friends may then be 1–10). */
   destination?: LatLng;
   /** Shop category ids. When set, the result is real shops instead of an intersection. */
@@ -97,6 +100,7 @@ export interface SolveOk {
   run_id: string;
   /** "fixed" when the request carried a destination; `meeting` is then the snapped destination (node_id may be negative). */
   objective: Objective | "fixed";
+  routing?: RoutingCost;
   region_bbox: [number, number, number, number];
   meeting: MeetingPoint;
   total_distance_m: number;

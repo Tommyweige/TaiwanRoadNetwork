@@ -139,10 +139,57 @@ def route_speed_kmh(highway: object, mode: str = "car") -> float:
     return table.get(highway.strip().lower(), default)
 
 
-def route_speeds_array(highways: Sequence[object], mode: str = "car") -> np.ndarray:
+CAR_MAXSPEED_FACTOR: dict[str, float] = {
+    "motorway": 0.88,
+    "motorway_link": 0.80,
+    "trunk": 0.80,
+    "trunk_link": 0.78,
+    "primary": 0.62,
+    "primary_link": 0.62,
+    "secondary": 0.60,
+    "secondary_link": 0.60,
+    "tertiary": 0.58,
+    "tertiary_link": 0.58,
+    "unclassified": 0.58,
+    "road": 0.58,
+    "residential": 0.55,
+    "service": 0.55,
+    "living_street": 0.55,
+}
+
+
+def effective_speed_kmh(
+    highway: object,
+    mode: str = "car",
+    maxspeed_kmh: float = 0.0,
+) -> float:
+    """Effective average speed (km/h), using OSM ``maxspeed`` with drag factor when present."""
+    hw = highway.strip().lower() if isinstance(highway, str) else ""
+    if maxspeed_kmh and np.isfinite(maxspeed_kmh) and maxspeed_kmh > 0:
+        if mode == "scooter":
+            factor = 0.55 if hw in {"residential", "service", "living_street"} else 0.60
+            cap = 45.0 if hw in {"motorway", "motorway_link", "trunk", "trunk_link"} else 42.0
+            return float(max(8.0, min(maxspeed_kmh * factor, cap)))
+        factor = CAR_MAXSPEED_FACTOR.get(hw, 0.58)
+        return float(max(8.0, maxspeed_kmh * factor))
+    return route_speed_kmh(hw, mode)
+
+
+def route_speeds_array(
+    highways: Sequence[object],
+    mode: str = "car",
+    maxspeeds: np.ndarray | Sequence[float] | None = None,
+) -> np.ndarray:
     """Vectorized float64 speed array (km/h) for ``mode`` aligned with ``highways``."""
+    if maxspeeds is None:
+        return np.fromiter(
+            (route_speed_kmh(h, mode) for h in highways),
+            dtype=np.float64,
+            count=len(highways),
+        )
+    ms = np.asarray(maxspeeds, dtype=np.float64)
     return np.fromiter(
-        (route_speed_kmh(h, mode) for h in highways),
+        (effective_speed_kmh(h, mode, float(s)) for h, s in zip(highways, ms, strict=True)),
         dtype=np.float64,
         count=len(highways),
     )

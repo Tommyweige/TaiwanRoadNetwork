@@ -193,3 +193,76 @@ def test_room_syncs_member_travel_mode():
         assert member.travel_mode == "scooter"
 
     asyncio.run(scenario())
+
+
+def test_parse_maxspeed_and_effective_speed():
+    from app.algorithms.weights import effective_speed_kmh
+    from app.graph.build import _parse_maxspeed
+
+    assert _parse_maxspeed("50") == pytest.approx(50.0)
+    assert _parse_maxspeed("50kmh") == pytest.approx(50.0)
+    assert _parse_maxspeed("50|50|30") == pytest.approx(30.0)
+    assert _parse_maxspeed(None) == 0.0
+    assert _parse_maxspeed("signals") == 0.0
+
+    # Motorway uses 0.88 drag factor; scooter caps explicitly-allowed trunk/motorway at 45.
+    assert effective_speed_kmh("motorway", "car", 110.0) == pytest.approx(96.8)
+    assert effective_speed_kmh("primary", "car", 50.0) == pytest.approx(31.0)
+    assert effective_speed_kmh("trunk", "scooter", 90.0) == pytest.approx(45.0)
+    assert effective_speed_kmh("primary", "scooter", 80.0) == pytest.approx(42.0)
+
+
+def test_meeting_allowed_mask_skips_expressway_only_nodes():
+    nodes = pd.DataFrame(
+        {
+            "node_id": [1, 2, 3, 4],
+            "lon": [121.50, 121.51, 121.52, 121.51],
+            "lat": [25.04, 25.04, 25.04, 25.03],
+        }
+    )
+    edges = gpd.GeoDataFrame(
+        {
+            "edge_id": [0, 1, 2, 3, 4, 5, 6, 7],
+            "from_node": [1, 2, 2, 3, 1, 4, 4, 3],
+            "to_node": [2, 1, 3, 2, 4, 1, 3, 4],
+            "length_m": [100.0, 100.0, 100.0, 100.0, 200.0, 200.0, 200.0, 200.0],
+            "oneway": [False] * 8,
+            "scooter_ok": [False, False, False, False, True, True, True, True],
+            "highway": ["motorway"] * 4 + ["primary"] * 4,
+            "name": ["Highway"] * 4 + ["Surface"] * 4,
+            "way_ids": [[1], [1], [2], [2], [3], [3], [4], [4]],
+        },
+        geometry=[
+            LineString([(121.50, 25.04), (121.51, 25.04)]),
+            LineString([(121.51, 25.04), (121.50, 25.04)]),
+            LineString([(121.51, 25.04), (121.52, 25.04)]),
+            LineString([(121.52, 25.04), (121.51, 25.04)]),
+            LineString([(121.50, 25.04), (121.51, 25.03)]),
+            LineString([(121.51, 25.03), (121.50, 25.04)]),
+            LineString([(121.51, 25.03), (121.52, 25.04)]),
+            LineString([(121.52, 25.04), (121.51, 25.03)]),
+        ],
+        crs="EPSG:4326",
+    )
+    rg = RoadGraph.from_frames(nodes, edges)
+    # Node 2 touches ONLY motorway edges -> cannot host a dinner meeting!
+    assert bool(rg.node_meeting_ok[1]) is False
+    assert bool(rg.node_meeting_ok[3]) is True
+    g = SearchGraph.build(
+        rg.node_id,
+        np.arange(len(edges), dtype=np.int64),
+        rg.edge_from_pos,
+        rg.edge_to_pos,
+        rg.edge_length,
+    )
+    r1 = search(g, 0)
+    r3 = search(g, 2)
+    m = meeting_from_results(
+        {"a": 1, "b": 3},
+        {"a": r1, "b": r3},
+        objective="minimax",
+        allowed_mask=rg.node_meeting_ok,
+    )
+    # Node 2 (motorway-only) is excluded; friends can still drive through it to reach node 1.
+    assert m.meeting_node != 2
+    assert m.meeting_node == 1
