@@ -1,4 +1,4 @@
-# 約哪見｜台灣找集合點（Taiwan Road Network）
+# 約哪見（meet-tw）｜台灣找集合點
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](./LICENSE)
 [![Live Demo](https://img.shields.io/badge/Demo-meet.tommypan.com-C83E2B)](https://meet.tommypan.com/)
@@ -6,6 +6,7 @@
 在台灣真實道路網上放上每位朋友的位置，一鍵找出大家最公平的聚餐集合點與附近真實店家，也能即時觀看最短路徑演算法的搜尋過程。
 
 - **線上試用**：<https://meet.tommypan.com/>
+- **原始碼與規劃**：<https://github.com/Tommyweige/meet-tw>（[Issues](https://github.com/Tommyweige/meet-tw/issues)）
 - **問題回報**：<https://forms.gle/UAqCehRz3uKode969>
 - **作者網站**：<https://tommypan.com/>
 
@@ -27,7 +28,7 @@
 
 - **全台灣真實路網**：一次預處理約 80 萬個路口、近 200 萬條道路，搭配 Numba 加速與 Web Worker 渲染，計算與介面互動都保持流暢。
 - **兩種集合模式**：
-  - **找集合點**（2–20 人）：支援 **`公平`**（縮短開最遠那位的距離）與 **`省時`**（所有人的總距離最短），3 人以上提供即時跨策略雙指標（分鐘＋公里）對比；超過 10 人自動切換柔和聚光燈檢視。
+  - **找集合點**（2–20 人）：支援 **`公平`**（讓最遠的人少開一點）與 **`省時`**（大家總車程最短），3 人以上提供即時跨策略雙指標（分鐘＋公里）對比；超過 10 人自動切換柔和聚光燈檢視。
   - **到指定地點**（1–20 人）：直接計算每位朋友到同一目的地的路線，並支援一鍵帶入「找集合點」裡已加的朋友。
 - **附近店家推薦與草稿多選**：
   - 支援 **火鍋、燒肉、咖啡廳、便利商店、餐廳** 多選草稿（勾完按確認才一次搜尋，避免每點一個就重算），一次最多顯示 30 間並支援分類分頁與「顯示更多」。
@@ -37,7 +38,7 @@
   - 可選填 `GOOGLE_PLACES_API_KEY`，計算出折衷集合點後呼叫 1 次 **Google Places API (New) `Text Search Pro`**（只取 `places.id, displayName, location, businessStatus, formattedAddress`，排除 `CLOSED_PERMANENTLY` / `CLOSED_TEMPORARILY`），再接回本地 OSM 路網計算每位朋友的真實車程公平排序。
   - 內建 SQLite 匿名配額硬上限（預設每日 `950` / 每月 `4,500` / 單 IP 每小時 `15` 次，守住每月 5,000 次免費額度），不囤積 Google Pro 內容；超過額度或未設定 Key 時，自動無縫退回本地 O(1) 去重優化後的 OSM 資料表。
   - 單店 `place_id` 解析則走 **IDs Only** 免費 SKU（`X-Goog-FieldMask: places.id`，無限免費）。
-- **多人共享地圖房間與防刷限流**：可另開輕量 `rooms.py` 服務同步最多 20 人位置（支援 4 位數房號、40 個迷因預設名、撞名自動補序號、12 小時自動過期、斷線重連）；API 與房間內建滑窗限流、總房間數上限與計算並發保護。
+- **多人共享地圖房間與防刷限流**：可另開輕量 `rooms.py` 服務同步最多 20 人位置（支援 4 位數房號、房主切換「僅限 GPS 定位／自由拖曳」模式、斷線快速清位與空房自動回收、手機長按或右鍵快速編輯／刪除成員、40 個迷因預設名、撞名自動補序號、12 小時自動過期與斷線重連）；API 與房間內建滑窗限流、總房間數上限與計算並發保護。
 - **演算法視覺化**：按需載入搜尋動畫（每位朋友各自顏色同步擴散），支援暫停、單步前進／後退、進度拖曳、重播與跳到結果。
 - **克制、清爽的介面**：支援淺色／深色／自動主題（全站 UI 與底圖同步切換）、捷運與站名圖層，針對電腦與手機（含 360px/375px 小螢幕）分別最佳化。
 
@@ -62,8 +63,8 @@
 ### 1. 下載專案
 
 ```powershell
-git clone https://github.com/Tommyweige/TaiwanRoadNetwork.git
-cd TaiwanRoadNetwork
+git clone https://github.com/Tommyweige/meet-tw.git
+cd meet-tw
 ```
 
 ### 2. 建立 Python 虛擬環境並安裝套件
@@ -177,7 +178,7 @@ backend\.venv\Scripts\python.exe -u scripts\preprocess_osm.py
 
 | 資料夾 | 說明 |
 | --- | --- |
-| `backend/app/` | FastAPI 後端：路網載入、吸附、Dijkstra、集合點與公平店家排序、Google `IDs Only` 解析快取、`rooms.py` 共享房間 |
+| `backend/app/` | FastAPI 後端：路網載入、吸附、Dijkstra、集合點與公平店家排序、Google `IDs Only` / `Text Search Pro`（含配額硬上限）、`rooms.py` 共享房間 |
 | `backend/tests/` | 後端單元測試（含 Google Places 免費 FieldMask 防護測試、店家過濾測試） |
 | `frontend/` | React + TypeScript + MapLibre GL + deck.gl 前端（Vite） |
 | `scripts/` | OSM 下載與預處理腳本 |
@@ -189,6 +190,13 @@ backend\.venv\Scripts\python.exe -u scripts\preprocess_osm.py
 - [0001 一次預處理全台灣道路，而不是每次從 PBF 切區域](docs/adr/0001-preprocess-whole-taiwan-once.md)
 - [0002 用 MapLibre GL + deck.gl 取代 Leaflet](docs/adr/0002-maplibre-deckgl-instead-of-leaflet.md)
 - [0003 房間由自己啟動的程式同步位置，不經雲端](docs/adr/0003-self-hosted-map-rooms.md)
+
+---
+
+## 問題回報與安全提醒
+
+- 遇到問題或有功能建議，歡迎填寫 [Google 回饋表單](https://forms.gle/UAqCehRz3uKode969) 或到 [GitHub Issues](https://github.com/Tommyweige/meet-tw/issues) 開單。
+- 公開回報時請勿貼上 API key、密碼或其他個人隱私資訊。
 
 ---
 
