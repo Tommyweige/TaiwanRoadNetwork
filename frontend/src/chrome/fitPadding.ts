@@ -6,7 +6,7 @@ const PHONE_TOP_PX = 84;
 /** The 到指定地點 capsule has a second row (放到 目的地 ⇆) under the field. */
 const PHONE_TOP_TWO_ROW_PX = 134;
 const DESKTOP_TOP_PX = 140;
-const DESKTOP_BOTTOM_PX = 60;
+const DESKTOP_BOTTOM_PX = 84;
 const DESKTOP_SIDE_PX = 60;
 /** The open inspector covers 12px inset + 368px card; a pin (and its label) needs the side margin past that. */
 const DESKTOP_INSPECTOR_PX = 12 + 368 + DESKTOP_SIDE_PX;
