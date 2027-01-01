@@ -1,10 +1,10 @@
-# TaiwanRoadNetwork
+# meet-tw (TaiwanRoadNetwork)
 
 ## Agent skills
 
 ### Issue tracker
 
-Issues live in GitHub Issues for `Tommyweige/TaiwanRoadNetwork` (via `gh`). See `docs/agents/issue-tracker.md`.
+Issues live in GitHub Issues for `Tommyweige/meet-tw` (via `gh`). See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 

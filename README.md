@@ -62,8 +62,8 @@
 ### 1. 下載專案
 
 ```powershell
-git clone https://github.com/Tommyweige/TaiwanRoadNetwork.git
-cd TaiwanRoadNetwork
+git clone https://github.com/Tommyweige/meet-tw.git
+cd meet-tw
 ```
 
 ### 2. 建立 Python 虛擬環境並安裝套件
