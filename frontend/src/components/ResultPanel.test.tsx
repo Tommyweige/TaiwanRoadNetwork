@@ -83,10 +83,17 @@ describe("ResultPanel hero KPI", () => {
 });
 
 describe("ResultPanel objective toggle", () => {
-  it("shows a one-tap 公平 / 省時 toggle with no explanation prose for 2+ friends and calls onObjective", async () => {
+  it("shows a one-tap 公平 / 省時 toggle with no explanation prose for 3+ friends and calls onObjective", async () => {
     const user = userEvent.setup();
     const onObjective = vi.fn();
-    render(<ResultPanel result={makeResult()} objective="minimax" onObjective={onObjective} />);
+    const threeFriends = makeResult({
+      friends: [
+        makeFriend({ friend_id: "a", name: "小明", distance_m: 2000, duration_s: 300 }),
+        makeFriend({ friend_id: "b", name: "小華", distance_m: 4000, duration_s: 600 }),
+        makeFriend({ friend_id: "c", name: "小美", distance_m: 3000, duration_s: 450 }),
+      ],
+    });
+    render(<ResultPanel result={threeFriends} objective="minimax" onObjective={onObjective} />);
 
     const group = screen.getByRole("radiogroup", { name: "集合點目標" });
     const fair = screen.getByRole("radio", { name: "公平" });
@@ -104,10 +111,22 @@ describe("ResultPanel objective toggle", () => {
     expect(onObjective).toHaveBeenCalledWith("min_sum");
   });
 
-  it("hides the toggle for fixed destination, fewer than 2 friends, or missing onObjective", () => {
+  it("hides the toggle for fixed destination, fewer than 3 friends, or missing onObjective", () => {
     const onObjective = vi.fn();
+    const threeFriends = makeResult({
+      friends: [
+        makeFriend({ friend_id: "a", name: "小明", distance_m: 2000 }),
+        makeFriend({ friend_id: "b", name: "小華", distance_m: 4000 }),
+        makeFriend({ friend_id: "c", name: "小美", distance_m: 3000 }),
+      ],
+    });
     const { rerender } = render(
-      <ResultPanel result={makeResult()} title="目的地" objective="minimax" onObjective={onObjective} />,
+      <ResultPanel result={threeFriends} title="目的地" objective="minimax" onObjective={onObjective} />,
+    );
+    expect(screen.queryByRole("radiogroup", { name: "集合點目標" })).toBeNull();
+
+    rerender(
+      <ResultPanel result={makeResult()} objective="minimax" onObjective={onObjective} />,
     );
     expect(screen.queryByRole("radiogroup", { name: "集合點目標" })).toBeNull();
 
@@ -120,15 +139,42 @@ describe("ResultPanel objective toggle", () => {
     );
     expect(screen.queryByRole("radiogroup", { name: "集合點目標" })).toBeNull();
 
-    rerender(<ResultPanel result={makeResult()} objective="minimax" />);
+    rerender(<ResultPanel result={threeFriends} objective="minimax" />);
     expect(screen.queryByRole("radiogroup", { name: "集合點目標" })).toBeNull();
   });
 
   it("disables the toggle buttons while solving", () => {
     const onObjective = vi.fn();
-    render(<ResultPanel result={makeResult()} objective="minimax" onObjective={onObjective} solving />);
+    const threeFriends = makeResult({
+      friends: [
+        makeFriend({ friend_id: "a", name: "小明", distance_m: 2000 }),
+        makeFriend({ friend_id: "b", name: "小華", distance_m: 4000 }),
+        makeFriend({ friend_id: "c", name: "小美", distance_m: 3000 }),
+      ],
+    });
+    render(<ResultPanel result={threeFriends} objective="minimax" onObjective={onObjective} solving />);
 
     expect((screen.getByRole("radio", { name: "公平" }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole("radio", { name: "省時" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe("ResultPanel navigation handoff", () => {
+  it("points hero Google 地圖導航 link to /maps/dir/ and adds avoid=highways for scooter riders", () => {
+    const { rerender } = render(<ResultPanel result={makeResult()} objective="minimax" />);
+    const carNav = screen.getByRole("link", { name: "Google 地圖導航" });
+    expect(carNav.getAttribute("href")).toContain("https://www.google.com/maps/dir/");
+    expect(carNav.getAttribute("href")).not.toContain("avoid=highways");
+
+    const scooterResult = makeResult({
+      friends: [
+        makeFriend({ friend_id: "a", name: "小明", mode: "scooter", distance_m: 2000 }),
+        makeFriend({ friend_id: "b", name: "小華", mode: "car", distance_m: 4000 }),
+      ],
+    });
+    rerender(<ResultPanel result={scooterResult} objective="minimax" />);
+    const mixedNav = screen.getByRole("link", { name: "Google 地圖導航" });
+    expect(mixedNav.getAttribute("href")).toContain("https://www.google.com/maps/dir/");
+    expect(mixedNav.getAttribute("href")).toContain("avoid=highways");
   });
 });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { usePlayer } from "./animation/usePlayer";
 import { getApi } from "./api/client";
 import { ApiError } from "./api/errors";
@@ -37,6 +37,7 @@ import {
   loadRoomSolve,
   roomFriendsMatchPoints,
   saveRoomSolve,
+  type SavedRoomSolve,
 } from "./rooms/roomSolveStorage";
 import { useRoom } from "./rooms/useRoom";
 import { onTaiwanIsland } from "./map/island";
@@ -197,11 +198,36 @@ export default function App() {
   }, [pendingDemoSeq]);
   const viewboxRef = useRef<(() => ViewBox | null) | null>(null);
   const [shopPick, setShopPick] = useState<{ runId: string; placeId: string } | null>(null);
+  /** In-memory cache of the last saved room solve payload so drag/rename never calls JSON.parse synchronously. */
+  const lastSavedRoomSolveRef = useRef<{ code: string; state: SavedRoomSolve; sig: string } | null>(null);
+  const pendingRoomSaveRef = useRef<{ code: string; state: SavedRoomSolve; timer: ReturnType<typeof setTimeout> } | null>(
+    null,
+  );
+  const flushRoomSave = useCallback(() => {
+    const pending = pendingRoomSaveRef.current;
+    if (pending === null) return;
+    clearTimeout(pending.timer);
+    pendingRoomSaveRef.current = null;
+    saveRoomSolve(pending.code, pending.state);
+  }, []);
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") flushRoomSave();
+    };
+    window.addEventListener("pagehide", flushRoomSave);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      flushRoomSave();
+      window.removeEventListener("pagehide", flushRoomSave);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [flushRoomSave]);
   const dispatchRoomAction = useCallback(
     (action: Parameters<typeof dispatch>[0]) => {
       if (action.type === "roomEntered") {
         const saved = loadRoomSolve(action.code);
         if (saved !== null) {
+          lastSavedRoomSolveRef.current = { code: action.code, state: saved, sig: "" };
           const restoredRun = saved.result ? resultOnlyRun(saved.result, undefined, true) : null;
           const stale = saved.result !== null && !roomFriendsMatchPoints(action.friends, saved.friendPoints);
           if (saved.selectedShopId && saved.result) {
@@ -220,8 +246,14 @@ export default function App() {
           setPanelView((prev) => ({ ...prev, meeting: restoredRun ? "result" : "edit" }));
           return;
         }
+        lastSavedRoomSolveRef.current = null;
         setPanelView((prev) => ({ ...prev, meeting: "edit" }));
       } else if (action.type === "roomLeft" && sessionRef.current.room.code !== null) {
+        if (pendingRoomSaveRef.current !== null) {
+          clearTimeout(pendingRoomSaveRef.current.timer);
+          pendingRoomSaveRef.current = null;
+        }
+        lastSavedRoomSolveRef.current = null;
         forgetRoomSolve(sessionRef.current.room.code);
         setPanelView((prev) => ({ ...prev, meeting: "edit" }));
       }
@@ -492,7 +524,10 @@ export default function App() {
     return fixedCheckPoints(session.fixed.destination, session.fixed.friends);
   }, [mode, session.meeting.friends, session.fixed.destination, session.fixed.friends]);
 
-  const checkKey = JSON.stringify(checkPoints.map((p) => ({ id: p.id, lng: p.lng, lat: p.lat })));
+  const checkKey = useMemo(
+    () => JSON.stringify(checkPoints.map((p) => ({ id: p.id, lng: p.lng, lat: p.lat }))),
+    [checkPoints],
+  );
 
   const currentPanelView = panelView[mode];
   useEffect(() => {
@@ -680,6 +715,7 @@ export default function App() {
   const selectedShopId = shopPick !== null && run !== null && shopPick.runId === run.result.run_id ? shopPick.placeId : null;
 
   // Persist room categories, strategy, and meetup result per room across F5 reloads.
+  // Cached in a ref and debounced 250ms (flushed on pagehide/visibilitychange) to keep INP low.
   const {
     categories: meetingCategories,
     objective: meetingObjective,
@@ -692,34 +728,56 @@ export default function App() {
   useEffect(() => {
     const code = session.room.code;
     if (code === null || session.room.selfId === null) return;
-    if (meetingSolving) {
-      const prior = loadRoomSolve(code);
-      saveRoomSolve(code, {
-        categories: meetingCategories,
-        objective: meetingObjective,
-        result: prior?.result ?? null,
-        selectedShopId: prior?.selectedShopId ?? null,
-        previous: prior?.previous ?? null,
-        friendPoints: prior?.friendPoints ?? [],
-      });
-      return;
+    const cached = lastSavedRoomSolveRef.current?.code === code ? lastSavedRoomSolveRef.current : null;
+    const nextState: SavedRoomSolve = meetingSolving
+      ? {
+          categories: meetingCategories,
+          objective: meetingObjective,
+          result: cached?.state.result ?? null,
+          selectedShopId: cached?.state.selectedShopId ?? null,
+          previous: cached?.state.previous ?? null,
+          friendPoints: cached?.state.friendPoints ?? [],
+        }
+      : (() => {
+          const result = meetingRun?.result ?? null;
+          const shopId =
+            result !== null && shopPick !== null && shopPick.runId === result.run_id ? shopPick.placeId : null;
+          const friendPoints =
+            result === null
+              ? []
+              : meetingStale
+                ? (cached?.state.friendPoints ?? [])
+                : friendPointsOf(meetingFriends);
+          return {
+            categories: meetingCategories,
+            objective: meetingObjective,
+            result,
+            selectedShopId: shopId,
+            previous: meetingPrevious,
+            friendPoints,
+          };
+        })();
+    // Signature excludes friend names so renaming never triggers localStorage serialization.
+    const prevObj = nextState.previous;
+    const sig = [
+      code,
+      nextState.categories.join(","),
+      nextState.objective,
+      nextState.result?.run_id ?? "",
+      nextState.selectedShopId ?? "",
+      prevObj ? `${prevObj.objective}:${prevObj.total_distance_m}:${prevObj.max_distance_m}:${prevObj.total_duration_s ?? ""}:${prevObj.max_duration_s ?? ""}` : "",
+      nextState.friendPoints.map((p) => `${p.id}:${p.lng},${p.lat}`).join(";"),
+    ].join("|");
+    if (cached && cached.sig === sig) return;
+    lastSavedRoomSolveRef.current = { code, state: nextState, sig };
+    if (pendingRoomSaveRef.current !== null) {
+      clearTimeout(pendingRoomSaveRef.current.timer);
     }
-    const result = meetingRun?.result ?? null;
-    const shopId = result !== null && shopPick !== null && shopPick.runId === result.run_id ? shopPick.placeId : null;
-    const friendPoints =
-      result === null
-        ? []
-        : meetingStale
-          ? (loadRoomSolve(code)?.friendPoints ?? [])
-          : friendPointsOf(meetingFriends);
-    saveRoomSolve(code, {
-      categories: meetingCategories,
-      objective: meetingObjective,
-      result,
-      selectedShopId: shopId,
-      previous: meetingPrevious,
-      friendPoints,
-    });
+    const timer = setTimeout(() => {
+      pendingRoomSaveRef.current = null;
+      saveRoomSolve(code, nextState);
+    }, 250);
+    pendingRoomSaveRef.current = { code, state: nextState, timer };
   }, [
     session.room.code,
     session.room.selfId,
@@ -987,7 +1045,10 @@ export default function App() {
       ref: resultRef,
       selectedShopId,
       onSelectShop: (placeId) => {
-        if (run !== null) setShopPick({ runId: run.result.run_id, placeId });
+        if (run !== null) {
+          const runId = run.result.run_id;
+          startTransition(() => setShopPick({ runId, placeId }));
+        }
       },
       stepMode,
       onStepMode: setStepMode,
@@ -998,6 +1059,7 @@ export default function App() {
       animationError: solveRunner.animationError,
       onLoadAnimation: () => void solveRunner.loadAnimation(),
       slowNote: solveRunner.slowNote,
+      metroRoutes,
     },
     room: {
       panel: roomApi.panel,
@@ -1012,6 +1074,11 @@ export default function App() {
   };
 
 
+  const inRoom = session.room.selfId !== null;
+  const stableFitPadding = useMemo(
+    () => fitPadding(isPhone, sheetSize, viewportHeight, inspectorOpen, isFixed, inRoom),
+    [isPhone, sheetSize, viewportHeight, inspectorOpen, isFixed, inRoom],
+  );
   const isAnimating = solving || drawingRoutes || run?.player.status === "playing";
   const mapMarkers = useMemo(
     () => (isFixed ? fixedMarkers : friends.filter(friendPlaced)),
@@ -1035,7 +1102,7 @@ export default function App() {
         onOpenChangelog={openChangelog}
         onOpenOnboarding={openOnboarding}
         onOffIsland={onDragRefusedOffIsland}
-        fitPadding={fitPadding(isPhone, sheetSize, viewportHeight, inspectorOpen, isFixed, session.room.selfId !== null)}
+        fitPadding={stableFitPadding}
         controlsHost={isPhone ? controlsHost : null}
         labelResult={shownResult ?? undefined}
         camera={camera}

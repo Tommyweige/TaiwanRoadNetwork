@@ -1,5 +1,6 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { Check, Navigation, Share } from "lucide-react";
+import { classifyFunnelMode, trackFunnelEvent } from "../api/metrics";
 import { selectedPointLabel } from "../map/pointLabel";
 import { schemeRouteColor, useColorScheme } from "../theme";
 import type { Objective, SolveOk } from "../types/api";
@@ -7,7 +8,6 @@ import { copyToClipboard } from "./clipboard";
 import { formatCoord, formatKm, formatLocation, formatMeters, formatMs } from "./format";
 import { OBJECTIVE_LABEL } from "./objective";
 import {
-  allDriveTimesSummary,
   cleanNotes,
   driveTimeText,
   effectiveDurationS,
@@ -83,8 +83,8 @@ export default function ResultPanel({
   }, [shareStatus]);
 
   const m = result.meeting;
-  const ranked = rankFriends(result);
-  const allHaveDur = hasAllRealDurations(result);
+  const ranked = useMemo(() => rankFriends(result), [result]);
+  const allHaveDur = useMemo(() => hasAllRealDurations(result), [result]);
   const metricOf = (f: (typeof ranked)[number]) =>
     allHaveDur ? (f.duration_s as number) : f.distance_m;
   const minMetric = ranked[0] ? metricOf(ranked[0]) : 0;
@@ -95,15 +95,19 @@ export default function ResultPanel({
   const avgMetric =
     ranked.length > 0 ? ranked.reduce((sum, f) => sum + metricOf(f), 0) / ranked.length : 0;
   const avgPct = ranked.length >= 2 ? Math.min(96, Math.max(4, (avgMetric / barScale) * 100)) : null;
-  const hasDur = hasRealDuration(result);
-  const avgDurS =
-    result.friends.length > 0
-      ? result.friends.reduce(
-          (sum, f) =>
-            sum + effectiveDurationS(f.duration_s, f.distance_m, f.mode === "scooter" ? "scooter" : "car"),
-          0,
-        ) / result.friends.length
-      : null;
+  const hasDur = useMemo(() => hasRealDuration(result), [result]);
+  const avgDurS = useMemo(
+    () =>
+      result.friends.length > 0
+        ? result.friends.reduce(
+            (sum, f) =>
+              sum +
+              effectiveDurationS(f.duration_s, f.distance_m, f.mode === "scooter" ? "scooter" : "car"),
+            0,
+          ) / result.friends.length
+        : null,
+    [result],
+  );
   const avgMin =
     ranked.length >= 2 && avgDurS !== null ? Math.max(1, Math.round(avgDurS / 60)) : null;
   const minDurS = allHaveDur ? Math.min(...result.friends.map((f) => f.duration_s as number)) : null;
@@ -130,26 +134,42 @@ export default function ResultPanel({
         );
   const hiddenCount = ranked.length - displayedRanked.length;
 
-  const imbalance =
-    title === "集合點" && objective !== undefined ? travelImbalanceHint(result, objective) : null;
+  const imbalance = useMemo(
+    () =>
+      title === "集合點" && objective !== undefined ? travelImbalanceHint(result, objective) : null,
+    [result, title, objective],
+  );
   const placeName = m.name ? m.name : formatLocation(m.county, m.district);
   const headingTitle = `${title}：${placeName}`;
   const locationText = formatLocation(m.county, m.district);
   const googlePlaceId = useGooglePlaceId(m);
-  const href = selectedPointLabel({ ...m, googlePlaceId }).href;
-  const who = allDriveTimesSummary(result);
-  const mixedMode = hasScooterFriend(result);
+  const mixedMode = useMemo(() => hasScooterFriend(result), [result]);
+  const funnelMode = useMemo(
+    () => classifyFunnelMode(result.friends.map((f) => f.mode)),
+    [result.friends],
+  );
+  const inRoom = ownFriendId !== null;
+  const pointLabel = selectedPointLabel(
+    { ...m, googlePlaceId },
+    mixedMode ? { avoidHighways: true } : undefined,
+  );
+  const href = pointLabel.href;
+  const navHref = pointLabel.directionsHref;
+  const who = useMemo(
+    () => ranked.map((f) => `${f.name} ${f.driveText}`).join("、"),
+    [ranked],
+  );
   const farthest = ranked.find((f) => f.farthest) ?? ranked[ranked.length - 1];
   const farthestVerb = farthest?.mode === "scooter" ? "騎車" : "開車";
   const farthestTime = farthest ? farthest.driveText : driveTimeText(result.max_distance_m);
-  const totalDurS = totalDurationSeconds(result);
+  const totalDurS = useMemo(() => totalDurationSeconds(result), [result]);
   const totalDurText =
     totalDurS !== null ? formatDurationSeconds(totalDurS).replace(/^約\s*/, "") : null;
   const showObjectiveToggle =
     title === "集合點" &&
     objective !== undefined &&
     onObjective !== undefined &&
-    result.friends.length >= 2;
+    result.friends.length >= 3;
 
   return (
     <section className="result">
@@ -173,7 +193,13 @@ export default function ResultPanel({
           </span>
         </p>
         <div className="result-hero__actions">
-          <a className="result-hero__nav" href={href} target="_blank" rel="noopener noreferrer">
+          <a
+            className="result-hero__nav"
+            href={navHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => trackFunnelEvent({ event: "maps_open", mode: funnelMode, room: inRoom })}
+          >
             <Navigation size={15} aria-hidden />
             Google 地圖導航
           </a>
@@ -185,6 +211,9 @@ export default function ResultPanel({
             onClick={() => {
               void sharePlace(headingTitle, who ? `${headingTitle}（${who}）` : headingTitle, href).then(
                 (outcome) => {
+                  if (outcome === "copied" || outcome === "shared") {
+                    trackFunnelEvent({ event: "share_copy", mode: funnelMode, room: inRoom });
+                  }
                   if (outcome === "copied") setShareStatus("copied");
                   else if (outcome === "failed") setShareStatus("failed");
                 },

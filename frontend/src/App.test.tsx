@@ -1598,7 +1598,8 @@ describe("App", () => {
     await screen.findByRole("heading", { name: /^目的地：/ });
 
     const expectedHref = "https://www.google.com/maps/search/?api=1&query=25.04,121.55";
-    expect(screen.getByRole("link", { name: "Google 地圖導航" }).getAttribute("href")).toBe(expectedHref);
+    const expectedNavHref = "https://www.google.com/maps/dir/?api=1&destination=25.04,121.55&travelmode=driving";
+    expect(screen.getByRole("link", { name: "Google 地圖導航" }).getAttribute("href")).toBe(expectedNavHref);
     expect(mapState.props?.pointLabel?.href).toBe(expectedHref);
 
     // Changing the destination while stale keeps the solved place name on the stale result.
@@ -1620,7 +1621,8 @@ describe("App", () => {
     await screen.findByRole("heading", { name: /^目的地：/ });
 
     const coordHref = "https://www.google.com/maps/search/?api=1&query=25.04,121.55";
-    expect(screen.getByRole("link", { name: "Google 地圖導航" }).getAttribute("href")).toBe(coordHref);
+    const coordNavHref = "https://www.google.com/maps/dir/?api=1&destination=25.04,121.55&travelmode=driving";
+    expect(screen.getByRole("link", { name: "Google 地圖導航" }).getAttribute("href")).toBe(coordNavHref);
     expect(mapState.props?.pointLabel?.href).toBe(coordHref);
   });
 

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type Dispatch, type MutableRe
 import { Player } from "../animation/player";
 import { getApi, type Api } from "../api/client";
 import { ApiError, runErrorMessage, solveFailureMessage } from "../api/errors";
+import { classifyFunnelMode, trackFunnelEvent } from "../api/metrics";
 import { destinationName, toFixedSolveRequest } from "./destination";
 import { friendPlaced, toFriendInputs } from "./friends";
 import { effectiveMeetingObjective } from "./objective";
@@ -200,6 +201,11 @@ export function useSolveRunner({
           return;
         }
         if (superseded(tab, token)) return;
+        trackFunnelEvent({
+          event: "solve_ok",
+          mode: classifyFunnelMode(req.friends.map((f) => f.mode)),
+          room: tab === "meeting" && sessionRef.current.room.selfId !== null,
+        });
         const run = resultOnlyRun(res, endLabel);
         pendingReadyRunRef.current[tab] = run;
         dispatch({ type: "runSucceeded", tab, token, run });
@@ -231,7 +237,7 @@ export function useSolveRunner({
         dispatch({ type: "runSettled", tab, token });
       }
     },
-    [beginRun, dispatch, resultOnlyRun, superseded],
+    [beginRun, dispatch, resultOnlyRun, sessionRef, superseded],
   );
 
   const solveMeeting = useCallback(
