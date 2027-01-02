@@ -3,6 +3,7 @@ import { Check, Navigation, Share } from "lucide-react";
 import { selectedPointLabel } from "../map/pointLabel";
 import { schemeRouteColor, useColorScheme } from "../theme";
 import type { SolveOk } from "../types/api";
+import { copyToClipboard } from "./clipboard";
 import { formatCoord, formatKm, formatLocation, formatMeters, formatMs } from "./format";
 import {
   allDriveTimesSummary,
@@ -36,25 +37,7 @@ export async function sharePlace(
       if (e instanceof DOMException && e.name === "AbortError") return "aborted";
     }
   }
-  try {
-    await navigator.clipboard.writeText(`${text}\n${url}`);
-    return "copied";
-  } catch {
-    try {
-      const area = document.createElement("textarea");
-      area.value = `${text}\n${url}`;
-      area.setAttribute("readonly", "");
-      area.style.position = "fixed";
-      area.style.opacity = "0";
-      document.body.appendChild(area);
-      area.select();
-      const ok = document.execCommand("copy");
-      area.remove();
-      return ok ? "copied" : "failed";
-    } catch {
-      return "failed";
-    }
-  }
+  return (await copyToClipboard(`${text}\n${url}`)) ? "copied" : "failed";
 }
 
 export default function ResultPanel({

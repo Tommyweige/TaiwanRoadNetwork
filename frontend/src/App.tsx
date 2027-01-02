@@ -7,6 +7,7 @@ import {
   fixedCheckPoints,
   meetingCheckPoints,
   pointWarnings,
+  searchPlacement,
   toChecks,
   warningSummary,
   type Checks,
@@ -52,7 +53,6 @@ import { prepareRunAsync } from "./map/prepareRunClient";
 import { emptyPreparedRun, type PreparedRun } from "./map/prepare";
 import { lowGraphics, markLowGraphics, type SlowFrames } from "./map/graphicsTier";
 import type { FriendPlayback } from "./types/playback";
-import { placementChecks, placementFromSnap } from "./components/placement";
 import { SOLVE_TIMEOUT_MS, solveProgressLabel, type SolvePhase } from "./components/solveProgress";
 import MapView, { type CameraRequest, type MapRun } from "./map/MapView";
 import { scrollBehavior } from "./map/motion";
@@ -360,7 +360,8 @@ export default function App() {
   const commitSelfPosition = roomApi.commitSelfPosition;
   const mergePlacementCheck = useCallback(
     (tab: Mode, id: string, lng: number, lat: number, result: import("./types/api").SnapCheckResult | null) => {
-      const checks = placementChecks(id, lng, lat, result);
+      if (result === null) return;
+      const checks = toChecks([{ id, lng, lat }], [{ ...result, id }]);
       if (Object.keys(checks).length > 0) dispatch({ type: "patchChecks", tab, checks });
     },
     [],
@@ -368,18 +369,18 @@ export default function App() {
 
   const snapPlace = useCallback(async (id: string, lng: number, lat: number) => {
     if (typeof navigator !== "undefined" && navigator.onLine === false) {
-      return { ...placementFromSnap(lng, lat, null), result: null };
+      return { ...searchPlacement(lng, lat, null), result: null };
     }
     try {
       const [result] = await (await getApi()).snapCheck([{ id, lng, lat }]);
-      const placed = placementFromSnap(lng, lat, result ?? null);
+      const placed = searchPlacement(lng, lat, result ?? null);
       return {
         ...placed,
         result: result !== undefined ? { ...result, id } : null,
       };
     } catch (e) {
       if (!(e instanceof ApiError)) console.error(e);
-      return { ...placementFromSnap(lng, lat, null), result: null };
+      return { ...searchPlacement(lng, lat, null), result: null };
     }
   }, []);
 
