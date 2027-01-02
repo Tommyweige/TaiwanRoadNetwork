@@ -11,7 +11,7 @@ import type { ShopCategoryId } from "../components/shopCategories";
 import type { SolvePhase } from "../components/solveProgress";
 import type { MapRun } from "../map/MapView";
 import type { RoomPanelModel } from "../rooms/useRoom";
-import type { GraphStatus, Objective, SolveOk, TravelMode, ViewBox } from "../types/api";
+import type { GraphStatus, MetroRoute, Objective, SolveOk, TravelMode, ViewBox } from "../types/api";
 
 export type PanelView = "edit" | "result";
 
@@ -118,6 +118,8 @@ export interface ChromeResultModel {
   onLoadAnimation: () => void;
   /** The animation was stopped because frames came too slowly. */
   slowNote: boolean;
+  /** Loaded metro routes for nearest-MRT badges in the shop list. */
+  metroRoutes?: readonly MetroRoute[];
 }
 
 /** Shared map room state and dialog visibility. */

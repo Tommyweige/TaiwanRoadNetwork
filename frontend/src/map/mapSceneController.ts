@@ -6,7 +6,7 @@ import { UI_UPDATE_MS } from "../animation/uiThrottle";
 import type { Friend } from "../components/friends";
 import type { ColorScheme } from "../theme";
 import type { MetroRoute, SolveOk } from "../types/api";
-import { layerVisibility, type BaseLayerChoice } from "./baseLayers";
+import { BASE_GROUPS, layerVisibility, type BaseLayerChoice } from "./baseLayers";
 import type { Bounds } from "./camera";
 import { FrameWatch, LOW_TIER_SLOW_FRAME_MS, SLOW_FRAME_MS, lowGraphics, type SlowFrames } from "./graphicsTier";
 import type { SceneInput } from "./layers";
@@ -248,6 +248,15 @@ function applyMapMood(map: SceneMap, scheme: ColorScheme): void {
   }
 }
 
+function sameChoice(a: BaseLayerChoice | null, b: BaseLayerChoice): boolean {
+  if (a === null) return false;
+  if (a.metroStationNames !== b.metroStationNames) return false;
+  for (const { key } of BASE_GROUPS) {
+    if (a[key] !== b[key]) return false;
+  }
+  return true;
+}
+
 function applyChoice(map: SceneMap, choice: BaseLayerChoice): void {
   const ids = (map.getStyle()?.layers ?? []).map((l) => l.id);
   for (const [id, v] of Object.entries(layerVisibility(ids, choice))) {
@@ -343,6 +352,7 @@ export class MapSceneController {
   private state: MapSceneState | null = null;
   private styleReady = false;
   private appliedScheme: ColorScheme | null = null;
+  private appliedChoice: BaseLayerChoice | null = null;
   private warmed = false;
   private runSession: ActiveRunSession | null = null;
   private stopWarmup: (() => void) | null = null;
@@ -369,6 +379,7 @@ export class MapSceneController {
       applyLocalNames(this.map);
       applyMapMood(this.map, this.appliedScheme);
       applyChoice(this.map, this.state.choice);
+      this.appliedChoice = { ...this.state.choice };
       syncMetro(this.map, this.state.choice, this.state.metroRoutes, this.state.scheme, this.state.run !== null);
     };
     this.styleLoadHandler = onStyleLoad;
@@ -392,18 +403,24 @@ export class MapSceneController {
     // Live basemap scheme change.
     if (this.appliedScheme !== next.scheme) {
       this.appliedScheme = next.scheme;
+      this.appliedChoice = null;
       this.styleReady = false;
       this.map.setStyle?.(baseStyleUrl(next.scheme), { diff: false });
     } else if (this.styleReady) {
-      if (statePatch.choice !== undefined && statePatch.choice !== prev.choice) {
+      const choiceChanged = !sameChoice(this.appliedChoice, next.choice);
+      if (statePatch.choice !== undefined && choiceChanged) {
         applyChoice(this.map, next.choice);
+        this.appliedChoice = { ...next.choice };
         syncMetro(this.map, next.choice, next.metroRoutes, next.scheme, next.run !== null);
       }
       if (statePatch.metroRoutes !== undefined && statePatch.metroRoutes !== prev.metroRoutes) {
         syncMetro(this.map, next.choice, next.metroRoutes, next.scheme, next.run !== null);
       }
       if (statePatch.run !== undefined && statePatch.run !== prev.run) {
-        applyChoice(this.map, next.choice);
+        if (!sameChoice(this.appliedChoice, next.choice)) {
+          applyChoice(this.map, next.choice);
+          this.appliedChoice = { ...next.choice };
+        }
         setMetroVisibility(this.map, next.choice);
         const active = next.run !== null;
         if (this.map.getLayer?.(METRO_LAYER_ID)) {
@@ -450,6 +467,7 @@ export class MapSceneController {
     this.state = null;
     this.styleReady = false;
     this.appliedScheme = null;
+    this.appliedChoice = null;
     this.warmed = false;
   }
 
@@ -519,7 +537,8 @@ export class MapSceneController {
     let timer: ReturnType<typeof setTimeout> | null = null;
     let idle: number | null = null;
     const schedule = (fn: () => void) => {
-      if (this.env.requestIdleCallback) idle = this.env.requestIdleCallback(fn, { timeout: 1000 });
+      // No forced timeout so WebGL shader compilation never stalls early user taps.
+      if (this.env.requestIdleCallback) idle = this.env.requestIdleCallback(fn);
       else timer = this.env.setTimeout(fn, 250);
     };
     const step = () => {

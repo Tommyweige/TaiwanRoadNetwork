@@ -356,58 +356,23 @@ export default function PlaceSearch({ mode, points, onPick, onOffIsland, getView
           className="mrt-quick-picks"
           role="group"
           aria-label="熱門捷運站"
-          style={{
-            display: "flex",
-            flexWrap: "wrap",
-            gap: 6,
-            marginTop: 6,
-            padding: 8,
-            borderRadius: "var(--radius-lg)",
-            background: "var(--surface)",
-            boxShadow: "var(--glass-shadow)",
-          }}
         >
-          <span
-            style={{
-              width: "100%",
-              fontSize: "0.75rem",
-              color: "var(--muted)",
-              lineHeight: 1.2,
-            }}
-          >
+          <span className="mrt-quick-picks__label">
             熱門捷運站
           </span>
           {POPULAR_MRT_STATIONS.map((station) => (
             <button
               key={`${station.city}-${station.name}`}
               type="button"
+              className="mrt-quick-picks__btn"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => pickPlace(station.lon, station.lat, station.name)}
               title={`${station.city}・${station.name}`}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 5,
-                minHeight: 28,
-                padding: "2px 9px",
-                border: "1px solid var(--line)",
-                borderRadius: 999,
-                background: "var(--field)",
-                color: "var(--text)",
-                fontSize: "0.75rem",
-                lineHeight: 1.2,
-                whiteSpace: "nowrap",
-              }}
             >
               <span
+                className="mrt-quick-picks__dot"
                 aria-hidden
-                style={{
-                  width: 6,
-                  height: 6,
-                  borderRadius: "50%",
-                  background: station.color,
-                  flex: "0 0 auto",
-                }}
+                style={{ background: station.color }}
               />
               {station.label}
             </button>

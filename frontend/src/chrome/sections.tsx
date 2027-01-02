@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Copy, LocateFixed, Search, TriangleAlert, Users, X } from "lucide-react";
+import { classifyFunnelMode, trackFunnelEvent } from "../api/metrics";
 import FriendStats from "../components/FriendStats";
 import FriendList, { RowWarning } from "../components/FriendList";
 import { APP_VERSION, CHANGELOG } from "../changelog";
@@ -969,7 +970,18 @@ function ResultNearbySection({ model }: { model: ChromeModel }) {
             selectedId={result.selectedShopId}
             objective={solve.objective}
             friendColors={Object.fromEntries(result.shown.friends.map((f) => [f.friend_id, f.color]))}
-            onSelect={result.onSelectShop}
+            avoidHighways={hasScooterFriend(result.shown)}
+            metroRoutes={result.metroRoutes}
+            funnelMode={classifyFunnelMode(result.shown.friends.map((f) => f.mode))}
+            inRoom={isInRoom(model.room)}
+            onSelect={(placeId) => {
+              trackFunnelEvent({
+                event: "shop_select",
+                mode: classifyFunnelMode(result.shown!.friends.map((f) => f.mode)),
+                room: isInRoom(model.room),
+              });
+              result.onSelectShop(placeId);
+            }}
           />
         </div>
       )}
