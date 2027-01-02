@@ -4,6 +4,7 @@ import { schemeRouteColor, useColorScheme } from "../theme";
 import type { FairShop, Objective } from "../types/api";
 import { copyToClipboard } from "./clipboard";
 import { formatKm, formatLocation } from "./format";
+import { googleMapsDirectionsUrl, googleMapsPlaceUrl } from "./nearbyPlaces";
 import { hasFiniteDuration, sortLegsByTravelTime, travelTimeText } from "./resultView";
 import { SHOP_LIST_TITLE, sortShopsForObjective, topShopBadge } from "./shopRanking";
 import { selectedShop, shopShareText } from "./shops";
@@ -18,12 +19,14 @@ export default function ShopList({
   selectedId,
   objective,
   friendColors,
+  avoidHighways = false,
   onSelect,
 }: {
   shops: FairShop[];
   selectedId: string | null;
   objective: Objective;
   friendColors?: Record<string, string>;
+  avoidHighways?: boolean;
   onSelect: (placeId: string) => void;
 }) {
   const scheme = useColorScheme();
@@ -79,7 +82,11 @@ export default function ShopList({
 
   if (ordered.length === 0 || selected === null) return null;
   const title = SHOP_LIST_TITLE[objective];
-  const text = shopShareText(selected, googlePlaceId);
+  const directionsOptions = avoidHighways ? { avoidHighways: true } : undefined;
+  const selectedPlace = { ...selected, googlePlaceId };
+  const text = shopShareText(selected, googlePlaceId, directionsOptions);
+  const infoUrl = googleMapsPlaceUrl(selectedPlace);
+  const navUrl = googleMapsDirectionsUrl(selectedPlace, directionsOptions);
   const remaining = Math.max(0, filtered.length - shown.length);
   const showCollapse = visibleCount > SHOP_PAGE_SIZE && remaining === 0 && filtered.length > SHOP_PAGE_SIZE;
 
@@ -221,6 +228,22 @@ export default function ShopList({
         </div>
       )}
       <div className="shop-list__share">
+        <a
+          className="shop-list__nav-link"
+          href={navUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          前往導航
+        </a>
+        <a
+          className="shop-list__info-link"
+          href={infoUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          店家資訊
+        </a>
         <button type="button" onClick={() => copy("copy")}>
           <Copy size={14} aria-hidden />
           {copyStatus?.mode === "copy" && copyStatus.ok ? "已複製" : "複製店家清單"}
