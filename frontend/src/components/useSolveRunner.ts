@@ -43,6 +43,7 @@ export interface SolveRunner {
   solveWaitSeconds: number;
   prepareProgress: number | null;
   showSolveRetry: boolean;
+  isNoShop: boolean;
   slowNote: boolean;
   animationLoading: number | null;
   animationError: string | null;
@@ -112,6 +113,7 @@ export function useSolveRunner({
   const [solvePhase, setSolvePhase] = useState<SolvePhase>("idle");
   const [prepareProgress, setPrepareProgress] = useState<number | null>(null);
   const [showSolveRetry, setShowSolveRetry] = useState(false);
+  const [noShopTabs, setNoShopTabs] = useState<Record<Mode, boolean>>({ meeting: false, fixed: false });
 
   const [animationLoadingState, setAnimationLoadingState] = useState<{
     tab: Mode;
@@ -172,6 +174,7 @@ export function useSolveRunner({
       latestRunRef.current[tab] = token;
       pendingReadyRunRef.current[tab] = null;
       setSlowNote(false);
+      setNoShopTabs((prev) => (prev[tab] ? { ...prev, [tab]: false } : prev));
       setAnimationErrorState((prev) => (prev && prev.tab === tab ? null : prev));
       dispatch({ type: "runStarted", tab, token });
       onComputeStartedRef.current();
@@ -197,6 +200,7 @@ export function useSolveRunner({
         const res = await api.solve(req, { signal: controller.signal });
         if (res.status !== "ok") {
           if (superseded(tab, token)) return;
+          setNoShopTabs((prev) => ({ ...prev, [tab]: res.status === "no_shop" }));
           dispatch({ type: "runFailed", tab, token, error: solveFailureMessage(res) });
           return;
         }
@@ -392,6 +396,7 @@ export function useSolveRunner({
     solveWaitSeconds: waitSeconds,
     prepareProgress,
     showSolveRetry,
+    isNoShop: noShopTabs[session.mode] && session[session.mode].error !== null,
     slowNote,
     animationLoading,
     animationError,
