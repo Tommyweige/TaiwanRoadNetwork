@@ -2,9 +2,10 @@ import { Fragment, useEffect, useState } from "react";
 import { Check, Navigation, Share } from "lucide-react";
 import { selectedPointLabel } from "../map/pointLabel";
 import { schemeRouteColor, useColorScheme } from "../theme";
-import type { SolveOk } from "../types/api";
+import type { Objective, SolveOk } from "../types/api";
 import { copyToClipboard } from "./clipboard";
 import { formatCoord, formatKm, formatLocation, formatMeters, formatMs } from "./format";
+import { OBJECTIVE_LABEL } from "./objective";
 import {
   allDriveTimesSummary,
   cleanNotes,
@@ -15,12 +16,17 @@ import {
   hasRealDuration,
   hasScooterFriend,
   rankFriends,
+  totalDurationSeconds,
   travelImbalanceHint,
 } from "./resultView";
 import { useGooglePlaceId } from "./useGooglePlaceId";
 
 const COMPACT_RANKED_THRESHOLD = 8;
 const COMPACT_FARTHEST_COUNT = 3;
+const RESULT_OBJECTIVES: { value: Objective; label: string }[] = [
+  { value: "minimax", label: OBJECTIVE_LABEL.minimax },
+  { value: "min_sum", label: OBJECTIVE_LABEL.min_sum },
+];
 
 /** Shares the place with the system sheet, or copies the link where there is none. */
 export async function sharePlace(
@@ -43,6 +49,8 @@ export default function ResultPanel({
   result,
   title = "集合點",
   objective,
+  onObjective,
+  solving = false,
   compareText,
   ownFriendId = null,
   highlightedFriendId = null,
@@ -50,7 +58,9 @@ export default function ResultPanel({
 }: {
   result: SolveOk;
   title?: string;
-  objective?: "min_sum" | "minimax";
+  objective?: Objective;
+  onObjective?: (objective: Objective) => void;
+  solving?: boolean;
   compareText?: string | null;
   ownFriendId?: string | null;
   highlightedFriendId?: string | null;
@@ -132,6 +142,14 @@ export default function ResultPanel({
   const farthest = ranked.find((f) => f.farthest) ?? ranked[ranked.length - 1];
   const farthestVerb = farthest?.mode === "scooter" ? "騎車" : "開車";
   const farthestTime = farthest ? farthest.driveText : driveTimeText(result.max_distance_m);
+  const totalDurS = totalDurationSeconds(result);
+  const totalDurText =
+    totalDurS !== null ? formatDurationSeconds(totalDurS).replace(/^約\s*/, "") : null;
+  const showObjectiveToggle =
+    title === "集合點" &&
+    objective !== undefined &&
+    onObjective !== undefined &&
+    result.friends.length >= 2;
 
   return (
     <section className="result">
@@ -143,9 +161,15 @@ export default function ResultPanel({
         <p className="result-hero__summary">
           {m.name && <span className="result-hero__loc">{locationText}</span>}
           <span className="result-hero__stats">
+            {totalDurText !== null && (
+              <>
+                <span className="nowrap">總車程 {totalDurText}</span>
+                {" · "}
+              </>
+            )}
             <span className="nowrap">最遠{mixedMode ? farthestVerb : "開車"}{farthestTime}</span>
             {" · "}
-            <span className="nowrap">總距離 {formatKm(result.total_distance_m)}</span>
+            <span className="nowrap muted">總距離 {formatKm(result.total_distance_m)}</span>
           </span>
         </p>
         <div className="result-hero__actions">
@@ -176,6 +200,25 @@ export default function ResultPanel({
             </span>
           )}
         </div>
+        {showObjectiveToggle && (
+          <div className="toggle objective-picker" role="radiogroup" aria-label="集合點目標">
+            {RESULT_OBJECTIVES.map((o) => (
+              <button
+                key={o.value}
+                type="button"
+                role="radio"
+                aria-checked={objective === o.value}
+                className={objective === o.value ? "on" : ""}
+                disabled={solving}
+                onClick={() => {
+                  if (o.value !== objective) onObjective(o.value);
+                }}
+              >
+                {o.label}
+              </button>
+            ))}
+          </div>
+        )}
         {compareText && <p className="muted compare result-hero__inline-note">{compareText}</p>}
         {imbalance && <p className="warn result-hero__inline-note">{imbalance}</p>}
       </div>
