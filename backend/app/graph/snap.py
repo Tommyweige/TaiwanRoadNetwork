@@ -287,7 +287,6 @@ def _split_group(graph, line: _Line, group: _Group, next_edge_id: int):
             "length_m": length,
             "oneway": bool(g.edge_oneway[src]),
             "scooter_ok": bool(g.edge_scooter_ok[src]),
-            "maxspeed_kmh": float(g.edge_maxspeed_kmh[src]),
             "highway": _attr(row["highway"]),
             "name": _attr(row["name"]),
             "geometry": LineString(coords),

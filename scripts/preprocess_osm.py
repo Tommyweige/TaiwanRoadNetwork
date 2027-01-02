@@ -71,22 +71,6 @@ def _read_network(pbf: Path):
     )
 
 
-def _read_traffic_signals(pbf: Path) -> set[int]:
-    """Return OSM node IDs tagged ``highway=traffic_signals``."""
-    import pyrosm
-
-    sig = pyrosm.OSM(str(pbf)).get_data_by_custom_criteria(
-        custom_filter={"highway": ["traffic_signals"]},
-        filter_type="keep",
-        keep_nodes=True,
-        keep_ways=False,
-        keep_relations=False,
-    )
-    if sig is None or len(sig) == 0:
-        return set()
-    return {int(nid) for nid in sig["id"].dropna().tolist()}
-
-
 POI_FILTER = {
     "amenity": ["restaurant", "cafe", "fast_food"],
     "shop": ["convenience", "coffee"],
@@ -186,8 +170,8 @@ def main(argv: list[str] | None = None) -> int:
     log.info("start pbf=%s out=%s", pbf, out)
     t0 = time.perf_counter()
 
-    steps = ["read PBF", "build graph", "prune traps", "traffic signals", "write nodes",
-             "write edges", "admin areas", "places"]
+    steps = ["read PBF", "build graph", "prune traps", "write nodes", "write edges",
+             "admin areas", "places"]
     with tqdm(total=len(steps), unit="step", dynamic_ncols=True) as bar:
         result = _timed_step(bar, steps[0], _read_network, pbf)
         raw_edges = result[1] if isinstance(result, tuple) else result
@@ -201,20 +185,15 @@ def main(argv: list[str] | None = None) -> int:
                  len(nodes), len(edges), before[0] - len(nodes), before[1] - len(edges))
         print(f"Pruned {before[0] - len(nodes)} of {before[0]} nodes, "
               f"{before[1] - len(edges)} of {before[1]} edges")
-        signal_ids = _timed_step(bar, steps[3], _read_traffic_signals, pbf)
-        nodes = nodes.copy()
-        nodes["has_signal"] = nodes["node_id"].isin(signal_ids)
-        signal_count = int(nodes["has_signal"].sum())
-        log.info("traffic signal nodes matched: %d of %d", signal_count, len(signal_ids))
-        _timed_step(bar, steps[4], nodes.to_parquet, out / "nodes.parquet", index=False)
-        _timed_step(bar, steps[5], edges.to_parquet, out / "edges.parquet", index=False)
-        admin = _timed_step(bar, steps[6], _build_admin, pbf, out / "admin_areas.parquet")
-        places = _timed_step(bar, steps[7], _build_places, pbf, out / "places.parquet", nodes)
+        _timed_step(bar, steps[3], nodes.to_parquet, out / "nodes.parquet", index=False)
+        _timed_step(bar, steps[4], edges.to_parquet, out / "edges.parquet", index=False)
+        admin = _timed_step(bar, steps[5], _build_admin, pbf, out / "admin_areas.parquet")
+        places = _timed_step(bar, steps[6], _build_places, pbf, out / "places.parquet", nodes)
         log.info("admin areas: %d, places: %d", len(admin), len(places))
 
     stat = pbf.stat()
     meta = {
-        "schema_version": 4,
+        "schema_version": 2,
         "pbf_name": pbf.name,
         "pbf_size": stat.st_size,
         "pbf_mtime_iso": datetime.fromtimestamp(stat.st_mtime, UTC).isoformat(),
@@ -222,8 +201,6 @@ def main(argv: list[str] | None = None) -> int:
         "node_count": len(nodes),
         "edge_count": len(edges),
         "scooter_edge_count": int(edges["scooter_ok"].sum()) if "scooter_ok" in edges.columns else len(edges),
-        "maxspeed_edge_count": int((edges["maxspeed_kmh"] > 0).sum()) if "maxspeed_kmh" in edges.columns else 0,
-        "signal_node_count": signal_count,
         "admin_area_count": len(admin),
         "place_count": len(places),
     }

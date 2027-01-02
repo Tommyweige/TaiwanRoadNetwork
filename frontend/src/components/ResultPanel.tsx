@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState } from "react";
-import { Check, Navigation, Share, TriangleAlert } from "lucide-react";
+import { Check, Navigation, Share } from "lucide-react";
 import { selectedPointLabel } from "../map/pointLabel";
 import { schemeRouteColor, useColorScheme } from "../theme";
 import type { SolveOk } from "../types/api";
@@ -138,12 +138,6 @@ export default function ResultPanel({
   return (
     <section className="result">
       <div className="result-hero">
-        {result.traffic_info?.warning && (
-          <p className="traffic-holiday-banner result-hero__holiday" role="status">
-            <TriangleAlert size={15} aria-hidden />
-            <span>{result.traffic_info.warning}</span>
-          </p>
-        )}
         <h2 className="result-hero__title">
           <span className="sr-only">{title}：</span>
           <span className="result-hero__place">{placeName}</span>
@@ -290,10 +284,10 @@ export default function ResultPanel({
           <p className="hint result-legs__caption">
             {ranked.length > 10
               ? hasDur
-                ? "超過 10 位時路線先以柔和灰線顯示，移到或點選名字可高亮路線。時間依道路與車流估算，不是即時導航時間。"
+                ? "超過 10 位時路線先以柔和灰線顯示，移到或點選名字可高亮路線。時間依道路等級均速粗估，供比較參考；實際導航請以 Google 地圖為準。"
                 : "超過 10 位時路線先以柔和灰線顯示，移到或點選名字可高亮路線。時間以平均時速 40 公里粗估。"
               : hasDur
-                ? "時間依道路等級、限速、紅綠燈與尖離峰車流估算，不是即時導航時間"
+                ? "時間依道路等級均速粗估，供比較誰較遠參考；實際導航與即時路況請以 Google 地圖為準"
                 : "開車時間以平均時速 40 公里粗估，不是導航時間"}
           </p>
         </div>

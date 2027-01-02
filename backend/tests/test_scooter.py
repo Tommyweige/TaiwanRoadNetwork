@@ -195,23 +195,6 @@ def test_room_syncs_member_travel_mode():
     asyncio.run(scenario())
 
 
-def test_parse_maxspeed_and_effective_speed():
-    from app.algorithms.weights import effective_speed_kmh
-    from app.graph.build import _parse_maxspeed
-
-    assert _parse_maxspeed("50") == pytest.approx(50.0)
-    assert _parse_maxspeed("50kmh") == pytest.approx(50.0)
-    assert _parse_maxspeed("50|50|30") == pytest.approx(30.0)
-    assert _parse_maxspeed(None) == 0.0
-    assert _parse_maxspeed("signals") == 0.0
-
-    # Motorway uses 0.88 drag factor; scooter caps explicitly-allowed trunk/motorway at 45.
-    assert effective_speed_kmh("motorway", "car", 110.0) == pytest.approx(96.8)
-    assert effective_speed_kmh("primary", "car", 50.0) == pytest.approx(31.0)
-    assert effective_speed_kmh("trunk", "scooter", 90.0) == pytest.approx(45.0)
-    assert effective_speed_kmh("primary", "scooter", 80.0) == pytest.approx(42.0)
-
-
 def test_meeting_allowed_mask_skips_expressway_only_nodes():
     nodes = pd.DataFrame(
         {

@@ -2,20 +2,6 @@
 
 export type Objective = "min_sum" | "minimax";
 export type TravelMode = "car" | "scooter";
-export type RoutingCost = "time" | "distance";
-export type DayType = "weekday" | "weekend" | "holiday";
-export type DayTypeOverride = "auto" | DayType;
-
-export interface TrafficInfo {
-  day_type: DayType;
-  holiday_name?: string | null;
-  is_holiday: boolean;
-  hour: number;
-  time_label: string;
-  car_multiplier: number;
-  scooter_multiplier: number;
-  warning?: string | null;
-}
 
 export interface FriendInput {
   friend_id: string;
@@ -34,12 +20,6 @@ export interface LatLng {
 export interface SolveRequest {
   friends: FriendInput[];
   objective: Objective;
-  /** Routing cost: "time" (default, uses OSM maxspeed + highway drag) or "distance". */
-  routing?: RoutingCost;
-  /** Optional "HH:MM" Asia/Taipei departure time for bell-curve congestion. */
-  departure_time?: string;
-  /** Optional day type override ("auto" uses official Taiwan holiday calendar). */
-  day_type?: DayTypeOverride;
   /** Fixed-destination mode: route every friend here instead of choosing a meeting point (friends may then be 1–10). */
   destination?: LatLng;
   /** Shop category ids. When set, the result is real shops instead of an intersection. */
@@ -117,7 +97,6 @@ export interface SolveOk {
   run_id: string;
   /** "fixed" when the request carried a destination; `meeting` is then the snapped destination (node_id may be negative). */
   objective: Objective | "fixed";
-  routing?: RoutingCost;
   region_bbox: [number, number, number, number];
   meeting: MeetingPoint;
   total_distance_m: number;
@@ -130,7 +109,6 @@ export interface SolveOk {
   /** Fairest shops when the request named categories. Empty for an intersection result. */
   shops?: FairShop[];
   notes: string[];
-  traffic_info?: TrafficInfo | null;
 }
 
 export interface SolveSnapFailed {

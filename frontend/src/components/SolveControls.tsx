@@ -1,5 +1,5 @@
 import { useId } from "react";
-import type { Objective, RoutingCost } from "../types/api";
+import type { Objective } from "../types/api";
 import { SHOP_CATEGORIES, type ShopCategoryId } from "./shopCategories";
 import { solveProgressPercent, type SolvePhase } from "./solveProgress";
 import { OBJECTIVE_HELP, OBJECTIVE_LABEL, showObjectivePicker } from "./objective";
@@ -10,8 +10,6 @@ interface Props {
   friendCount: number;
   objective: Objective;
   onObjective: (o: Objective) => void;
-  routing?: RoutingCost;
-  onRouting?: (r: RoutingCost) => void;
   canSolve: boolean;
   solving: boolean;
   onSolve: () => void;
@@ -37,37 +35,6 @@ const OBJECTIVES: { value: Objective; label: string }[] = [
   { value: "min_sum", label: OBJECTIVE_LABEL.min_sum },
   { value: "minimax", label: OBJECTIVE_LABEL.minimax },
 ];
-
-const ROUTING_COSTS: { value: RoutingCost; label: string; title: string }[] = [
-  { value: "time", label: "預估最快", title: "依 OSM 限速與道路均速估算最短時間（會走國道／快速道路）" },
-  { value: "distance", label: "最短路程", title: "只依實際道路公里數選最短路徑" },
-];
-
-export function RoutingToggle({
-  routing,
-  onRouting,
-}: {
-  routing: RoutingCost;
-  onRouting: (r: RoutingCost) => void;
-}) {
-  return (
-    <div className="toggle objective-picker" role="radiogroup" aria-label="路線計算基準">
-      {ROUTING_COSTS.map((r) => (
-        <button
-          key={r.value}
-          type="button"
-          role="radio"
-          aria-checked={routing === r.value}
-          title={r.title}
-          className={routing === r.value ? "on" : ""}
-          onClick={() => onRouting(r.value)}
-        >
-          {r.label}
-        </button>
-      ))}
-    </div>
-  );
-}
 
 export function ShopCategories({
   categories,
@@ -123,9 +90,6 @@ export default function SolveControls(p: Props) {
           </p>
         </div>
       ) : null}
-      {p.onRouting && (
-        <RoutingToggle routing={p.routing ?? "time"} onRouting={p.onRouting} />
-      )}
       {/* Chosen before solving: the search looks for these shops around the meeting point. */}
       {p.showCategories !== false && (
         <div className="shop-categories-block">

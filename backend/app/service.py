@@ -48,13 +48,8 @@ import shapely
 from app.algorithms.dijkstra import Dijkstra
 from app.algorithms.fast import SearchGraph, SearchResult, search, warm_up
 from app.algorithms.trace import Trace
-from app.algorithms.traffic import (
-    HIGHWAY_CONGESTION_WEIGHT,
-    describe_traffic,
-)
 from app.algorithms.weights import (
-    effective_speed_kmh,
-    scooter_graph_view,
+    route_speed_kmh,
     weighted_graph_view,
 )
 from app.chinese import match_key
@@ -242,13 +237,7 @@ def _copy_result(result: dict) -> dict:
 class _RunIndex:
     """Node / edge index maps for one run (see module docstring)."""
 
-    def __init__(
-        self,
-        region: Region,
-        overlay: SnapOverlay,
-        car_multiplier: float = 1.0,
-        scooter_multiplier: float = 1.0,
-    ) -> None:
+    def __init__(self, region: Region, overlay: SnapOverlay) -> None:
         g = region.graph
         self.real_ids = region.node_ids
         self.virtual_ids = np.array(sorted(overlay.virtual_nodes, reverse=True), dtype=np.int64)
@@ -281,49 +270,24 @@ class _RunIndex:
         ])
         added_time_car = np.array(
             [
-                float(e["length_m"])
-                / (effective_speed_kmh(e.get("highway"), "car", float(e.get("maxspeed_kmh", 0.0))) / 3.6)
+                float(e["length_m"]) / (route_speed_kmh(e.get("highway"), "car") / 3.6)
                 for e in added
             ],
             dtype=np.float64,
         )
         added_time_scooter = np.array(
             [
-                float(e["length_m"])
-                / (
-                    effective_speed_kmh(
-                        e.get("highway"), "scooter", float(e.get("maxspeed_kmh", 0.0))
-                    )
-                    / 3.6
-                )
+                float(e["length_m"]) / (route_speed_kmh(e.get("highway"), "scooter") / 3.6)
                 if bool(e.get("scooter_ok", True))
                 else np.inf
                 for e in added
             ],
             dtype=np.float64,
         )
-        added_cong_w = np.array(
-            [HIGHWAY_CONGESTION_WEIGHT.get(str(e.get("highway") or "").strip().lower(), 0.50) for e in added],
-            dtype=np.float64,
-        )
-        cong_w = np.concatenate([g.edge_congestion_weight[kept], added_cong_w])
-        hotspot = np.concatenate([
-            g.edge_hotspot_boost[kept],
-            np.zeros(len(added), dtype=np.float64),
-        ])
-        scaled_w = cong_w * (1.0 + hotspot)
-        car_factor = 1.0 + (float(car_multiplier) - 1.0) * scaled_w
-        scooter_factor = 1.0 + (float(scooter_multiplier) - 1.0) * scaled_w
-        base_car = np.concatenate([g.edge_time_car_s[kept], added_time_car])
-        base_scooter = np.concatenate([g.edge_time_scooter_s[kept], added_time_scooter])
-        sig_car = np.concatenate([g.edge_signal_delay_car_s[kept], np.zeros(len(added), dtype=np.float64)])
-        sig_scooter = np.concatenate([
-            g.edge_signal_delay_scooter_s[kept], np.zeros(len(added), dtype=np.float64)
-        ])
-        self.edge_time_car = base_car * car_factor + sig_car
+        self.edge_time_car = np.concatenate([g.edge_time_car_s[kept], added_time_car])
         self.edge_time_scooter = np.where(
             self.edge_scooter_ok,
-            base_scooter * scooter_factor + sig_scooter,
+            np.concatenate([g.edge_time_scooter_s[kept], added_time_scooter]),
             np.inf,
         )
         self.meeting_ok_mask = np.concatenate([
@@ -338,7 +302,6 @@ class _RunIndex:
         )
         self._car_time_graph: SearchGraph | None = None
         self._scooter_time_graph: SearchGraph | None = None
-        self._scooter_dist_graph: SearchGraph | None = None
 
     @property
     def car_time_graph(self) -> SearchGraph:
@@ -351,12 +314,6 @@ class _RunIndex:
         if self._scooter_time_graph is None:
             self._scooter_time_graph = weighted_graph_view(self.graph, self.edge_time_scooter)
         return self._scooter_time_graph
-
-    @property
-    def scooter_dist_graph(self) -> SearchGraph:
-        if self._scooter_dist_graph is None:
-            self._scooter_dist_graph = scooter_graph_view(self.graph, self.edge_scooter_ok)
-        return self._scooter_dist_graph
 
     def path_length_m(self, edge_ids: list[int]) -> float:
         if not edge_ids:
@@ -376,7 +333,6 @@ class _RunIndex:
         sources: dict[str, int],
         target: int | None = None,
         modes: dict[str, str] | None = None,
-        routing: str = "time",
     ) -> dict[str, SearchResult]:
         """One search per friend (node ids), in parallel; stop at ``target`` when given."""
         pos = {fid: int(self.node_index(np.array([n]))[0]) for fid, n in sources.items()}
@@ -384,10 +340,7 @@ class _RunIndex:
         futures = {}
         for fid, p in pos.items():
             mode = modes.get(fid, "car") if modes else "car"
-            if routing == "distance":
-                g = self.scooter_dist_graph if mode == "scooter" else self.graph
-            else:
-                g = self.scooter_time_graph if mode == "scooter" else self.car_time_graph
+            g = self.scooter_time_graph if mode == "scooter" else self.car_time_graph
             futures[fid] = _SEARCH_POOL.submit(search, g, p, stop)
         return {fid: f.result() for fid, f in futures.items()}
 
@@ -621,9 +574,6 @@ class PlaygroundService:
         objective: str = "min_sum",
         categories: list[str] | None = None,
         client_ip: str | None = None,
-        routing: str = "time",
-        departure_time: str | None = None,
-        day_type: str = "auto",
     ) -> dict:
         """Snap ``friends`` and either rank real shops or pick one intersection.
 
@@ -636,15 +586,7 @@ class PlaygroundService:
             missing = self._shop_cache_message()
             if missing is not None:
                 return {"status": "no_shop", "message": missing}
-        traffic_info = describe_traffic(
-            departure_time=departure_time, day_type_override=day_type  # type: ignore[arg-type]
-        )
-        car_mult = float(traffic_info["car_multiplier"])
-        scooter_mult = float(traffic_info["scooter_multiplier"])
-        obj_key: str | list = [objective, categories, routing] if categories else [objective, routing]
-        if routing == "time":
-            obj_key = [objective, categories] if categories else objective
-        obj_key = [obj_key, traffic_info["day_type"], traffic_info["time_label"]]
+        obj_key: str | list = [objective, categories] if categories else objective
         key = self._request_key(friends, obj_key)
         run = self._lookup(key)
         if run is not None:
@@ -670,14 +612,12 @@ class PlaygroundService:
             if cut_off:
                 unreachable = cut_off
                 break
-            index = _RunIndex(
-                region, overlay, car_multiplier=car_mult, scooter_multiplier=scooter_mult
-            )
+            index = _RunIndex(region, overlay)
             sources = {f["friend_id"]: overlay.results[f["friend_id"]].node_id for f in friends}
             try:
                 meeting = meeting_from_results(
                     sources,
-                    index.search(sources, modes=modes, routing=routing),
+                    index.search(sources, modes=modes),
                     objective,
                     allowed_mask=index.meeting_ok_mask,
                 )
@@ -690,14 +630,8 @@ class PlaygroundService:
                 )
                 if not shops:
                     return {"status": "no_shop", "message": NO_SHOP_MESSAGE}
-                return self._store_run(
-                    key, friends, region, overlay, index, meeting,
-                    shops=shops, routing=routing, traffic_info=traffic_info,
-                )
-            return self._store_run(
-                key, friends, region, overlay, index, meeting,
-                routing=routing, traffic_info=traffic_info,
-            )
+                return self._store_run(key, friends, region, overlay, index, meeting, shops=shops)
+            return self._store_run(key, friends, region, overlay, index, meeting)
 
         return {
             "status": "unreachable",
@@ -709,9 +643,6 @@ class PlaygroundService:
         self,
         friends: list[dict],
         destination: dict,
-        routing: str = "time",
-        departure_time: str | None = None,
-        day_type: str = "auto",
     ) -> dict:
         """Route each of ``friends`` to the fixed ``destination`` (lat, lng): no 集合點 search.
 
@@ -720,18 +651,7 @@ class PlaygroundService:
         destination's id is ``DESTINATION_ID``) or "unreachable".
         """
         dest = (float(destination["lng"]), float(destination["lat"]))
-        traffic_info = describe_traffic(
-            departure_time=departure_time, day_type_override=day_type  # type: ignore[arg-type]
-        )
-        car_mult = float(traffic_info["car_multiplier"])
-        scooter_mult = float(traffic_info["scooter_multiplier"])
-        fixed_key: list = (
-            ["fixed", round(dest[0], 6), round(dest[1], 6)]
-            if routing == "time"
-            else ["fixed", round(dest[0], 6), round(dest[1], 6), routing]
-        )
-        fixed_key = [*fixed_key, traffic_info["day_type"], traffic_info["time_label"]]
-        key = self._request_key(friends, fixed_key)
+        key = self._request_key(friends, ["fixed", round(dest[0], 6), round(dest[1], 6)])
         run = self._lookup(key)
         if run is not None:
             return run.rename(friends)
@@ -757,15 +677,12 @@ class PlaygroundService:
             if cut_off:
                 unreachable = cut_off
                 break
-            index = _RunIndex(
-                region, overlay, car_multiplier=car_mult, scooter_multiplier=scooter_mult
-            )
+            index = _RunIndex(region, overlay)
             dst_node = overlay.results[DESTINATION_ID].node_id
             results = index.search(
                 {fid: overlay.results[fid].node_id for fid in names},
                 target=dst_node,
                 modes=modes,
-                routing=routing,
             )
             unreachable = [fid for fid, res in results.items() if not res.reaches(dst_node)]
             if unreachable:
@@ -785,7 +702,6 @@ class PlaygroundService:
             return self._store_run(
                 key, friends, region, overlay, index, meeting,
                 (snap.snapped_lon, snap.snapped_lat),
-                routing=routing, traffic_info=traffic_info,
             )
 
         return {
@@ -1125,9 +1041,7 @@ class PlaygroundService:
 
     def _store_run(self, key, friends, region, overlay, index: _RunIndex, meeting: MeetingResult,
                    meeting_lonlat: tuple[float, float] | None = None,
-                   shops: list[dict] | None = None,
-                   routing: str = "time",
-                   traffic_info: dict | None = None) -> dict:
+                   shops: list[dict] | None = None) -> dict:
         """Store a solved run. ``meeting_lonlat`` overrides the meeting node's position
         (a fixed destination may be a virtual snap node). ``shops`` makes the top shop
         the result instead of the intersection."""
@@ -1188,7 +1102,6 @@ class PlaygroundService:
             "status": "ok",
             "run_id": key,
             "objective": meeting.objective,
-            "routing": routing,
             "region_bbox": [float(v) for v in region.bbox],
             "meeting": {
                 "node_id": meeting_node,
@@ -1209,7 +1122,6 @@ class PlaygroundService:
             "nearby_places": nearby,
             "shops": public_shops,
             "notes": list(NOTES),
-            "traffic_info": traffic_info,
         }
         for res in meeting.results.values():
             res.release()

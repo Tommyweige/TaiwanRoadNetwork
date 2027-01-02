@@ -59,7 +59,7 @@ import { scrollBehavior } from "./map/motion";
 import { selectedPointLabel } from "./map/pointLabel";
 import { meetingTitle } from "./map/routeGeometry";
 import { currentColorScheme } from "./theme";
-import type { GraphStatus, MetroRoute, Objective, RoutingCost, SolveOk, TravelMode, ViewBox } from "./types/api";
+import type { GraphStatus, MetroRoute, Objective, SolveOk, TravelMode, ViewBox } from "./types/api";
 import "./styles.css";
 
 function objectiveLabel(objective: Objective): string {
@@ -752,9 +752,6 @@ export default function App() {
     message: string;
   } | null>(null);
   const [slowNote, setSlowNote] = useState(false);
-  const [routing, setRouting] = useState<RoutingCost>("time");
-  const routingRef = useRef<RoutingCost>("time");
-  routingRef.current = routing;
 
   /** 播放搜尋動畫 on a result-only run: load the search and play it, the result stays meanwhile. */
   const onLoadAnimation = async () => {
@@ -838,7 +835,7 @@ export default function App() {
   };
 
 
-  const onSolve = async (objectiveOverride?: Objective, routingOverride?: RoutingCost) => {
+  const onSolve = async (objectiveOverride?: Objective) => {
     const tab = "meeting" as const;
     const meeting = sessionRef.current.meeting;
     if (meeting.friends.filter(friendPlaced).length < 2 || placementBlockedRef.current) return;
@@ -858,13 +855,11 @@ export default function App() {
         meeting.friends.length,
         objectiveOverride ?? meeting.objective,
       );
-      const activeRouting = routingOverride ?? routingRef.current;
       const res = await api.solve(
         {
           friends: toFriendInputs(meeting.friends),
           objective,
           categories: meeting.categories,
-          ...(activeRouting === "distance" ? { routing: "distance" as const } : {}),
         },
         { signal: controller.signal },
       );
@@ -903,16 +898,6 @@ export default function App() {
     }
   };
 
-  const onRouting = (nextRouting: RoutingCost) => {
-    setRouting(nextRouting);
-    routingRef.current = nextRouting;
-    if (mode === "meeting" && session.meeting.friends.length >= 2 && session.meeting.run) {
-      void onSolve(undefined, nextRouting);
-    } else if (mode === "fixed" && session.fixed.destination && session.fixed.friends.length >= 1 && session.fixed.run) {
-      void onFixedSolve(nextRouting);
-    }
-  };
-
   const onObjective = (o: Objective) => {
     const meetingRun = session.meeting.run;
     dispatch({
@@ -930,12 +915,10 @@ export default function App() {
     if (panelView.meeting !== "edit" && session.meeting.friends.length >= 2 && meetingRun) void onSolve(o);
   };
 
-  const onFixedSolve = async (routingOverride?: RoutingCost) => {
+  const onFixedSolve = async () => {
     const tab = "fixed" as const;
-    const baseReq = toFixedSolveRequest(session.fixed.friends, session.fixed.destination);
-    if (baseReq === null || placementBlockedRef.current) return;
-    const activeRouting = routingOverride ?? routingRef.current;
-    const req = activeRouting === "distance" ? { ...baseReq, routing: "distance" as const } : baseReq;
+    const req = toFixedSolveRequest(session.fixed.friends, session.fixed.destination);
+    if (req === null || placementBlockedRef.current) return;
     setShowSolveRetry(false);
     solveAbortRef.current?.abort();
     cancelledControllerRef.current = null;
@@ -1221,8 +1204,6 @@ export default function App() {
     isFixed,
     objective: effectiveObjective,
     onObjective,
-    routing,
-    onRouting,
     compareText,
     resultRef,
     friends,

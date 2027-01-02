@@ -347,7 +347,7 @@ def test_friend_on_island_is_unreachable(client):
 
 def test_unreachable_in_5km_region_retries_with_a_larger_region(client):
     friends = [_friend("f_a", "A", 121.2005, 25.0001), _friend("f_b", "B", 121.2035, 25.0001)]
-    req = {**_request(friends), "departure_time": "03:00", "day_type": "weekday"}
+    req = _request(friends)
     body = client.post("/api/meeting/solve", json=req).json()
 
     assert body["status"] == "ok"
@@ -439,7 +439,7 @@ def test_same_request_reuses_run_and_events_page(client):
 
 
 def test_large_responses_are_gzipped(client):
-    req = {**_request(THREE), "departure_time": "03:00", "day_type": "weekday"}
+    req = _request(THREE)
     run = client.post("/api/meeting/solve", json=req).json()["run_id"]
     r = client.get(f"/api/runs/{run}/roads", headers={"Accept-Encoding": "gzip"})
     assert r.headers["content-encoding"] == "gzip"
@@ -468,7 +468,7 @@ def _get_bin(client, url):
 
 
 def test_bundles_without_gzip_support_are_identity(client):
-    req = {**_request(THREE), "departure_time": "03:00", "day_type": "weekday"}
+    req = _request(THREE)
     run = client.post("/api/meeting/solve", json=req).json()["run_id"]
     for name in ("roads.bin", "playback.bin"):
         plain = client.get(f"/api/runs/{run}/{name}", headers={"Accept-Encoding": "identity"})
@@ -478,7 +478,7 @@ def test_bundles_without_gzip_support_are_identity(client):
 
 
 def test_roads_bin_matches_roads_json_and_is_gzipped(client):
-    req = {**_request(THREE), "departure_time": "03:00", "day_type": "weekday"}
+    req = _request(THREE)
     run = client.post("/api/meeting/solve", json=req).json()["run_id"]
     roads = client.get(f"/api/runs/{run}/roads").json()
     arrays, meta = _get_bin(client, f"/api/runs/{run}/roads.bin")
@@ -496,7 +496,7 @@ def test_roads_bin_matches_roads_json_and_is_gzipped(client):
 
 
 def test_playback_bin_matches_playback_json_and_is_gzipped(client):
-    req = {**_request(THREE), "departure_time": "03:00", "day_type": "weekday"}
+    req = _request(THREE)
     run = client.post("/api/meeting/solve", json=req).json()["run_id"]
     playback = client.get(f"/api/runs/{run}/playback").json()
     arrays, meta = _get_bin(client, f"/api/runs/{run}/playback.bin")
@@ -524,7 +524,7 @@ def test_playback_bin_matches_playback_json_and_is_gzipped(client):
 
 
 def test_json_stays_gzipped_and_bin_endpoints_404_for_unknown_run(client):
-    req = {**_request(THREE), "departure_time": "03:00", "day_type": "weekday"}
+    req = _request(THREE)
     run = client.post("/api/meeting/solve", json=req).json()["run_id"]
     for what in ("roads", "playback"):
         r = client.get(f"/api/runs/{run}/{what}", headers={"Accept-Encoding": "gzip"})
@@ -1118,7 +1118,7 @@ def _frontend_fixture(client) -> dict:
     expected output); the frontend's bundle tests read this file."""
     import base64
 
-    req = {**_request(THREE), "departure_time": "03:00", "day_type": "weekday"}
+    req = _request(THREE)
     run = client.post("/api/meeting/solve", json=req).json()["run_id"]
     raw = {name: _get_raw(client, f"/api/runs/{run}/{name}")
            for name in ("roads.bin", "playback.bin")}
