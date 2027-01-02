@@ -12,6 +12,8 @@ export interface ObjectiveSummary {
   objective: Objective;
   total_distance_m: number;
   max_distance_m: number;
+  total_duration_s?: number | null;
+  max_duration_s?: number | null;
 }
 
 /** Result slot shared by both modes. R is the run type (App uses MapRun); kept generic so this module stays free of map code. */
@@ -87,7 +89,16 @@ export type SessionAction<R> =
   | { type: "dismissUndo"; tab: Mode }
   | { type: "renameFriend"; tab: Mode; id: string; name: string }
   | { type: "setFriendMode"; tab: Mode; id: string; mode: TravelMode }
-  | { type: "setObjective"; objective: Objective; summary?: { total_distance_m: number; max_distance_m: number } }
+  | {
+      type: "setObjective";
+      objective: Objective;
+      summary?: {
+        total_distance_m: number;
+        max_distance_m: number;
+        total_duration_s?: number | null;
+        max_duration_s?: number | null;
+      };
+    }
   | { type: "toggleCategory"; id: ShopCategoryId }
   | { type: "setCategories"; categories: ShopCategoryId[] }
   | {

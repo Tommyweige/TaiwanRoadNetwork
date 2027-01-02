@@ -113,6 +113,45 @@ describe("applySelectedShop", () => {
     plain.shops = [];
     expect(applySelectedShop(plain, null)).toBe(plain);
   });
+
+  it("atomically copies shop and leg duration_s values and clears stale durations", () => {
+    const base = result();
+    base.total_duration_s = 300;
+    base.max_duration_s = 180;
+    base.friends[0]!.duration_s = 120;
+    base.friends[1]!.duration_s = 180;
+    const withDur: FairShop = {
+      ...HOTPOT,
+      total_duration_s: 300,
+      max_duration_s: 180,
+      friends: [
+        { ...HOTPOT.friends[0]!, duration_s: 120 },
+        { ...HOTPOT.friends[1]!, duration_s: 180 },
+      ],
+    };
+    const secondWithDur: FairShop = {
+      ...CAFE,
+      total_duration_s: 1500,
+      max_duration_s: 900,
+      friends: [
+        { ...CAFE.friends[0]!, duration_s: 600 },
+        { ...CAFE.friends[1]!, duration_s: 900 },
+      ],
+    };
+    base.shops = [withDur, secondWithDur];
+
+    const switched = applySelectedShop(base, "cafe");
+    expect(switched.total_duration_s).toBe(1500);
+    expect(switched.max_duration_s).toBe(900);
+    expect(switched.friends.map((f) => f.duration_s)).toEqual([600, 900]);
+
+    // Switching to a shop without duration_s must clear stale values rather than keeping shop #1's.
+    base.shops = [withDur, CAFE];
+    const cleared = applySelectedShop(base, "cafe");
+    expect(cleared.total_duration_s).toBeNull();
+    expect(cleared.max_duration_s).toBeNull();
+    expect(cleared.friends.map((f) => f.duration_s)).toEqual([null, null]);
+  });
 });
 
 describe("selectedShop", () => {
@@ -127,5 +166,18 @@ describe("shopShareText", () => {
       "紅鍋（火鍋，臺北市 信義區）\nA 約 2 分鐘（1.00 公里）、B 約 3 分鐘（2.00 公里）\nhttps://www.google.com/maps/search/?api=1&query=25.04,121.55",
     );
     expect(shopShareText(HOTPOT)).not.toContain("query_place_id");
+  });
+
+  it("prefers real leg duration_s over distance-based estimate when present", () => {
+    const shopWithDuration: FairShop = {
+      ...HOTPOT,
+      friends: [
+        { ...HOTPOT.friends[0]!, duration_s: 600 },
+        { ...HOTPOT.friends[1]!, duration_s: 1200 },
+      ],
+    };
+    expect(shopShareText(shopWithDuration)).toBe(
+      "紅鍋（火鍋，臺北市 信義區）\nA 約 10 分鐘（1.00 公里）、B 約 20 分鐘（2.00 公里）\nhttps://www.google.com/maps/search/?api=1&query=25.04,121.55",
+    );
   });
 });

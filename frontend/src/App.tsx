@@ -20,7 +20,7 @@ import {
   toFixedSolveRequest,
 } from "./components/destination";
 import { formatKm } from "./components/format";
-import { driveTimeText } from "./components/resultView";
+import { travelTimeText } from "./components/resultView";
 import { hasUnreadUpdate, markUpdateSeen } from "./changelog";
 import ChangelogDialog from "./components/ChangelogDialog";
 import FriendActionMenu, { type FriendMenuRequest } from "./components/FriendActionMenu";
@@ -908,6 +908,8 @@ export default function App() {
             summary: {
               total_distance_m: meetingRun.result.total_distance_m,
               max_distance_m: meetingRun.result.max_distance_m,
+              total_duration_s: meetingRun.result.total_duration_s ?? null,
+              max_duration_s: meetingRun.result.max_duration_s ?? null,
             },
           }
         : {}),
@@ -1141,7 +1143,7 @@ export default function App() {
           : `找集合點 · ${friends.length} 位朋友`;
 
   const compareText = session.meeting.previous
-    ? `改用「${objectiveLabel(session.meeting.previous.objective)}」時：最遠${driveTimeText(session.meeting.previous.max_distance_m)}（${formatKm(session.meeting.previous.max_distance_m)}），總距離 ${formatKm(session.meeting.previous.total_distance_m)}`
+    ? `改用「${objectiveLabel(session.meeting.previous.objective)}」時：最遠${travelTimeText(session.meeting.previous.max_duration_s, session.meeting.previous.max_distance_m)}（${formatKm(session.meeting.previous.max_distance_m)}），總距離 ${formatKm(session.meeting.previous.total_distance_m)}`
     : null;
 
   const effectiveObjective =

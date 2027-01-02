@@ -28,8 +28,27 @@ export function formatDurationSeconds(duration_s: number): string {
   return rest === 0 ? `約 ${hours} 小時` : `約 ${hours} 小時 ${rest} 分鐘`;
 }
 
+export function hasFiniteDuration(value: number | null | undefined): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
 export function hasRealDuration(result: SolveOk): boolean {
-  return result.friends.some((f) => typeof f.duration_s === "number" && Number.isFinite(f.duration_s));
+  return result.friends.some((f) => hasFiniteDuration(f.duration_s));
+}
+
+export function hasAllRealDurations(result: SolveOk): boolean {
+  return result.friends.length > 0 && result.friends.every((f) => hasFiniteDuration(f.duration_s));
+}
+
+/** Formats real `duration_s` when finite, otherwise falls back to mode-specific distance speed. */
+export function travelTimeText(
+  duration_s: number | null | undefined,
+  distance_m: number,
+  mode: TravelMode = "car",
+): string {
+  return hasFiniteDuration(duration_s)
+    ? formatDurationSeconds(duration_s)
+    : driveTimeText(distance_m, mode);
 }
 
 /** "約 N 分鐘" using mode-specific average speed (car 40 km/h, scooter 30 km/h); "不到 1 分鐘" when rounding to 0. */
@@ -50,36 +69,49 @@ export interface RankedFriend {
   color: string;
   mode: TravelMode;
   distance_m: number;
+  duration_s?: number;
   distanceText: string;
   driveText: string;
   snapNote: string | null;
   farthest: boolean;
 }
 
-/** Friends sorted by distance ascending (stable for ties). */
+/** Friends sorted by estimated travel duration ascending when all have duration_s, else road distance (stable for ties). */
 export function rankFriends(result: SolveOk): RankedFriend[] {
+  const useDuration = hasAllRealDurations(result);
   const ranked: RankedFriend[] = result.friends.map((friend) => {
     const mode: TravelMode = friend.mode === "scooter" ? "scooter" : "car";
+    const dur = hasFiniteDuration(friend.duration_s) ? friend.duration_s : undefined;
     return {
       friend_id: friend.friend_id,
       name: friend.name,
       color: friend.color,
       mode,
       distance_m: friend.distance_m,
+      ...(dur !== undefined ? { duration_s: dur } : {}),
       distanceText: formatKm(friend.distance_m),
-      driveText:
-        typeof friend.duration_s === "number" && Number.isFinite(friend.duration_s)
-          ? formatDurationSeconds(friend.duration_s)
-          : driveTimeText(friend.distance_m, mode),
+      driveText: travelTimeText(friend.duration_s, friend.distance_m, mode),
       snapNote: snapNote(friend.snap_distance_m),
       farthest: false,
     };
   });
-  ranked.sort((a, b) => a.distance_m - b.distance_m);
+  ranked.sort((a, b) => {
+    if (useDuration) {
+      const diff = (a.duration_s as number) - (b.duration_s as number);
+      if (diff !== 0) return diff;
+    }
+    return a.distance_m - b.distance_m;
+  });
   if (ranked.length < 2) return ranked;
-  const maxDistance = ranked[ranked.length - 1]?.distance_m;
-  if (maxDistance === undefined) return ranked;
-  for (const friend of ranked) friend.farthest = friend.distance_m === maxDistance;
+  const last = ranked[ranked.length - 1];
+  if (last === undefined) return ranked;
+  if (useDuration) {
+    const maxDur = last.duration_s as number;
+    for (const friend of ranked) friend.farthest = friend.duration_s === maxDur;
+  } else {
+    const maxDistance = last.distance_m;
+    for (const friend of ranked) friend.farthest = friend.distance_m === maxDistance;
+  }
   return ranked;
 }
 
@@ -96,12 +128,15 @@ export function allDriveTimesSummary(result: SolveOk): string {
     .join("、");
 }
 
-/** Suggest minimax when min_sum leaves one person driving much farther than the nearest. */
+/** Suggest minimax when min_sum leaves one person travelling much longer (or farther) than the nearest. */
 export function travelImbalanceHint(result: SolveOk, objective: Objective): string | null {
   if (objective !== "min_sum" || result.friends.length < 2) return null;
-  const distances = result.friends.map((friend) => friend.distance_m).sort((a, b) => a - b);
-  const max = distances[distances.length - 1];
-  const nearest = distances[0];
+  const useDuration = hasAllRealDurations(result);
+  const values = result.friends
+    .map((friend) => (useDuration ? (friend.duration_s as number) : friend.distance_m))
+    .sort((a, b) => a - b);
+  const max = values[values.length - 1];
+  const nearest = values[0];
   if (max === undefined || nearest === undefined || nearest <= 0 || max <= 3 * nearest) return null;
   const far = farthestFriend(result);
   if (far === null) return null;

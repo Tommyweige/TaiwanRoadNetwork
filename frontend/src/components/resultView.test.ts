@@ -200,6 +200,38 @@ describe("farthestFriend", () => {
     expect(rankFriends(result)[0]?.driveText).toBe("約 30 分鐘");
     expect(rankFriends(result)[0]?.mode).toBe("scooter");
   });
+
+  it("ranks and marks farthest by duration_s when all friends have real durations", () => {
+    const scooter = {
+      ...friend({ friend_id: "s", name: "機車", color: "#111111", mode: "scooter", distance_m: 5_000, snap_distance_m: 0 }),
+      duration_s: 900,
+    };
+    const car = {
+      ...friend({ friend_id: "c", name: "汽車", color: "#222222", mode: "car", distance_m: 12_000, snap_distance_m: 0 }),
+      duration_s: 600,
+    };
+    const ranked = rankFriends(solve([scooter, car]));
+    expect(ranked.map((f) => f.friend_id)).toEqual(["c", "s"]);
+    expect(ranked[0]?.driveText).toBe("約 10 分鐘");
+    expect(ranked[0]?.farthest).toBe(false);
+    expect(ranked[1]?.driveText).toBe("約 15 分鐘");
+    expect(ranked[1]?.farthest).toBe(true);
+    expect(farthestFriend(solve([scooter, car]))?.friend_id).toBe("s");
+  });
+
+  it("uses real duration_s for travelImbalanceHint when available", () => {
+    const fastLong = {
+      ...friend({ friend_id: "c", name: "汽車", color: "#111111", mode: "car", distance_m: 12_000, snap_distance_m: 0 }),
+      duration_s: 300,
+    };
+    const slowShort = {
+      ...friend({ friend_id: "s", name: "機車", color: "#222222", mode: "scooter", distance_m: 4_000, snap_distance_m: 0 }),
+      duration_s: 1200,
+    };
+    const hint = travelImbalanceHint(solve([fastLong, slowShort]), "min_sum");
+    expect(hint).toContain("機車");
+    expect(hint).toContain("約 20 分鐘");
+  });
 });
 
 describe("travelImbalanceHint", () => {

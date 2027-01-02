@@ -188,3 +188,82 @@ def test_rank_default_limit_returns_up_to_thirty_shops():
     dists = {fid: {i: float(i * 10) for i in range(1, 36)} for fid in ("A", "B")}
     ranked = rank_shops(_frame(rows), dists, ["hotpot"], "minimax")
     assert len(ranked) == 30
+
+
+def test_rank_shops_sorts_by_duration_s_without_storing_seconds_as_distance_m():
+    places = _frame(
+        [
+            _shop("fast", "快店", "restaurant", 1, 121.00, 25.00),
+            _shop("short", "近但慢", "restaurant", 2, 121.01, 25.00),
+        ]
+    )
+    dists = {"A": {1: 5000.0, 2: 1000.0}, "B": {1: 5000.0, 2: 1000.0}}
+    durations = {"A": {1: 180.0, 2: 420.0}, "B": {1: 180.0, 2: 420.0}}
+
+    ranked = rank_shops(places, dists, ["restaurant"], "min_sum", durations=durations)
+    assert [r["place_id"] for r in ranked] == ["fast", "short"]
+    assert ranked[0]["total_duration_s"] == 360.0
+    assert ranked[0]["max_duration_s"] == 180.0
+    assert ranked[0]["total_distance_m"] == 10000.0
+    assert ranked[0]["max_distance_m"] == 5000.0
+    assert ranked[0]["durations"] == {"A": 180.0, "B": 180.0}
+    assert ranked[0]["distances"] == {"A": 5000.0, "B": 5000.0}
+
+    # When only durations are passed, *_distance_m keys must NOT hold seconds.
+    dur_only = rank_shops(places, None, ["restaurant"], "min_sum", durations=durations)
+    assert [r["place_id"] for r in dur_only] == ["fast", "short"]
+    assert dur_only[0]["total_duration_s"] == 360.0
+    assert "total_distance_m" not in dur_only[0]
+    assert "max_distance_m" not in dur_only[0]
+    assert "distances" not in dur_only[0]
+
+
+def test_rank_shops_google_and_osm_share_filtering_dedup_and_quota():
+    def _make_rows(prefix: str, extra_cols: dict | None = None):
+        rows = [
+            {**_shop(f"{prefix}h{i}", f"鍋物{i}", "hotpot", i, lon=121.0 + i * 0.005), **(extra_cols or {})}
+            for i in range(1, 7)
+        ]
+        # Duplicate name within SAME_SHOP_M (100 m) with worse duration must be dropped.
+        rows.append(
+            {
+                **_shop(f"{prefix}dup", "鍋物1", "hotpot", 20, lon=121.005 + 0.0002, lat=25.0),
+                **(extra_cols or {}),
+            }
+        )
+        # Unhelpful generic name must be dropped.
+        rows.append({**_shop(f"{prefix}bad", "火鍋", "hotpot", 1), **(extra_cols or {})})
+        # Meetup-unfriendly bento under yakiniku must be dropped.
+        rows.append({**_shop(f"{prefix}bento", "炭烤燒肉飯便當", "yakiniku", 1), **(extra_cols or {})})
+        # Valid yakiniku must receive multi-category quota even if slower than hotpot #1..6.
+        rows.append({**_shop(f"{prefix}y1", "炭火燒肉屋", "yakiniku", 21), **(extra_cols or {})})
+        # Unreachable node must be dropped.
+        rows.append({**_shop(f"{prefix}off", "斷路鍋物", "hotpot", 99), **(extra_cols or {})})
+        return rows
+
+    durations = {
+        "A": {**{i: float(i * 60) for i in range(1, 7)}, 20: 900.0, 21: 1200.0},
+        "B": {**{i: float(i * 60) for i in range(1, 7)}, 20: 900.0, 21: 1200.0},
+    }
+
+    osm_ranked = rank_shops(
+        _frame(_make_rows("osm_")), None, ["hotpot", "yakiniku"], "min_sum", limit=5, durations=durations
+    )
+    google_ranked = rank_shops(
+        _frame(_make_rows("g_", {"google_place_id": "gp-id", "category": "自訂類別"})),
+        None,
+        ["hotpot", "yakiniku"],
+        "min_sum",
+        limit=5,
+        durations=durations,
+        source="google",
+    )
+
+    assert [r["name"] for r in google_ranked] == [r["name"] for r in osm_ranked]
+    assert "炭火燒肉屋" in [r["name"] for r in google_ranked]
+    assert "火鍋" not in [r["name"] for r in google_ranked]
+    assert "炭烤燒肉飯便當" not in [r["name"] for r in google_ranked]
+    assert "斷路鍋物" not in [r["name"] for r in google_ranked]
+    assert sum(r["name"] == "鍋物1" for r in google_ranked) == 1
+    assert all(r["google_place_id"] == "gp-id" for r in google_ranked)
+    assert all(r["category"] == "自訂類別" for r in google_ranked)

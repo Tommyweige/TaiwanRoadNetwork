@@ -250,3 +250,55 @@ def test_runs_one_full_search_per_friend_in_order():
     calls.clear()
     solve_meeting(adjacency, FRIENDS3, algorithm=Spy(), trace=False)
     assert calls == [("run", 1, None), ("run", 3, None), ("run", 6, None)]
+
+
+def test_meeting_from_results_separates_duration_s_from_distance_m():
+    from app.optimization.meeting_point import meeting_from_results
+
+    # Edge weights are travel times in seconds; true road lengths are in metres.
+    # Node 2 is faster overall (A:10s, B:10s => 20s) even though node 3 is shorter (A:150m, B:150m).
+    time_adj = two_way([(1, 2, 10.0), (2, 4, 10.0), (1, 3, 25.0), (3, 4, 25.0)])
+    edge_lengths = {
+        edge_id: (1000.0 if v == 2 or u == 2 else 150.0)
+        for u, edges in time_adj.items()
+        for edge_id, v, _ in edges
+    }
+    dijkstra = Dijkstra()
+    results = {
+        "A": dijkstra.run(time_adj, 1),
+        "B": dijkstra.run(time_adj, 4),
+    }
+
+    result = meeting_from_results(
+        {"A": 1, "B": 4},
+        results,
+        objective="min_sum",
+        metric="duration_s",
+        distance_fn=lambda _fid, eids: sum(edge_lengths[eid] for eid in eids),
+    )
+
+    assert result.meeting_node == 2
+    assert result.metric == "duration_s"
+    assert result.total_duration_s == pytest.approx(20.0)
+    assert result.max_duration_s == pytest.approx(10.0)
+    assert result.total_distance_m == pytest.approx(2000.0)
+    assert result.max_distance_m == pytest.approx(1000.0)
+    assert result.per_friend["A"].duration_s == pytest.approx(10.0)
+    assert result.per_friend["A"].distance_m == pytest.approx(1000.0)
+    assert result.per_friend["B"].duration_s == pytest.approx(10.0)
+    assert result.per_friend["B"].distance_m == pytest.approx(1000.0)
+
+
+def test_meeting_from_results_distance_mode_leaves_duration_none():
+    from app.optimization.meeting_point import meeting_from_results
+
+    adj = two_way([(1, 2, 100.0), (2, 3, 200.0)])
+    dijkstra = Dijkstra()
+    results = {"A": dijkstra.run(adj, 1), "B": dijkstra.run(adj, 3)}
+    result = meeting_from_results({"A": 1, "B": 3}, results, objective="min_sum")
+
+    assert result.metric == "distance_m"
+    assert result.total_distance_m == pytest.approx(300.0)
+    assert result.total_duration_s is None
+    assert result.max_duration_s is None
+    assert result.per_friend["A"].duration_s is None

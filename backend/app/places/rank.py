@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
+from typing import Literal
 
 import pandas as pd
 
@@ -201,30 +202,55 @@ def _metres(lon1: float, lat1: float, lon2: float, lat2: float) -> float:
 
 def rank_shops(
     places: pd.DataFrame,
-    dists: Mapping[str, Mapping[int, float]],
+    dists: Mapping[str, Mapping[int, float]] | None,
     category_ids: Sequence[str],
     objective: str,
     limit: int = TOP_SHOPS,
+    *,
+    durations: Mapping[str, Mapping[int, float]] | None = None,
+    source: Literal["osm", "google"] = "osm",
 ) -> list[dict]:
-    """Shops in ``category_ids`` that every friend can drive to, fairest first.
+    """Shops in ``category_ids`` that every friend can reach, fairest first.
 
-    ``dists`` maps friend id to ``{node_id: metres}``. A shop whose ``node_id``
-    is missing from any friend, or is negative, is dropped. Same name within
-    ``SAME_SHOP_M`` keeps the fairer row. At most ``limit`` shops are returned.
+    ``durations`` (when given) maps friend id to ``{node_id: seconds}`` and is
+    the ranking metric; ``dists`` maps friend id to ``{node_id: metres}``.
+    Seconds are never stored under ``*_distance_m``. Both OSM fallback shops and
+    live Google shops run through the same reachability, name/meetup-friendliness
+    filtering, ``SAME_SHOP_M`` deduplication, and multi-category quota.
     """
     if objective not in {"min_sum", "minimax"}:
         raise ValueError(f"unknown objective {objective!r}")
     selected = set(category_ids)
-    if not selected or len(places) == 0 or not dists:
+    use_durations = durations is not None
+    primary_source = durations if use_durations else dists
+    if not selected or len(places) == 0 or not primary_source:
         return []
 
-    friend_ids = list(dists)
-    maps = [dists[fid] for fid in friend_ids]
+    friend_ids = list(primary_source)
+    duration_maps = [durations[fid] for fid in friend_ids] if durations is not None else None
+    dist_maps = (
+        [dists[fid] for fid in friend_ids]
+        if dists is not None and all(fid in dists for fid in friend_ids)
+        else None
+    )
+    if use_durations and duration_maps is None:
+        return []
+    if not use_durations and dist_maps is None:
+        return []
+
     rows: list[dict] = []
     cat_ids_col = (
         places["category_ids"].tolist()
         if "category_ids" in places.columns
         else [""] * len(places)
+    )
+    cat_label_col = (
+        places["category"].tolist() if "category" in places.columns else [None] * len(places)
+    )
+    google_id_col = (
+        places["google_place_id"].tolist()
+        if "google_place_id" in places.columns
+        else [None] * len(places)
     )
     node_col = places["node_id"].tolist() if "node_id" in places.columns else [-1] * len(places)
     place_id_col = places["place_id"].tolist()
@@ -233,8 +259,25 @@ def rank_shops(
     lat_col = places["lat"].tolist()
     selected_is_single = len(selected) == 1
     single_label = display_label(selected, selected) if selected_is_single else ""
-    for place_id_raw, name_raw, cat_raw, lon_raw, lat_raw, node_raw in zip(
-        place_id_col, name_col, cat_ids_col, lon_col, lat_col, node_col, strict=True
+    for (
+        place_id_raw,
+        name_raw,
+        cat_raw,
+        cat_label_raw,
+        google_id_raw,
+        lon_raw,
+        lat_raw,
+        node_raw,
+    ) in zip(
+        place_id_col,
+        name_col,
+        cat_ids_col,
+        cat_label_col,
+        google_id_col,
+        lon_col,
+        lat_col,
+        node_col,
+        strict=True,
     ):
         place_id = str(place_id_raw)
         if place_id in _CLOSED_PLACE_IDS:
@@ -250,40 +293,76 @@ def rank_shops(
         node = int(node_raw)
         if node < 0:
             continue
-        legs: list[float] = []
-        reachable = True
-        for dist in maps:
-            metres = dist.get(node)
-            if metres is None:
-                reachable = False
-                break
-            legs.append(float(metres))
-        if not reachable:
-            continue
-        label = single_label if selected_is_single else display_label(matched, selected)
+        dur_legs: list[float] | None = None
+        if duration_maps is not None:
+            dur_legs = []
+            reachable = True
+            for dur_map in duration_maps:
+                sec = dur_map.get(node)
+                if sec is None:
+                    reachable = False
+                    break
+                dur_legs.append(float(sec))
+            if not reachable:
+                continue
+        dist_legs: list[float] | None = None
+        if dist_maps is not None:
+            dist_legs = []
+            reachable = True
+            for dist_map in dist_maps:
+                metres = dist_map.get(node)
+                if metres is None:
+                    reachable = False
+                    break
+                dist_legs.append(float(metres))
+            if not reachable:
+                continue
+        custom_label = (
+            str(cat_label_raw).strip()
+            if source == "google"
+            and cat_label_raw is not None
+            and not (isinstance(cat_label_raw, float) and math.isnan(cat_label_raw))
+            else ""
+        )
+        label = (
+            custom_label
+            if custom_label
+            else (single_label if selected_is_single else display_label(matched, selected))
+        )
         if not label:
             continue
-        total = sum(legs)
-        worst = max(legs)
-        rows.append(
-            {
-                "place_id": place_id,
-                "name": name,
-                "category": label,
-                "lon": float(lon_raw),
-                "lat": float(lat_raw),
-                "node_id": node,
-                "total_distance_m": total,
-                "max_distance_m": worst,
-                "distances": dict(zip(friend_ids, legs, strict=True)),
-                "_matched": matched,
-            }
-        )
+        row: dict = {
+            "place_id": place_id,
+            "name": name,
+            "category": label,
+            "lon": float(lon_raw),
+            "lat": float(lat_raw),
+            "node_id": node,
+            "_matched": matched,
+        }
+        if (
+            google_id_raw is not None
+            and not (isinstance(google_id_raw, float) and math.isnan(google_id_raw))
+            and str(google_id_raw).strip()
+        ):
+            row["google_place_id"] = str(google_id_raw)
+        if dur_legs is not None:
+            row["total_duration_s"] = sum(dur_legs)
+            row["max_duration_s"] = max(dur_legs)
+            row["durations"] = dict(zip(friend_ids, dur_legs, strict=True))
+        if dist_legs is not None:
+            row["total_distance_m"] = sum(dist_legs)
+            row["max_distance_m"] = max(dist_legs)
+            row["distances"] = dict(zip(friend_ids, dist_legs, strict=True))
+        rows.append(row)
+
+    total_key = "total_duration_s" if use_durations else "total_distance_m"
+    max_key = "max_duration_s" if use_durations else "max_distance_m"
 
     def _sort_key(row: dict):
         if objective == "min_sum":
-            return (row["total_distance_m"], row["max_distance_m"], row["place_id"])
-        return (row["max_distance_m"], row["total_distance_m"], row["place_id"])
+            return (row[total_key], row[max_key], row["place_id"])
+        return (row[max_key], row[total_key], row["place_id"])
 
     rows.sort(key=_sort_key)
 
