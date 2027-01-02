@@ -44,7 +44,7 @@ export interface ChromeSearchModel {
   onUseMyLocation: () => void;
 }
 
-/** Participants, fixed destination, placement warnings, and undo toast. */
+/** Friends, fixed destination, placement warnings, and undo toast. */
 export interface ChromeFriendsModel {
   list: Friend[];
   onRename: (id: string, name: string) => void;

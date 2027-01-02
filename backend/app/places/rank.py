@@ -200,6 +200,17 @@ def _metres(lon1: float, lat1: float, lon2: float, lat2: float) -> float:
     return math.hypot(dx, dy)
 
 
+def _extract_legs(maps: Sequence[Mapping[int, float]], node: int) -> list[float] | None:
+    """Return every friend's metric at ``node``, or ``None`` if any friend cannot reach it."""
+    legs: list[float] = []
+    for metric_map in maps:
+        value = metric_map.get(node)
+        if value is None:
+            return None
+        legs.append(float(value))
+    return legs
+
+
 def rank_shops(
     places: pd.DataFrame,
     dists: Mapping[str, Mapping[int, float]] | None,
@@ -233,8 +244,6 @@ def rank_shops(
         if dists is not None and all(fid in dists for fid in friend_ids)
         else None
     )
-    if use_durations and duration_maps is None:
-        return []
     if not use_durations and dist_maps is None:
         return []
 
@@ -295,27 +304,13 @@ def rank_shops(
             continue
         dur_legs: list[float] | None = None
         if duration_maps is not None:
-            dur_legs = []
-            reachable = True
-            for dur_map in duration_maps:
-                sec = dur_map.get(node)
-                if sec is None:
-                    reachable = False
-                    break
-                dur_legs.append(float(sec))
-            if not reachable:
+            dur_legs = _extract_legs(duration_maps, node)
+            if dur_legs is None:
                 continue
         dist_legs: list[float] | None = None
         if dist_maps is not None:
-            dist_legs = []
-            reachable = True
-            for dist_map in dist_maps:
-                metres = dist_map.get(node)
-                if metres is None:
-                    reachable = False
-                    break
-                dist_legs.append(float(metres))
-            if not reachable:
+            dist_legs = _extract_legs(dist_maps, node)
+            if dist_legs is None:
                 continue
         custom_label = (
             str(cat_label_raw).strip()

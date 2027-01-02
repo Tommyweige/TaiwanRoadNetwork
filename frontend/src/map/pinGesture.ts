@@ -152,6 +152,7 @@ export class PinGestureStateMachine {
         if (this.activeTouches === 0) {
           this.gestureHadMultiTouch = false;
           if (!isMultiTouchSuppressed(this.activeTouches, this.lastMultiTouchEndMs, this.clock.now())) {
+            this.abortedDrags.clear();
             this.callbacks.onRestoreAllDragging();
           }
         }
@@ -185,7 +186,7 @@ export class PinGestureStateMachine {
   ): { started: boolean; home: LngLatTuple } {
     this.cancelPendingCommit(id);
     const resting = this.restPositions.get(id);
-    if (this.isSuppressed() || this.abortedDrags.has(id)) {
+    if (this.isSuppressed()) {
       this.abortedDrags.add(id);
       const home: LngLatTuple = resting ? [resting[0], resting[1]] : [current[0], current[1]];
       this.dragHomes.set(id, home);

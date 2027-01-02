@@ -36,8 +36,40 @@ export function hasRealDuration(result: SolveOk): boolean {
   return result.friends.some((f) => hasFiniteDuration(f.duration_s));
 }
 
+export interface TravelLegMetric {
+  distance_m: number;
+  duration_s?: number | null;
+}
+
+function allLegsHaveDuration(legs: readonly TravelLegMetric[]): boolean {
+  return legs.length > 0 && legs.every((leg) => hasFiniteDuration(leg.duration_s));
+}
+
 export function hasAllRealDurations(result: SolveOk): boolean {
-  return result.friends.length > 0 && result.friends.every((f) => hasFiniteDuration(f.duration_s));
+  return allLegsHaveDuration(result.friends);
+}
+
+/** Real `duration_s` when finite, otherwise falls back to mode-specific average speed. */
+export function effectiveDurationS(
+  duration_s: number | null | undefined,
+  distance_m: number,
+  mode: TravelMode = "car",
+): number {
+  return hasFiniteDuration(duration_s)
+    ? duration_s
+    : (distance_m / 1000 / modeSpeedKmh(mode)) * 3600;
+}
+
+/** Returns a new array sorted by `duration_s` ascending when all legs have it, else `distance_m` (stable for ties). */
+export function sortLegsByTravelTime<T extends TravelLegMetric>(legs: readonly T[]): T[] {
+  const useDuration = allLegsHaveDuration(legs);
+  return [...legs].sort((a, b) => {
+    if (useDuration) {
+      const diff = (a.duration_s as number) - (b.duration_s as number);
+      if (diff !== 0) return diff;
+    }
+    return a.distance_m - b.distance_m;
+  });
 }
 
 /** Formats real `duration_s` when finite, otherwise falls back to mode-specific distance speed. */
@@ -46,15 +78,12 @@ export function travelTimeText(
   distance_m: number,
   mode: TravelMode = "car",
 ): string {
-  return hasFiniteDuration(duration_s)
-    ? formatDurationSeconds(duration_s)
-    : driveTimeText(distance_m, mode);
+  return formatDurationSeconds(effectiveDurationS(duration_s, distance_m, mode));
 }
 
 /** "約 N 分鐘" using mode-specific average speed (car 40 km/h, scooter 30 km/h); "不到 1 分鐘" when rounding to 0. */
 export function driveTimeText(distance_m: number, mode: TravelMode = "car"): string {
-  const kmh = modeSpeedKmh(mode);
-  return formatDurationSeconds((distance_m / 1000 / kmh) * 3600);
+  return formatDurationSeconds(effectiveDurationS(null, distance_m, mode));
 }
 
 /** null when snap_m <= SNAP_NOTE_MIN_M, else "從 N 公尺外最近的道路算起" with N = Math.round(snap_m). */
@@ -79,29 +108,24 @@ export interface RankedFriend {
 /** Friends sorted by estimated travel duration ascending when all have duration_s, else road distance (stable for ties). */
 export function rankFriends(result: SolveOk): RankedFriend[] {
   const useDuration = hasAllRealDurations(result);
-  const ranked: RankedFriend[] = result.friends.map((friend) => {
-    const mode: TravelMode = friend.mode === "scooter" ? "scooter" : "car";
-    const dur = hasFiniteDuration(friend.duration_s) ? friend.duration_s : undefined;
-    return {
-      friend_id: friend.friend_id,
-      name: friend.name,
-      color: friend.color,
-      mode,
-      distance_m: friend.distance_m,
-      ...(dur !== undefined ? { duration_s: dur } : {}),
-      distanceText: formatKm(friend.distance_m),
-      driveText: travelTimeText(friend.duration_s, friend.distance_m, mode),
-      snapNote: snapNote(friend.snap_distance_m),
-      farthest: false,
-    };
-  });
-  ranked.sort((a, b) => {
-    if (useDuration) {
-      const diff = (a.duration_s as number) - (b.duration_s as number);
-      if (diff !== 0) return diff;
-    }
-    return a.distance_m - b.distance_m;
-  });
+  const ranked = sortLegsByTravelTime<RankedFriend>(
+    result.friends.map((friend) => {
+      const mode: TravelMode = friend.mode === "scooter" ? "scooter" : "car";
+      const dur = hasFiniteDuration(friend.duration_s) ? friend.duration_s : undefined;
+      return {
+        friend_id: friend.friend_id,
+        name: friend.name,
+        color: friend.color,
+        mode,
+        distance_m: friend.distance_m,
+        ...(dur !== undefined ? { duration_s: dur } : {}),
+        distanceText: formatKm(friend.distance_m),
+        driveText: travelTimeText(friend.duration_s, friend.distance_m, mode),
+        snapNote: snapNote(friend.snap_distance_m),
+        farthest: false,
+      };
+    }),
+  );
   if (ranked.length < 2) return ranked;
   const last = ranked[ranked.length - 1];
   if (last === undefined) return ranked;

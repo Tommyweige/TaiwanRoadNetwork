@@ -2,7 +2,7 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { TravelMode } from "../types/api";
 import type { SessionAction } from "../components/session";
 import { type RoomLocationMode } from "./protocol";
-import { roomShareUrl, type RoomPathCode } from "./roomLink";
+import type { RoomPathCode } from "./roomLink";
 import {
   ROOM_ATTEMPT_TIMEOUT_MS,
   ROOM_PING_MS,
@@ -98,10 +98,6 @@ export function useRoom<R>(
     return () => client.dispose();
   }, [client]);
 
-  const phase = selfId !== null ? "in" : snapshot.connecting ? "connecting" : "idle";
-  const shareUrl =
-    code !== null ? (typeof window === "undefined" ? null : roomShareUrl(window.location.origin, code)) : null;
-
   return {
     requestOpenRoom: client.requestOpenRoom,
     panel: {
@@ -110,11 +106,11 @@ export function useRoom<R>(
       hostId,
       isHost: selfId !== null && hostId === selfId,
       locationMode,
-      phase,
+      phase: snapshot.phase,
       error: snapshot.error,
       linkError: snapshot.linkError,
       pathCode: snapshot.pathCode,
-      shareUrl,
+      shareUrl: snapshot.shareUrl,
       preferOpen: snapshot.preferOpen,
       needsHomeLink: snapshot.needsHomeLink,
       openNonce: snapshot.openNonce,

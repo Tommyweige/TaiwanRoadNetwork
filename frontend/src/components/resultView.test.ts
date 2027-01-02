@@ -4,9 +4,11 @@ import {
   allDriveTimesSummary,
   cleanNotes,
   driveTimeText,
+  effectiveDurationS,
   farthestFriend,
   rankFriends,
   snapNote,
+  sortLegsByTravelTime,
   travelImbalanceHint,
 } from "./resultView";
 
@@ -272,5 +274,30 @@ describe("cleanNotes", () => {
       "只搜尋這幾個點周圍的道路",
       "x",
     ]);
+  });
+});
+
+describe("effectiveDurationS", () => {
+  it("uses finite duration_s and otherwise falls back to mode speed", () => {
+    expect(effectiveDurationS(420, 20_000, "car")).toBe(420);
+    expect(effectiveDurationS(null, 20_000, "car")).toBe(1800);
+    expect(effectiveDurationS(Number.NaN, 15_000, "scooter")).toBe(1800);
+  });
+});
+
+describe("sortLegsByTravelTime", () => {
+  it("sorts by duration_s when all legs have it, else by distance_m without mutating input", () => {
+    const withDurs = [
+      { id: "slow", distance_m: 1_000, duration_s: 900 },
+      { id: "fast", distance_m: 5_000, duration_s: 300 },
+    ];
+    expect(sortLegsByTravelTime(withDurs).map((l) => l.id)).toEqual(["fast", "slow"]);
+    expect(withDurs.map((l) => l.id)).toEqual(["slow", "fast"]);
+
+    const partialDurs = [
+      { id: "far", distance_m: 5_000, duration_s: 300 },
+      { id: "near", distance_m: 1_000, duration_s: undefined },
+    ];
+    expect(sortLegsByTravelTime(partialDurs).map((l) => l.id)).toEqual(["near", "far"]);
   });
 });

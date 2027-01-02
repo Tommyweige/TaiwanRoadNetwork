@@ -250,12 +250,64 @@ describe("PinGestureStateMachine", () => {
 
     // Marker touchstart with 2 fingers aborts and disables marker dragging immediately.
     machine.setRestPosition("f1", home);
+    machine.handleContainerTouchStart(2);
     expect(machine.handleMarkerTouchStart("f1", 2)).toBe(true);
     expect(callbacks.onDisableMarkerDragging).toHaveBeenCalledWith("f1");
     expect(machine.handleDragStart("f1", [121.5, 24.0], () => [121.5, 24.0])).toEqual({
       started: false,
       home,
     });
+  });
+
+  it("allows mouse drag after a pinch touches a pin and cooldown expires", () => {
+    const { clock, callbacks, machine } = createHarness();
+    const home: LngLatTuple = [120.98, 23.91];
+    machine.setRestPosition("f1", home);
+
+    // Pinch touches pin directly, then both fingers lift without firing dragend.
+    machine.handleContainerTouchStart(2);
+    expect(machine.handleMarkerTouchStart("f1", 2)).toBe(true);
+    expect(machine.isAborted("f1")).toBe(true);
+
+    machine.handleContainerTouchEnd(1);
+    machine.handleContainerTouchEnd(0);
+    expect(machine.isSuppressed()).toBe(true);
+
+    // Wait for cooldown to expire.
+    clock.advanceBy(MULTI_TOUCH_COOLDOWN_MS);
+    expect(machine.isSuppressed()).toBe(false);
+    expect(machine.isAborted("f1")).toBe(false);
+
+    // Subsequent mouse drag on the same pin succeeds immediately (no touchstart).
+    machine.recordMouseDown();
+    expect(machine.handleDragStart("f1", home, () => home)).toEqual({
+      started: true,
+      home,
+    });
+    expect(machine.handleDrag("f1", [121.1, 23.92], true, true)).toBe(true);
+    expect(callbacks.onMove).toHaveBeenCalledWith("f1", 121.1, 23.92);
+    expect(machine.handleDragEnd("f1", [121.1, 23.92], true)).toBe("placed");
+  });
+
+  it("clears stale aborted flag on dragstart when not suppressed", () => {
+    const { callbacks, machine } = createHarness();
+    const home: LngLatTuple = [120.98, 23.91];
+    machine.setRestPosition("f1", home);
+
+    // Simulate a pin flagged aborted outside an active multi-touch latch.
+    expect(machine.handleMarkerTouchStart("f1", 2)).toBe(true);
+    expect(machine.isSuppressed()).toBe(false);
+    expect(machine.isAborted("f1")).toBe(true);
+
+    machine.recordMouseDown();
+    expect(machine.handleDragStart("f1", home, () => home)).toEqual({
+      started: true,
+      home,
+    });
+    expect(machine.isAborted("f1")).toBe(false);
+    expect(machine.handleDrag("f1", [121.15, 23.95], true, true)).toBe(true);
+    expect(callbacks.onMove).toHaveBeenCalledWith("f1", 121.15, 23.95);
+    expect(machine.handleDragEnd("f1", [121.15, 23.95], true)).toBe("placed");
   });
 
   it("keeps rest position unchanged while dragging or suppressed", () => {
