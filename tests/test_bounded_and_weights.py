@@ -6,11 +6,14 @@ import numpy as np
 import pytest
 from app.algorithms.fast import SearchGraph, search, search_meeting_bounded
 from app.algorithms.weights import (
-    DEFAULT_SPEED_KMH,
-    edge_travel_time_s,
-    edge_travel_time_scalar_s,
-    speed_kmh_for_highway,
-    travel_time_graph,
+    CAR_ROUTE_DEFAULT_KMH,
+    CAR_ROUTE_SPEED_KMH,
+    SCOOTER_ROUTE_DEFAULT_KMH,
+    SCOOTER_ROUTE_SPEED_KMH,
+    route_speed_kmh,
+    route_speeds_array,
+    scooter_graph_view,
+    weighted_graph_view,
 )
 from app.optimization.meeting_point import UnreachableFriendsError, meeting_from_results
 
@@ -112,22 +115,25 @@ def test_search_meeting_bounded_returns_none_when_disconnected() -> None:
     assert search_meeting_bounded(g, [0, 2], objective="min_sum") is None
 
 
-def test_highway_speeds_and_travel_time_graph() -> None:
-    assert speed_kmh_for_highway("motorway") > speed_kmh_for_highway("trunk")
-    assert speed_kmh_for_highway("trunk") > speed_kmh_for_highway("primary")
-    assert speed_kmh_for_highway("primary") > speed_kmh_for_highway("secondary")
-    assert speed_kmh_for_highway("secondary") > speed_kmh_for_highway("residential")
-    assert speed_kmh_for_highway("residential") > speed_kmh_for_highway("service")
-    assert speed_kmh_for_highway("unknown_type") == DEFAULT_SPEED_KMH
-    assert speed_kmh_for_highway(None) == DEFAULT_SPEED_KMH
+def test_route_speed_tables_and_weighted_views() -> None:
+    assert set(CAR_ROUTE_SPEED_KMH) == set(SCOOTER_ROUTE_SPEED_KMH)
+    assert route_speed_kmh("motorway", "car") > route_speed_kmh("trunk", "car")
+    assert route_speed_kmh("trunk", "car") > route_speed_kmh("primary", "car")
+    assert route_speed_kmh("primary", "car") > route_speed_kmh("secondary", "car")
+    assert route_speed_kmh("secondary", "car") > route_speed_kmh("residential", "car")
+    assert route_speed_kmh("residential", "car") > route_speed_kmh("service", "car")
+    assert route_speed_kmh("unknown_type", "car") == CAR_ROUTE_DEFAULT_KMH
+    assert route_speed_kmh(None, "car") == CAR_ROUTE_DEFAULT_KMH
+    assert route_speed_kmh("motorway", "scooter") == pytest.approx(45.0)
+    assert route_speed_kmh("unknown_type", "scooter") == SCOOTER_ROUTE_DEFAULT_KMH
+    assert route_speed_kmh(None, "scooter") == SCOOTER_ROUTE_DEFAULT_KMH
 
-    # 1000m local service road (20 km/h -> 180s) vs 2000m motorway (90 km/h -> 80s).
-    assert edge_travel_time_scalar_s(1000.0, "service") == pytest.approx(180.0)
-    assert edge_travel_time_scalar_s(2000.0, "motorway") == pytest.approx(80.0)
-    arr = edge_travel_time_s([1000.0, 2000.0], ["service", "motorway"])
-    np.testing.assert_allclose(arr, [180.0, 80.0])
+    car_speeds = route_speeds_array(["service", "motorway"], "car")
+    np.testing.assert_allclose(car_speeds, [12.0, 95.0])
+    scooter_speeds = route_speeds_array(["service", "motorway"], "scooter")
+    np.testing.assert_allclose(scooter_speeds, [14.0, 45.0])
 
-    # Graph route choice flips from short service road to faster motorway.
+    # Weighted graph route choice flips from short service road to faster motorway.
     g = SearchGraph.build(
         np.array([1, 2, 3], dtype=np.int64),
         np.array([0, 1, 2], dtype=np.int64),
@@ -135,9 +141,17 @@ def test_highway_speeds_and_travel_time_graph() -> None:
         np.array([2, 1, 2], dtype=np.int64),
         np.array([1000.0, 1000.0, 1000.0], dtype=np.float64),
     )
-    tg = travel_time_graph(g, ["service", "motorway", "motorway"])
+    lengths = np.array([1000.0, 1000.0, 1000.0], dtype=np.float64)
+    car_times = lengths / (route_speeds_array(["service", "motorway", "motorway"], "car") / 3.6)
+    tg = weighted_graph_view(g, car_times)
     by_dist = search(g, 0, 2).path(3)
     by_time = search(tg, 0, 2).path(3)
     assert by_dist is not None and by_dist[0] == [1, 3]
     assert by_time is not None and by_time[0] == [1, 2, 3]
-    assert by_time[2] == pytest.approx(80.0)
+    assert by_time[2] == pytest.approx(2000.0 / (95.0 / 3.6))
+
+    # Scooter mask blocks the motorway edges, forcing the service road.
+    scooter_tg = scooter_graph_view(tg, np.array([True, False, False]))
+    by_scooter = search(scooter_tg, 0, 2).path(3)
+    assert by_scooter is not None and by_scooter[0] == [1, 3]
+    assert by_scooter[2] == pytest.approx(1000.0 / (12.0 / 3.6))

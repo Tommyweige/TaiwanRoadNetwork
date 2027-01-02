@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { TravelMode } from "../types/api";
+import { copyToClipboard } from "../components/clipboard";
 import type { SessionAction } from "../components/session";
 import { RoomConnection } from "./connection";
 import {
@@ -519,14 +520,7 @@ export function useRoom<R>(
     conn.leave();
   }, [stopRetrying]);
 
-  const onCopy = useCallback(async (url: string) => {
-    try {
-      await navigator.clipboard.writeText(url);
-      return true;
-    } catch {
-      return false;
-    }
-  }, []);
+  const onCopy = useCallback((url: string) => copyToClipboard(url), []);
 
   const moveIfSelf = useCallback((id: string, lng: number, lat: number) => {
     if (selfIdRef.current === null || id !== selfIdRef.current) return;

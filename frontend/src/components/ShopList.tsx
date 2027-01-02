@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { schemeRouteColor, useColorScheme } from "../theme";
 import type { FairShop, Objective } from "../types/api";
+import { copyToClipboard } from "./clipboard";
 import { formatKm, formatLocation } from "./format";
 import { hasFiniteDuration, travelTimeText } from "./resultView";
 import { SHOP_LIST_TITLE, sortShopsForObjective, topShopBadge } from "./shopRanking";
@@ -10,28 +11,6 @@ import { useGooglePlaceId } from "./useGooglePlaceId";
 
 export const SHOP_PAGE_SIZE = 10;
 const COMPACT_LEG_THRESHOLD = 5;
-
-async function copyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    try {
-      const area = document.createElement("textarea");
-      area.value = text;
-      area.setAttribute("readonly", "");
-      area.style.position = "fixed";
-      area.style.opacity = "0";
-      document.body.appendChild(area);
-      area.select();
-      const ok = document.execCommand("copy");
-      area.remove();
-      return ok;
-    } catch {
-      return false;
-    }
-  }
-}
 
 /** Ranked real shops with optional category tabs and progressive "+10" reveal. */
 export default function ShopList({
@@ -105,7 +84,7 @@ export default function ShopList({
   const showCollapse = visibleCount > SHOP_PAGE_SIZE && remaining === 0 && filtered.length > SHOP_PAGE_SIZE;
 
   const copy = (mode: "copy" | "share" = "copy") => {
-    void copyText(text).then((ok) => setCopyStatus({ mode, ok }));
+    void copyToClipboard(text).then((ok) => setCopyStatus({ mode, ok }));
   };
 
   return (

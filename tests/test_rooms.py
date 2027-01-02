@@ -60,7 +60,7 @@ def test_create_returns_a_four_digit_code_and_one_friend():
     assert len(opened["code"]) == 4 and opened["code"].isdigit()
     assert opened["friends"][0]["id"] == opened["self_id"]
     assert opened["friends"][0]["name"] == "小明"
-    assert opened["friends"][0]["color"] == "#00E5FF"
+    assert opened["friends"][0]["color"] == "#00C3D0"
 
 
 def test_blank_password_room_can_be_joined_without_a_password():
