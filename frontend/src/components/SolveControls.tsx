@@ -76,7 +76,7 @@ export default function SolveControls(p: Props) {
                 type="button"
                 role="radio"
                 aria-checked={p.objective === o.value}
-                aria-describedby={helpId}
+                aria-describedby={p.objective === o.value ? helpId : undefined}
                 className={p.objective === o.value ? "on" : ""}
                 onClick={() => p.onObjective(o.value)}
               >

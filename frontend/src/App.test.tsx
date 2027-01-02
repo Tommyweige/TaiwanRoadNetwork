@@ -691,11 +691,11 @@ describe("App", () => {
   it("puts the loaded road count in the inspector footer", async () => {
     render(<App />);
 
-    const note = await screen.findByText("時間以平均時速 40 公里粗估，未含即時路況");
+    const note = await screen.findByText("時間依道路等級均速粗估，未含即時路況");
     expect(note.className).toBe("chrome-meta-footer");
     expect(note.getAttribute("title")).toBe("1 個路口 · 未含即時路況");
     expect(screen.queryByRole("heading", { name: "台灣道路演算法遊樂場" })).toBeNull();
-    expect(screen.getAllByText("時間以平均時速 40 公里粗估，未含即時路況")).toHaveLength(1);
+    expect(screen.getAllByText("時間依道路等級均速粗估，未含即時路況")).toHaveLength(1);
     expect(screen.getByRole("complementary", { name: "控制面板" }).contains(note)).toBe(true);
   });
 
@@ -754,7 +754,7 @@ describe("App", () => {
 
     const inspector = screen.getByRole("complementary", { name: "控制面板" });
     expect(inspector.contains(screen.getByRole("heading", { name: /^朋友（/ }))).toBe(true);
-    expect(inspector.contains(await screen.findByText("時間以平均時速 40 公里粗估，未含即時路況"))).toBe(true);
+    expect(inspector.contains(await screen.findByText("時間依道路等級均速粗估，未含即時路況"))).toBe(true);
     expect(toolbar.contains(screen.getByRole("heading", { name: /^朋友（/ }))).toBe(false);
     expect(screen.queryByRole("heading", { name: "台灣道路演算法遊樂場" })).toBeNull();
   });

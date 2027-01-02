@@ -1092,10 +1092,10 @@ export function Footnote({ model }: { model: ChromeModel }) {
       <p className="chrome-meta-footer" title={isLoadedSummary ? view.graphText : undefined}>
         {isLoadedSummary
           ? result.shown && hasRealDuration(result.shown)
-            ? "時間依道路等級與平均車速估算（含停等），未含即時路況"
+            ? "時間依道路等級均速粗估，未含即時路況"
             : result.shown && hasScooterFriend(result.shown)
-              ? "時間以平均時速粗估（汽車 40 / 機車 30 公里），未含即時路況"
-              : "時間以平均時速 40 公里粗估，未含即時路況"
+              ? "時間依道路等級均速粗估（含汽車／機車），未含即時路況"
+              : "時間依道路等級均速粗估，未含即時路況"
           : view.graphText}
       </p>
       <p className="chrome-meta-author">
