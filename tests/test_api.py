@@ -297,7 +297,7 @@ def test_solve_says_when_no_shop_matches(client):
     req["categories"] = ["yakiniku"]
     assert client.post("/api/meeting/solve", json=req).json() == {
         "status": "no_shop",
-        "message": "這幾類沒有大家都開得到的店",
+        "message": "這幾類沒有大家都到得了的店",
     }
 
 
@@ -341,7 +341,7 @@ def test_friend_on_island_is_unreachable(client):
     assert body == {
         "status": "unreachable",
         "friend_ids": ["f_isl"],
-        "message": "「島民」所在位置無法開車到達其他人",
+        "message": "「島民」所在位置無法到達其他人",
     }
 
 
@@ -651,7 +651,7 @@ def test_route_to_island_is_unreachable(client):
     assert body == {
         "status": "unreachable",
         "friend_ids": ["target"],
-        "message": "從起點無法開車到達終點",
+        "message": "從起點無法到達終點",
     }
 
 
@@ -787,7 +787,7 @@ def test_friends_on_different_islands_are_unreachable_after_one_region(counting_
     assert body == {
         "status": "unreachable",
         "friend_ids": ["f_isl"],
-        "message": "「島民」所在位置無法開車到達其他人",
+        "message": "「島民」所在位置無法到達其他人",
     }
     assert calls["regions"] == 1
     assert calls["solve"] <= 1
@@ -807,7 +807,7 @@ def test_route_across_islands_is_unreachable_after_one_region(counting_service):
     assert body == {
         "status": "unreachable",
         "friend_ids": ["target"],
-        "message": "從起點無法開車到達終點",
+        "message": "從起點無法到達終點",
     }
     assert calls["regions"] == 1
     assert calls["search"] <= 1
@@ -1013,14 +1013,14 @@ def test_fixed_destination_friend_on_island_is_unreachable(client):
     assert body == {
         "status": "unreachable",
         "friend_ids": ["f_isl"],
-        "message": "「島民」所在位置無法開車到達目的地",
+        "message": "「島民」所在位置無法到達目的地",
     }
 
     on_island = client.post("/api/meeting/solve", json=_fixed(THREE[:2], (121.031, 25.0001)))
     assert on_island.json() == {
         "status": "unreachable",
         "friend_ids": ["f_1", "f_2"],
-        "message": "「A、B」所在位置無法開車到達目的地",
+        "message": "「A、B」所在位置無法到達目的地",
     }
 
 
