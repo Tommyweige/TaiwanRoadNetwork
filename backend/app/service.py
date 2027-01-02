@@ -32,7 +32,6 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import math
 import os
 import threading
 from collections import OrderedDict
@@ -59,12 +58,7 @@ from app.graph.snap import (
     road_name_at,
     snap_friends,
 )
-from app.graph.store import (
-    M_PER_DEG_LAT_MIN,
-    M_PER_DEG_LON_EQUATOR,
-    Region,
-    RoadGraph,
-)
+from app.graph.store import Region, RoadGraph
 from app.local_suggest import (
     CANONICAL_LOCAL_CATEGORIES,
     attach_admin,
@@ -103,7 +97,6 @@ ROAD_SNAP_THRESHOLD_M = 2000.0
 MAX_SNAP_M = ROAD_SNAP_THRESHOLD_M
 CHECK_RADIUS_M = ROAD_SNAP_THRESHOLD_M
 BASE_BUFFER_M = 5000.0
-REGION_SPAN_BUFFER_FACTOR = 0.5
 RETRY_FACTOR = 4
 DATA_SOURCE = "OpenStreetMap 台灣"
 NOTES = ["未考慮轉彎限制", "結果只限分析區域內"]
@@ -335,21 +328,6 @@ class _RunIndex:
 
     def edge_index(self, ids: np.ndarray) -> np.ndarray:
         return self.edge_pos[np.asarray(ids, dtype=np.int64)]
-
-
-def region_buffer_m(points: list[tuple[float, float]]) -> float:
-    """Buffer radius in metres: at least ``BASE_BUFFER_M``, scaling with the point span."""
-    if len(points) < 2:
-        return BASE_BUFFER_M
-    lons = [p[0] for p in points]
-    lats = [p[1] for p in points]
-    min_lon, max_lon = min(lons), max(lons)
-    min_lat, max_lat = min(lats), max(lats)
-    mid_lat = 0.5 * (min_lat + max_lat)
-    dx_m = (max_lon - min_lon) * M_PER_DEG_LON_EQUATOR * max(math.cos(math.radians(abs(mid_lat))), 1e-9)
-    dy_m = (max_lat - min_lat) * M_PER_DEG_LAT_MIN
-    span_m = math.hypot(dx_m, dy_m)
-    return max(BASE_BUFFER_M, span_m * REGION_SPAN_BUFFER_FACTOR)
 
 
 def _quote_names(names: list[str]) -> str:
@@ -677,23 +655,18 @@ class PlaygroundService:
         return [fid for fid, c in zip(ids, comp) if c != main]
 
     def _regions(self, points: list[tuple[float, float]]):
-        """Region makers to try in turn: span-scaled buffer, larger buffer, the whole graph.
-
-        Short trips keep ``BASE_BUFFER_M`` (5 km). Longer cross-county trips scale the
-        buffer with the point span so highway detours (e.g. Taichung ↔ Yilan via 國3/國5)
-        are not clipped off and forced onto slow mountain roads.
+        """Region makers to try in turn: base buffer, larger buffer, the whole graph.
 
         Each region's bbox also covers both ends of every point's nearest edge (within
         ``MAX_SNAP_M``), so a point near the middle of a long road keeps that road.
         """
         g = self.graph
-        base_buffer = region_buffer_m(points)
         points = list(points)
         for lon, lat in list(points):
             points.extend(g.nearest_edge_endpoints(lon, lat, MAX_SNAP_M))
         return [
-            lambda: g.region_for_points(points, base_buffer),
-            lambda: g.region_for_points(points, base_buffer * RETRY_FACTOR),
+            lambda: g.region_for_points(points, BASE_BUFFER_M),
+            lambda: g.region_for_points(points, BASE_BUFFER_M * RETRY_FACTOR),
             lambda: g.region(
                 min(g.lon.min(), *(p[0] for p in points)),
                 min(g.lat.min(), *(p[1] for p in points)),
