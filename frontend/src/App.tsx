@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { Player } from "./animation/player";
 import { usePlayer } from "./animation/usePlayer";
-import { getApi, type Api } from "./api/client";
-import { ApiError, runErrorMessage, solveFailureMessage } from "./api/errors";
+import { getApi } from "./api/client";
+import { ApiError } from "./api/errors";
 import {
   fixedCheckPoints,
   meetingCheckPoints,
@@ -27,7 +26,7 @@ import ChangelogDialog from "./components/ChangelogDialog";
 import FriendActionMenu, { type FriendMenuRequest } from "./components/FriendActionMenu";
 import type { DemoPreset } from "./components/demoPresets";
 import OnboardingCards, { hasSeenOnboarding, markOnboardingSeen } from "./components/OnboardingCards";
-import { friendPlaced, toFriendInputs, withFriendNames, type Friend } from "./components/friends";
+import { friendPlaced, withFriendNames, type Friend } from "./components/friends";
 import type { StepMode } from "./components/PlaybackControls";
 import { defaultTarget, suggestionCenter, type SearchTarget } from "./components/search";
 import type { ShopCategoryId } from "./components/shopCategories";
@@ -43,23 +42,18 @@ import { useRoom } from "./rooms/useRoom";
 import { onTaiwanIsland } from "./map/island";
 import { initialSession, sessionReducer, type Mode } from "./components/session";
 import { useGooglePlaceId } from "./components/useGooglePlaceId";
+import { useSolveRunner } from "./components/useSolveRunner";
 import { OBJECTIVE_LABEL, effectiveMeetingObjective } from "./components/objective";
 import { applySelectedShop } from "./components/shops";
 import DesktopChrome from "./chrome/DesktopChrome";
 import PhoneChrome from "./chrome/PhoneChrome";
 import { fitPadding } from "./chrome/fitPadding";
 import { graphStatusText, type ChromeModel, type PanelView } from "./chrome/model";
-import { prepareRunAsync } from "./map/prepareRunClient";
-import { emptyPreparedRun, type PreparedRun } from "./map/prepare";
-import { lowGraphics, markLowGraphics, type SlowFrames } from "./map/graphicsTier";
-import type { FriendPlayback } from "./types/playback";
-import { SOLVE_TIMEOUT_MS, solveProgressLabel, type SolvePhase } from "./components/solveProgress";
 import MapView, { type CameraRequest, type MapRun } from "./map/MapView";
 import { scrollBehavior } from "./map/motion";
 import { selectedPointLabel } from "./map/pointLabel";
 import { meetingTitle } from "./map/routeGeometry";
-import { currentColorScheme } from "./theme";
-import type { GraphStatus, MetroRoute, Objective, SolveOk, TravelMode, ViewBox } from "./types/api";
+import type { GraphStatus, MetroRoute, Objective, TravelMode, ViewBox } from "./types/api";
 import "./styles.css";
 
 function objectiveLabel(objective: Objective): string {
@@ -67,7 +61,6 @@ function objectiveLabel(objective: Objective): string {
 }
 
 const PHONE_QUERY = "(max-width: 960px)";
-const DEFAULT_ANIMATION_MS = 6000;
 
 function matchesPhone(): boolean {
   return typeof window !== "undefined" && window.matchMedia(PHONE_QUERY).matches;
@@ -109,20 +102,13 @@ export default function App() {
   const expandAfterApplyRef = useRef(false);
   const [graph, setGraph] = useState<GraphStatus | "unreachable" | null>(null);
   const [metroRoutes, setMetroRoutes] = useState<MetroRoute[]>([]);
-  /** Monotonic id of each run. A tab stores the one it is waiting on. */
-  const counter = useRef(0);
   /** Monotonic id of each placement check, separate from the run counter. */
   const checkCounter = useRef(0);
   /** Camera planner request; seq makes a repeat of the same kind of event run again. */
   const [camera, setCamera] = useState<CameraRequest | null>(null);
   const [drawingRoutes, setDrawingRoutes] = useState(false);
-  const [waitSeconds, setWaitSeconds] = useState(0);
-  const [solvePhase, setSolvePhase] = useState<SolvePhase>("idle");
-  const [prepareProgress, setPrepareProgress] = useState<number | null>(null);
-  const [showSolveRetry, setShowSolveRetry] = useState(false);
-  const solveAbortRef = useRef<AbortController | null>(null);
-  const cancelledControllerRef = useRef<AbortController | null>(null);
-  const solveOwnerRef = useRef<Mode | null>(null);
+  /** Mirrors whether any placement warning blocks solving; updated below after warnings compute. */
+  const placementBlockedRef = useRef(false);
   /** Note when a search pick was moved onto a nearby road. */
   const [searchNote, setSearchNote] = useState<string | null>(null);
   const [offIsland, setOffIsland] = useState(false);
@@ -180,21 +166,37 @@ export default function App() {
     if (isPhone) dispatchSheet({ type: "set", size: "half" });
     setPendingDemoSeq((seq) => seq + 1);
   };
+  const [panelView, setPanelView] = useState<Record<Mode, PanelView>>({ meeting: "edit", fixed: "edit" });
+  const modeRef = useRef<Mode>(session.mode);
+  modeRef.current = session.mode;
+  const onResultReady = useCallback((tab: Mode) => {
+    setPanelView((prev) => ({ ...prev, [tab]: "result" }));
+  }, []);
+  const onComputeStarted = useCallback(() => {
+    setCamera((prev) => ({ event: "compute-started", seq: (prev?.seq ?? 0) + 1 }));
+  }, []);
+  const onAnimationStart = useCallback(() => {
+    if (isPhoneRef.current) dispatchSheet({ type: "set", size: "collapsed" });
+  }, []);
+  const solveRunner = useSolveRunner({
+    session,
+    sessionRef,
+    modeRef,
+    placementBlockedRef,
+    dispatch,
+    onResultReady,
+    onComputeStarted,
+    onAnimationStart,
+  });
+  const { resultOnlyRun } = solveRunner;
   useEffect(() => {
     if (pendingDemoSeq === 0) return;
     if (sessionRef.current.meeting.friends.filter(friendPlaced).length < 2) return;
-    void onSolve();
+    void solveRunner.solveMeeting();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fire once per demo click after state commits
   }, [pendingDemoSeq]);
-  const [panelView, setPanelView] = useState<Record<Mode, PanelView>>({ meeting: "edit", fixed: "edit" });
   const viewboxRef = useRef<(() => ViewBox | null) | null>(null);
   const [shopPick, setShopPick] = useState<{ runId: string; placeId: string } | null>(null);
-  /** The result alone, already finished: routes and pins, no search to draw. */
-  const resultOnlyRun = useCallback((result: SolveOk, endLabel?: string, keepResultVisible = false): MapRun => {
-    const player = new Player([], DEFAULT_ANIMATION_MS);
-    player.skipToEnd();
-    return { result, prepared: emptyPreparedRun(), player, endLabel, animated: false, keepResultVisible };
-  }, []);
   const dispatchRoomAction = useCallback(
     (action: Parameters<typeof dispatch>[0]) => {
       if (action.type === "roomEntered") {
@@ -273,9 +275,6 @@ export default function App() {
   }, [roomApi.panel.roomExpired]);
 
   const mode = session.mode;
-  /** Mirrors mode so a search pick can tell, after its check, that the user has left that tab. */
-  const modeRef = useRef(mode);
-  modeRef.current = mode;
   const active = session[mode];
   const friends = mode === "fixed" ? session.fixed.friends : session.meeting.friends;
   const gpsOnlyRoom = mode === "meeting" && session.room.selfId !== null && session.room.locationMode === "gps";
@@ -293,18 +292,6 @@ export default function App() {
   const notice = active.notice;
   const error = active.error;
   const solving = active.solving;
-  useEffect(() => {
-    if (solvePhase !== "computing") {
-      setWaitSeconds(0);
-      return;
-    }
-    const started = performance.now();
-    const id = window.setInterval(() => {
-      setWaitSeconds(Math.floor((performance.now() - started) / 1000));
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [solvePhase]);
-  const waitMessage = solveProgressLabel(solvePhase, waitSeconds, prepareProgress);
   const run = active.run;
   const lastRemoved = mode === "meeting" ? session.meeting.lastRemoved : session.fixed.lastRemoved;
 
@@ -346,7 +333,7 @@ export default function App() {
     const leaving = session[mode].run?.player;
     if (leaving && (leaving.status === "playing" || leaving.status === "paused")) leaving.skipToEnd();
     if (m !== "meeting") setRoomOpen(false);
-    setAnimationErrorState(null);
+    solveRunner.clearAnimationError();
     setCategoryDraft(null);
     dispatch({ type: "setMode", mode: m });
     setCamera((prev) => ({ event: "tab-switched", seq: (prev?.seq ?? 0) + 1 }));
@@ -603,9 +590,8 @@ export default function App() {
     [checkPoints, active.checks, mode, names, session.room.selfId],
   );
   // The server refuses a solve when any point cannot snap or is on another island, so any warning blocks it.
-  // A ref too, so solves started from a callback (category re-solve) see the current answer.
+  // Synced into a ref declared above so solves started from callbacks see the current answer.
   const placementBlocked = Object.keys(warnings).length > 0;
-  const placementBlockedRef = useRef(placementBlocked);
   placementBlockedRef.current = placementBlocked;
   const summaryLine = warningSummary(
     warnings,
@@ -695,210 +681,6 @@ export default function App() {
     if (mode === "meeting") roomApi.setModeIfSelf(id, nextMode);
   };
 
-  /** Starts a request on one tab: new token, that tab's previous run cleared. */
-  const beginRun = (tab: Mode): number => {
-    const token = ++counter.current;
-    latestRun.current[tab] = token;
-    setSlowNote(false);
-    setAnimationErrorState((prev) => (prev && prev.tab === tab ? null : prev));
-    dispatch({ type: "runStarted", tab, token });
-    setCamera((prev) => ({ event: "compute-started", seq: (prev?.seq ?? 0) + 1 }));
-    return token;
-  };
-
-  /** Fetches a run's roads and playback and prepares them for the map. */
-  const loadAnimation = async (
-    api: Api,
-    result: SolveOk,
-    onProgress: (pct: number) => void,
-    isCurrent: () => boolean,
-  ): Promise<{ playback: FriendPlayback[]; prepared: PreparedRun } | null> => {
-    // Both desktop and phone use lighter geometry (LNGLAT_OFFSETS ~1cm precision, sub-pixel
-    // simplification, no redundant background roads layer) so panning and playback stay fast.
-    const scheme = currentColorScheme();
-    if (api.loadPreparedRun) {
-      const loaded = await api.loadPreparedRun(result.run_id, result.region_bbox, onProgress, {
-        lite: true,
-        skipRoads: true,
-        scheme,
-      });
-      return isCurrent() ? loaded : null;
-    }
-    const [roads, pb] = await Promise.all([api.roads(result.run_id), api.playback(result.run_id)]);
-    if (!isCurrent()) return null;
-    const prepared = await prepareRunAsync(roads, pb, result.region_bbox, onProgress, {
-      lite: true,
-      skipRoads: true,
-      scheme,
-    });
-    return isCurrent() ? { playback: pb, prepared } : null;
-  };
-
-  /** Shows a solved run immediately without auto-downloading roads/playback; animation loads on demand. */
-  const startRun = (tab: Mode, token: number, result: SolveOk, endLabel?: string): void => {
-    if (sessionRef.current[tab].token !== token) return;
-    dispatch({ type: "runSucceeded", tab, token, run: resultOnlyRun(result, endLabel) });
-    setPanelView((prev) => ({ ...prev, [tab]: "result" }));
-  };
-
-  const [animationLoadingState, setAnimationLoadingState] = useState<{
-    tab: Mode;
-    run: MapRun;
-    pct: number;
-  } | null>(null);
-  const animationLoadingRef = useRef<{ tab: Mode; run: MapRun } | null>(null);
-  const [animationErrorState, setAnimationErrorState] = useState<{
-    tab: Mode;
-    run: MapRun;
-    message: string;
-  } | null>(null);
-  const [slowNote, setSlowNote] = useState(false);
-
-  /** 播放搜尋動畫 on a result-only run: load the search and play it, the result stays meanwhile. */
-  const onLoadAnimation = async () => {
-    const tab = modeRef.current;
-    const from = sessionRef.current[tab].run;
-    if (from === null || from.animated !== false) return;
-    if (
-      animationLoadingRef.current !== null &&
-      animationLoadingRef.current.tab === tab &&
-      animationLoadingRef.current.run === from
-    ) {
-      return;
-    }
-    const loadingEntry = { tab, run: from, pct: 0 };
-    animationLoadingRef.current = { tab, run: from };
-    setAnimationLoadingState(loadingEntry);
-    setAnimationErrorState((prev) => (prev && prev.tab === tab && prev.run === from ? null : prev));
-    try {
-      const api = await getApi();
-      const loaded = await loadAnimation(
-        api,
-        from.result,
-        (pct) => {
-          setAnimationLoadingState((prev) =>
-            prev && prev.tab === tab && prev.run === from ? { tab, run: from, pct } : prev,
-          );
-        },
-        () => sessionRef.current[tab].run === from,
-      );
-      if (loaded === null) return;
-      const player = new Player(loaded.playback, DEFAULT_ANIMATION_MS);
-      player.play(performance.now());
-      setSlowNote(false);
-      if (isPhone) dispatchSheet({ type: "set", size: "collapsed" });
-      dispatch({
-        type: "runReplaced",
-        tab,
-        from,
-        run: {
-          ...from,
-          prepared: loaded.prepared,
-          player,
-          animated: true,
-          keepResultVisible: true,
-          timeSliced: lowGraphics(),
-        },
-      });
-    } catch (e) {
-      if (!(e instanceof ApiError)) console.error(e);
-      if (sessionRef.current[tab].run === from) {
-        setAnimationErrorState({ tab, run: from, message: runErrorMessage(e) });
-      }
-    } finally {
-      if (animationLoadingRef.current?.tab === tab && animationLoadingRef.current?.run === from) {
-        animationLoadingRef.current = null;
-      }
-      setAnimationLoadingState((prev) => (prev && prev.tab === tab && prev.run === from ? null : prev));
-    }
-  };
-
-  /** Frames came far too slowly: jump to the result and stop drawing the search. */
-  const onSlowFrames = useCallback((kind: SlowFrames) => {
-    // Steadily slow frames say this device cannot draw it; one stall only stops this run.
-    if (kind === "slow") markLowGraphics();
-    const tab = modeRef.current;
-    const from = sessionRef.current[tab].run;
-    if (from === null || from.animated === false) return;
-    setSlowNote(true);
-    dispatch({ type: "runReplaced", tab, from, run: resultOnlyRun(from.result, from.endLabel, true) });
-    // resultOnlyRun is stable.
-  }, [resultOnlyRun]);
-
-  /** Latest run started per tab. A failure is hidden only when a newer run replaced it. */
-  const latestRun = useRef<Record<Mode, number>>({ meeting: 0, fixed: 0 });
-  const superseded = (tab: Mode, token: number) => latestRun.current[tab] !== token;
-
-  const onRunError = (tab: Mode, token: number, e: unknown) => {
-    if (superseded(tab, token)) return;
-    if (!(e instanceof ApiError)) console.error(e);
-    dispatch({ type: "runFailed", tab, token, error: runErrorMessage(e) });
-  };
-
-
-  const onSolve = async (objectiveOverride?: Objective) => {
-    const tab = "meeting" as const;
-    const meeting = sessionRef.current.meeting;
-    if (meeting.friends.filter(friendPlaced).length < 2 || placementBlockedRef.current) return;
-    setShowSolveRetry(false);
-    solveAbortRef.current?.abort();
-    cancelledControllerRef.current = null;
-    solveOwnerRef.current = tab;
-    setSolvePhase("computing");
-    setPrepareProgress(null);
-    const token = beginRun(tab);
-    const controller = new AbortController();
-    solveAbortRef.current = controller;
-    const timeout = window.setTimeout(() => controller.abort(), SOLVE_TIMEOUT_MS);
-    try {
-      const api = await getApi();
-      const objective = effectiveMeetingObjective(
-        meeting.friends.length,
-        objectiveOverride ?? meeting.objective,
-      );
-      const res = await api.solve(
-        {
-          friends: toFriendInputs(meeting.friends),
-          objective,
-          categories: meeting.categories,
-        },
-        { signal: controller.signal },
-      );
-      if (res.status !== "ok") {
-        if (superseded(tab, token)) return;
-        dispatch({ type: "runFailed", tab, token, error: solveFailureMessage(res) });
-        return;
-      }
-      if (sessionRef.current[tab].token !== token) return;
-      startRun(tab, token, res);
-    } catch (e) {
-      if (superseded(tab, token)) return;
-      if (e instanceof DOMException && e.name === "AbortError") {
-        if (cancelledControllerRef.current !== controller) {
-          dispatch({
-            type: "runFailed",
-            tab,
-            token,
-            error: `計算超過 ${SOLVE_TIMEOUT_MS / 1000} 秒，請稍後再試`,
-          });
-          setShowSolveRetry(true);
-        }
-        return;
-      }
-      onRunError(tab, token, e);
-    } finally {
-      window.clearTimeout(timeout);
-      if (solveAbortRef.current === controller) {
-        solveAbortRef.current = null;
-        solveOwnerRef.current = null;
-        setSolvePhase("idle");
-        setPrepareProgress(null);
-      }
-      if (cancelledControllerRef.current === controller) cancelledControllerRef.current = null;
-      dispatch({ type: "runSettled", tab, token });
-    }
-  };
-
   const onObjective = (o: Objective) => {
     const meetingRun = session.meeting.run;
     dispatch({
@@ -915,78 +697,9 @@ export default function App() {
           }
         : {}),
     });
-    if (panelView.meeting !== "edit" && session.meeting.friends.length >= 2 && meetingRun) void onSolve(o);
-  };
-
-  const onFixedSolve = async () => {
-    const tab = "fixed" as const;
-    const req = toFixedSolveRequest(session.fixed.friends, session.fixed.destination);
-    if (req === null || placementBlockedRef.current) return;
-    setShowSolveRetry(false);
-    solveAbortRef.current?.abort();
-    cancelledControllerRef.current = null;
-    solveOwnerRef.current = tab;
-    setSolvePhase("computing");
-    setPrepareProgress(null);
-    const token = beginRun(tab);
-    const controller = new AbortController();
-    solveAbortRef.current = controller;
-    const timeout = window.setTimeout(() => controller.abort(), SOLVE_TIMEOUT_MS);
-    try {
-      const api = await getApi();
-      const res = await api.solve(req, { signal: controller.signal });
-      if (res.status !== "ok") {
-        if (superseded(tab, token)) return;
-        dispatch({ type: "runFailed", tab, token, error: solveFailureMessage(res) });
-        return;
-      }
-      if (sessionRef.current[tab].token !== token) return;
-      startRun(tab, token, res, destinationName(session.fixed.destination));
-    } catch (e) {
-      if (superseded(tab, token)) return;
-      if (e instanceof DOMException && e.name === "AbortError") {
-        if (cancelledControllerRef.current !== controller) {
-          dispatch({
-            type: "runFailed",
-            tab,
-            token,
-            error: `計算超過 ${SOLVE_TIMEOUT_MS / 1000} 秒，請稍後再試`,
-          });
-          setShowSolveRetry(true);
-        }
-        return;
-      }
-      onRunError(tab, token, e);
-    } finally {
-      window.clearTimeout(timeout);
-      if (solveAbortRef.current === controller) {
-        solveAbortRef.current = null;
-        solveOwnerRef.current = null;
-        setSolvePhase("idle");
-        setPrepareProgress(null);
-      }
-      if (cancelledControllerRef.current === controller) cancelledControllerRef.current = null;
-      dispatch({ type: "runSettled", tab, token });
+    if (panelView.meeting !== "edit" && session.meeting.friends.length >= 2 && meetingRun) {
+      void solveRunner.solveMeeting(o);
     }
-  };
-
-  const onCancelSolve = useCallback(() => {
-    const controller = solveAbortRef.current;
-    cancelledControllerRef.current = controller;
-    const tab = solveOwnerRef.current ?? modeRef.current;
-    controller?.abort();
-    solveAbortRef.current = null;
-    solveOwnerRef.current = null;
-    setSolvePhase("idle");
-    setPrepareProgress(null);
-    const token = sessionRef.current[tab].token;
-    if (token !== 0) dispatch({ type: "runSettled", tab, token });
-  }, []);
-
-  const onRetrySolve = () => {
-    setShowSolveRetry(false);
-    if (modeRef.current === "fixed") void onFixedSolve();
-    else void onSolve();
   };
 
   // Room seats that have not been placed yet are left out of the solve, so they do not count.
@@ -1113,9 +826,10 @@ export default function App() {
   useEffect(() => {
     const runId = run?.result.run_id ?? null;
     if (!run || !finished || runId === null || scrolledForRun.current === runId) return;
+    if (currentPanelView !== "result" || resultRef.current === null) return;
     scrolledForRun.current = runId;
-    resultRef.current?.scrollIntoView({ block: "start", behavior: scrollBehavior() });
-  }, [run, finished]);
+    resultRef.current.scrollIntoView({ block: "start", behavior: scrollBehavior() });
+  }, [run, finished, currentPanelView]);
 
   // Dismiss the undo toast for the tab that is showing it.
   useEffect(() => {
@@ -1128,8 +842,8 @@ export default function App() {
   const canRecalculate = !placementBlocked && (isFixed ? toFixedSolveRequest(friends, destination) !== null : !tooFew);
 
   const onRecalculate = () => {
-    if (isFixed) return onFixedSolve();
-    return onSolve();
+    if (isFixed) return solveRunner.solveFixed();
+    return solveRunner.solveMeeting();
   };
 
   const pendingLabel = mode === "meeting" || destination !== null ? "在這裡加人" : "放目的地";
@@ -1153,180 +867,176 @@ export default function App() {
   const effectiveView: PanelView =
     run !== null && shownResult !== null && panelView[mode] === "result" ? "result" : "edit";
 
-  const animationLoading =
-    run !== null &&
-    animationLoadingState !== null &&
-    animationLoadingState.tab === mode &&
-    animationLoadingState.run === run
-      ? animationLoadingState.pct
-      : null;
-
-  const animationError =
-    run !== null &&
-    animationErrorState !== null &&
-    animationErrorState.tab === mode &&
-    animationErrorState.run === run
-      ? animationErrorState.message
-      : null;
-
   const model: ChromeModel = {
-    mode,
-    onMode,
-    view: effectiveView,
-    onEditConditions: () => {
-      if (mode === "meeting" && categoryDraft !== null) {
-        dispatch({ type: "setCategories", categories: categoryDraft });
-        setCategoryDraft(null);
-      }
-      setPanelView((prev) => ({ ...prev, [mode]: "edit" }));
-    },
-    onShowResult: () => {
-      if (run !== null && shownResult !== null) {
-        setPanelView((prev) => ({ ...prev, [mode]: "result" }));
-        if (isPhone && sheetSize === "collapsed") dispatchSheet({ type: "resultShown" });
-      }
-    },
-    graphText: graphStatusText(graph),
-    searchNote,
-    offIsland,
-    onOffIsland,
-    onSearchPick,
-    getViewbox: () => viewboxRef.current?.() ?? null,
-    points: {
-      hasDestination: destination !== null,
-      friendCount: friends.length,
-      inRoom: session.room.selfId !== null,
-    },
-    stale: active.stale,
-    solving,
-    canRecalculate,
-    onRecalculate,
-    run,
-    shownResult,
-    finished,
-    isFixed,
-    objective: effectiveObjective,
-    onObjective,
-    compareText,
-    resultRef,
-    friends,
-    onRename,
-    onRemove,
-    onChangeMode,
-    warnings,
-    notice,
-    undo:
-      lastRemoved !== null
-        ? { name: lastRemoved.friend.name || "這位", onUndo: () => dispatch({ type: "undoRemove", tab: mode }) }
-        : null,
-    summaryLine,
-    placementBlocked: placementBlocked && (isFixed ? toFixedSolveRequest(friends, destination) !== null : !tooFew),
-    error,
-    destination,
-    onResetDestination,
-    stepMode,
-    onStepMode: setStepMode,
-    canSolve: !tooFew && !placementBlocked,
-    onSolve: () => void onSolve(),
-    categories: session.meeting.categories,
-    categoryDraft,
-    onDraftCategories: (next) => {
-      setCategoryDraft(next === null ? null : [...next]);
-    },
-    onToggleCategory: (id) => {
-      setCategoryDraft(null);
-      dispatch({ type: "toggleCategory", id });
-      setShopPick(null);
-    },
-    onApplyCategories: (categories) => {
-      setCategoryDraft(null);
-      dispatch({ type: "setCategories", categories: [...categories] });
-      setShopPick(null);
-      if (isPhone && categories.length > 0) {
-        expandAfterApplyRef.current = true;
-        dispatchSheet({ type: "set", size: "expanded" });
-      }
-      queueMicrotask(() => {
-        if (
-          sessionRef.current.meeting.friends.filter(friendPlaced).length >= 2 &&
-          !placementBlockedRef.current
-        ) {
-          void onSolve();
+    view: {
+      mode,
+      onMode,
+      panel: effectiveView,
+      onEditConditions: () => {
+        if (mode === "meeting" && categoryDraft !== null) {
+          dispatch({ type: "setCategories", categories: categoryDraft });
+          setCategoryDraft(null);
         }
-      });
+        setPanelView((prev) => ({ ...prev, [mode]: "edit" }));
+      },
+      onShowResult: () => {
+        if (run !== null && shownResult !== null) {
+          setPanelView((prev) => ({ ...prev, [mode]: "result" }));
+          if (isPhone && sheetSize === "collapsed") dispatchSheet({ type: "resultShown" });
+        }
+      },
+      sheetSize,
+      onSheet: dispatchSheet,
+      graphText: graphStatusText(graph),
+      hasUnreadUpdate: unreadUpdate,
+      onOpenChangelog: openChangelog,
+      onDismissUpdate: dismissUpdate,
+      onOpenOnboarding: openOnboarding,
+      onLoadDemo,
     },
-    selectedShopId,
-    onSelectShop: (placeId) => {
-      if (run !== null) setShopPick({ runId: run.result.run_id, placeId });
+    search: {
+      note: searchNote,
+      offIsland,
+      onOffIsland,
+      onPick: onSearchPick,
+      getViewbox: () => viewboxRef.current?.() ?? null,
+      points: {
+        hasDestination: destination !== null,
+        friendCount: friends.length,
+        inRoom: session.room.selfId !== null,
+      },
+      onUseMyLocation: () => {
+        if (typeof navigator === "undefined" || !navigator.geolocation) {
+          showPlacementMessage("這台裝置不支援定位，請改用搜尋或直接點地圖");
+          return;
+        }
+        showPlacementMessage("正在取得你的位置…");
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            const target = defaultTarget(modeRef.current, {
+              hasDestination: sessionRef.current.fixed.destination !== null,
+              friendCount:
+                modeRef.current === "meeting"
+                  ? sessionRef.current.meeting.friends.length
+                  : sessionRef.current.fixed.friends.length,
+            });
+            void onSearchPick(pos.coords.longitude, pos.coords.latitude, "我的位置", target, true);
+          },
+          (err) => {
+            if (err.code === err.PERMISSION_DENIED) {
+              showPlacementMessage("無法取得位置，請允許瀏覽器定位權限，或改用搜尋／點地圖");
+            } else if (err.code === err.TIMEOUT) {
+              showPlacementMessage("定位逾時，請再試一次或改用搜尋／點地圖");
+            } else {
+              showPlacementMessage("目前無法定位，請改用搜尋或直接點地圖");
+            }
+          },
+          { enableHighAccuracy: false, timeout: 10_000 },
+        );
+      },
     },
-    canFixed: toFixedSolveRequest(friends, destination) !== null && !placementBlocked,
-    onFixedSolve: () => void onFixedSolve(),
-    showOneMoreHint: mode === "meeting" && friends.length === 1,
-    meetingFriendCount: session.meeting.friends.filter(friendPlaced).length,
-    onCopyMeetingFriends: () => {
-      dispatch({ type: "copyMeetingFriendsToFixed" });
+    friends: {
+      list: friends,
+      onRename,
+      onRemove,
+      onChangeMode,
+      warnings,
+      notice,
+      undo:
+        lastRemoved !== null
+          ? { name: lastRemoved.friend.name || "這位", onUndo: () => dispatch({ type: "undoRemove", tab: mode }) }
+          : null,
+      summaryLine,
+      placementBlocked: placementBlocked && (isFixed ? toFixedSolveRequest(friends, destination) !== null : !tooFew),
+      destination,
+      onResetDestination,
+      showOneMoreHint: mode === "meeting" && friends.length === 1,
+      meetingFriendCount: session.meeting.friends.filter(friendPlaced).length,
+      onCopyMeetingFriends: () => {
+        dispatch({ type: "copyMeetingFriendsToFixed" });
+      },
+      highlightedId: highlightedFriendId,
+      onHighlight: setHighlightedFriendId,
+      onOpenMenu: (id, pos) => setFriendMenu({ friendId: id, x: pos.x, y: pos.y }),
     },
-    onSkipToEnd: () => resultRef.current?.scrollIntoView({ block: "start", behavior: scrollBehavior() }),
-    drawingRoutes,
-    roomMembers: session.meeting.friends.length,
-    animated: run?.animated !== false,
-    animationLoading,
-    animationError,
-    onLoadAnimation: () => void onLoadAnimation(),
-    slowNote,
-    waitMessage,
-    solvePhase,
-    solveWaitSeconds: waitSeconds,
-    prepareProgress,
-    onCancelSolve: solving ? onCancelSolve : null,
-    onRetrySolve: showSolveRetry ? onRetrySolve : null,
-    showSolveRetry,
-    summary,
-    sheetSize,
-    onSheet: dispatchSheet,
-    room: roomApi.panel,
-    roomOpen,
-    onRoomOpenChange: setRoomOpen,
-    highlightedFriendId,
-    onHighlightFriend: setHighlightedFriendId,
-    onOpenFriendMenu: (id, pos) => setFriendMenu({ friendId: id, x: pos.x, y: pos.y }),
-    hasUnreadUpdate: unreadUpdate,
-    onOpenChangelog: openChangelog,
-    onOpenOnboarding: openOnboarding,
-    onDismissUpdate: dismissUpdate,
-    onLoadDemo,
-    onOpenRoomPanel: () => {
-      roomApi.requestOpenRoom();
-      setRoomOpen(true);
-    },
-    onUseMyLocation: () => {
-      if (typeof navigator === "undefined" || !navigator.geolocation) {
-        showPlacementMessage("這台裝置不支援定位，請改用搜尋或直接點地圖");
-        return;
-      }
-      showPlacementMessage("正在取得你的位置…");
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          const target = defaultTarget(modeRef.current, {
-            hasDestination: sessionRef.current.fixed.destination !== null,
-            friendCount:
-              modeRef.current === "meeting"
-                ? sessionRef.current.meeting.friends.length
-                : sessionRef.current.fixed.friends.length,
-          });
-          void onSearchPick(pos.coords.longitude, pos.coords.latitude, "我的位置", target, true);
-        },
-        (err) => {
-          if (err.code === err.PERMISSION_DENIED) {
-            showPlacementMessage("無法取得位置，請允許瀏覽器定位權限，或改用搜尋／點地圖");
-          } else if (err.code === err.TIMEOUT) {
-            showPlacementMessage("定位逾時，請再試一次或改用搜尋／點地圖");
-          } else {
-            showPlacementMessage("目前無法定位，請改用搜尋或直接點地圖");
+    solve: {
+      isFixed,
+      solving,
+      canSolve: !tooFew && !placementBlocked,
+      onSolve: () => void solveRunner.solveMeeting(),
+      canFixed: toFixedSolveRequest(friends, destination) !== null && !placementBlocked,
+      onFixedSolve: () => void solveRunner.solveFixed(),
+      canRecalculate,
+      onRecalculate,
+      objective: effectiveObjective,
+      onObjective,
+      categories: session.meeting.categories,
+      categoryDraft,
+      onDraftCategories: (next) => {
+        setCategoryDraft(next === null ? null : [...next]);
+      },
+      onToggleCategory: (id) => {
+        setCategoryDraft(null);
+        dispatch({ type: "toggleCategory", id });
+        setShopPick(null);
+      },
+      onApplyCategories: (categories) => {
+        setCategoryDraft(null);
+        dispatch({ type: "setCategories", categories: [...categories] });
+        setShopPick(null);
+        if (isPhone && categories.length > 0) {
+          expandAfterApplyRef.current = true;
+          dispatchSheet({ type: "set", size: "expanded" });
+        }
+        queueMicrotask(() => {
+          if (
+            sessionRef.current.meeting.friends.filter(friendPlaced).length >= 2 &&
+            !placementBlockedRef.current
+          ) {
+            void solveRunner.solveMeeting();
           }
-        },
-        { enableHighAccuracy: false, timeout: 10_000 },
-      );
+        });
+      },
+      error,
+      waitMessage: solveRunner.waitMessage,
+      phase: solveRunner.solvePhase,
+      waitSeconds: solveRunner.solveWaitSeconds,
+      prepareProgress: solveRunner.prepareProgress,
+      onCancel: solving ? solveRunner.cancelSolve : null,
+      onRetry: solveRunner.showSolveRetry ? solveRunner.retrySolve : null,
+      showRetry: solveRunner.showSolveRetry,
+    },
+    result: {
+      run,
+      shown: shownResult,
+      stale: active.stale,
+      finished,
+      compareText,
+      summary,
+      ref: resultRef,
+      selectedShopId,
+      onSelectShop: (placeId) => {
+        if (run !== null) setShopPick({ runId: run.result.run_id, placeId });
+      },
+      stepMode,
+      onStepMode: setStepMode,
+      onSkipToEnd: () => resultRef.current?.scrollIntoView({ block: "start", behavior: scrollBehavior() }),
+      drawingRoutes,
+      animated: run?.animated !== false,
+      animationLoading: solveRunner.animationLoading,
+      animationError: solveRunner.animationError,
+      onLoadAnimation: () => void solveRunner.loadAnimation(),
+      slowNote: solveRunner.slowNote,
+    },
+    room: {
+      panel: roomApi.panel,
+      members: session.meeting.friends.length,
+      open: roomOpen,
+      onOpenChange: setRoomOpen,
+      onOpenPanel: () => {
+        roomApi.requestOpenRoom();
+        setRoomOpen(true);
+      },
     },
   };
 
@@ -1359,7 +1069,7 @@ export default function App() {
         labelResult={shownResult ?? undefined}
         camera={camera}
         searching={solving}
-        onSlowFrames={onSlowFrames}
+        onSlowFrames={solveRunner.onSlowFrames}
         onDrawingRoutes={setDrawingRoutes}
         viewboxRef={viewboxRef}
         markerWarnings={warnings}

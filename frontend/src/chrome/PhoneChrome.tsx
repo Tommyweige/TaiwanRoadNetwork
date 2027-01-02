@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
+import { useLayoutEffect, useRef, useState, useEffect, type PointerEvent } from "react";
 import { ChevronDown, ChevronUp, Ellipsis, Users } from "lucide-react";
 import RoomPanel from "../components/RoomPanel";
 import { useDialogFocus } from "../components/useDialogFocus";
@@ -19,6 +19,7 @@ import {
   SearchBlock,
   StatusRail,
 } from "./sections";
+import { canShowPlayback, isInRoom, useRoomDialogDismiss } from "./sharedShell";
 import "./chrome.css";
 
 /** Releases that moved less than this many px count as a tap. */
@@ -141,11 +142,17 @@ export default function PhoneChrome({
   const prevHeightRef = useRef<number | null>(null);
   const roomToggleRef = useRef<HTMLButtonElement>(null);
   const roomDialogRef = useRef<HTMLDivElement>(null);
-  const showRoomButton = model.mode === "meeting";
-  const inRoom = model.room.selfId !== null && model.room.code !== null;
-  const showRoomSheet = showRoomButton && model.roomOpen;
+  const { view, solve, result, friends, room } = model;
+  const showRoomButton = view.mode === "meeting";
+  const inRoom = isInRoom(room);
+  const showRoomSheet = showRoomButton && room.open;
   useDialogFocus(showRoomSheet, roomDialogRef);
-  const compactResultHalf = model.view === "result" && model.sheetSize === "half";
+  useRoomDialogDismiss({
+    open: showRoomSheet,
+    onClose: () => room.onOpenChange(false),
+    toggleRef: roomToggleRef,
+  });
+  const compactResultHalf = view.panel === "result" && view.sheetSize === "half";
 
   // FLIP slide via GPU-composited transform instead of transitioning CSS height (avoids ~60 layouts per toggle).
   useLayoutEffect(() => {
@@ -162,19 +169,12 @@ export default function PhoneChrome({
       duration: ms,
       easing: "cubic-bezier(0.32, 0.72, 0, 1)",
     });
-  }, [model.sheetSize]);
+  }, [view.sheetSize]);
 
-  useEffect(() => {
-    if (!showRoomSheet) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      model.onRoomOpenChange(false);
-      roomToggleRef.current?.focus();
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [showRoomSheet, model]);
+  const closeRoomSheet = () => {
+    room.onOpenChange(false);
+    roomToggleRef.current?.focus();
+  };
 
   return (
     <>
@@ -183,25 +183,25 @@ export default function PhoneChrome({
         <MapMenu onHost={onControlsHost} />
         <StatusRail model={model} className="status-toast" />
       </div>
-      {model.sheetSize === "expanded" && (
+      {view.sheetSize === "expanded" && (
         <div
           className="phone-sheet-backdrop"
           aria-hidden="true"
-          onClick={() => model.onSheet({ type: "set", size: "half" })}
+          onClick={() => view.onSheet({ type: "set", size: "half" })}
         />
       )}
       <section
         ref={cardRef}
         className={compactResultHalf ? "chrome-card chrome-glass chrome-glass--readable is-result-half" : "chrome-card chrome-glass chrome-glass--readable"}
-        data-size={model.sheetSize}
+        data-size={view.sheetSize}
         aria-label="控制面板"
       >
-        <Grabber size={model.sheetSize} onSheet={model.onSheet} />
+        <Grabber size={view.sheetSize} onSheet={view.onSheet} />
         <div className="sheet-header">
           {compactResultHalf ? (
             <div className="sheet-result-half-head">
               <span className="sheet-result-half-head__text">{conditionSummaryText(model)}</span>
-              <button type="button" className="result-summary-bar__edit" onClick={model.onEditConditions}>
+              <button type="button" className="result-summary-bar__edit" onClick={view.onEditConditions}>
                 編輯
               </button>
             </div>
@@ -213,31 +213,31 @@ export default function PhoneChrome({
               ref={roomToggleRef}
               type="button"
               className={inRoom ? "sheet-room-trigger is-in-room" : "sheet-room-trigger"}
-              aria-expanded={model.roomOpen}
-              onClick={() => model.onRoomOpenChange(!model.roomOpen)}
+              aria-expanded={room.open}
+              onClick={() => room.onOpenChange(!room.open)}
             >
               <Users size={15} aria-hidden />
-              <span>{inRoom ? `${model.room.code} · ${model.roomMembers}人` : "房間"}</span>
+              <span>{inRoom ? `${room.panel.code} · ${room.members}人` : "房間"}</span>
             </button>
           )}
           <button
             type="button"
             className="sheet-collapse-btn"
-            aria-label={model.sheetSize === "expanded" ? "收合控制面板" : "展開控制面板"}
-            aria-expanded={model.sheetSize === "expanded"}
+            aria-label={view.sheetSize === "expanded" ? "收合控制面板" : "展開控制面板"}
+            aria-expanded={view.sheetSize === "expanded"}
             onClick={() =>
-              model.onSheet(
-                model.sheetSize === "expanded"
-                  ? { type: "set", size: model.view === "result" ? "half" : "collapsed" }
+              view.onSheet(
+                view.sheetSize === "expanded"
+                  ? { type: "set", size: view.panel === "result" ? "half" : "collapsed" }
                   : { type: "set", size: "expanded" },
               )
             }
           >
-            {model.sheetSize === "expanded" ? <ChevronDown size={18} aria-hidden /> : <ChevronUp size={18} aria-hidden />}
+            {view.sheetSize === "expanded" ? <ChevronDown size={18} aria-hidden /> : <ChevronUp size={18} aria-hidden />}
           </button>
         </div>
         <div className="chrome-scroll">
-          {model.view === "edit" && model.friends.length === 0 && !model.isFixed && (
+          {view.panel === "edit" && friends.list.length === 0 && !solve.isFixed && (
             <div className="phone-brand-row">
               <BrandMark size={18} />
               <span className="phone-brand-row__name">約哪見</span>
@@ -246,18 +246,18 @@ export default function PhoneChrome({
           )}
           <PhoneTopNotices model={model} />
           <div className="sheet-body">
-            {model.view === "result" ? <ResultView model={model} phone /> : <EditView model={model} phone />}
+            {view.panel === "result" ? <ResultView model={model} phone /> : <EditView model={model} phone />}
             {compactResultHalf && (
               <button
                 type="button"
                 className="phone-expand-cue"
-                onClick={() => model.onSheet({ type: "set", size: "expanded" })}
+                onClick={() => view.onSheet({ type: "set", size: "expanded" })}
               >
                 <ChevronUp size={15} aria-hidden />
                 <span>
-                  {model.shownResult && (model.shownResult.shops?.length ?? 0) > 0
-                    ? `查看全部 ${model.shownResult.shops?.length} 間推薦店家`
-                    : model.isFixed
+                  {result.shown && (result.shown.shops?.length ?? 0) > 0
+                    ? `查看全部 ${result.shown.shops?.length} 間推薦店家`
+                    : solve.isFixed
                       ? "查看大家的車程比較"
                       : "展開車程比較"}
                 </span>
@@ -266,7 +266,7 @@ export default function PhoneChrome({
             <Footnote model={model} />
           </div>
         </div>
-        {model.view === "result" && model.run && model.shownResult && model.animated && (
+        {canShowPlayback(model) && (
           <div className="phone-playback-dock">
             <PlaybackBlock model={model} />
           </div>
@@ -275,23 +275,9 @@ export default function PhoneChrome({
       </section>
       {showRoomSheet && (
         <>
-          <div
-            className="room-sheet-backdrop"
-            aria-hidden="true"
-            onClick={() => {
-              model.onRoomOpenChange(false);
-              roomToggleRef.current?.focus();
-            }}
-          />
+          <div className="room-sheet-backdrop" aria-hidden="true" onClick={closeRoomSheet} />
           <div ref={roomDialogRef} className="room-sheet-dialog" role="dialog" aria-modal="true" aria-label="房間" tabIndex={-1}>
-            <RoomPanel
-              room={model.room}
-              embedded
-              onClose={() => {
-                model.onRoomOpenChange(false);
-                roomToggleRef.current?.focus();
-              }}
-            />
+            <RoomPanel room={room.panel} embedded onClose={closeRoomSheet} />
           </div>
         </>
       )}
