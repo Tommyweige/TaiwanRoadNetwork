@@ -128,6 +128,7 @@ def _solve_slot(request: Request):
 
 _solve_ip_dep = _rate_limit("solve_limiter", "操作太頻繁，請稍候幾秒再試")
 SolveIp = Annotated[str, Depends(_solve_ip_dep)]
+SolveRateLimit = Depends(_solve_ip_dep)
 GeocodeRateLimit = Depends(_rate_limit("geocode_limiter", "搜尋太頻繁，請稍候再試"))
 SuggestRateLimit = Depends(_rate_limit("suggest_limiter", "搜尋太頻繁，請稍候再試"))
 DijkstraRateLimit = Depends(_rate_limit("dijkstra_limiter", "操作太頻繁，請稍候幾秒再試"))
@@ -559,7 +560,11 @@ def places_suggest(
     )
 
 
-@app.post("/api/meeting/solve", response_model=SolveResponse, dependencies=[SolveSlot])
+@app.post(
+    "/api/meeting/solve",
+    response_model=SolveResponse,
+    dependencies=[SolveRateLimit, SolveSlot],
+)
 def meeting_solve(body: SolveRequest, service: Service, ip: SolveIp):
     friends = [f.model_dump() for f in body.friends]
     if body.destination is not None:

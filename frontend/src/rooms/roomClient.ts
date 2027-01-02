@@ -346,7 +346,6 @@ export class RoomClient<R> {
   readonly leave = (): void => {
     const conn = this.conn;
     const wasReconnecting = this.retryIndex !== null;
-    const wasInRoom = this.selfId !== null;
     this.stopRetrying();
     this.stopLiveness();
     const left = this.tabStorage.load();
@@ -357,16 +356,7 @@ export class RoomClient<R> {
     this.tabStorage.clear();
     this.url.pushHome();
     if (conn === null || wasReconnecting) {
-      this.generation += 1;
-      conn?.close();
-      this.conn = null;
-      this.code = null;
-      this.selfId = null;
-      this.hostId = null;
-      this.connecting = false;
-      this.dispatch({ type: "roomLeft" });
-      this.emitChange();
-      if (wasInRoom) this.onOpenChange?.(false);
+      this.resetToIdle({ bumpGeneration: true, closeConn: conn });
       return;
     }
     conn.leave();
@@ -544,42 +534,54 @@ export class RoomClient<R> {
     return hello;
   }
 
-  private handleSeatTakenOver(): void {
+  private resetToIdle(
+    options: {
+      error?: string;
+      pushHome?: boolean;
+      closeConn?: RoomConnection | null;
+      bumpGeneration?: boolean;
+      stopRetrying?: boolean;
+      clearTab?: boolean;
+      extraClosePanel?: boolean;
+    } = {},
+  ): void {
     const wasInRoom = this.selfId !== null;
-    this.stopRetrying();
+    if (options.stopRetrying) this.stopRetrying();
     this.stopLiveness();
-    this.generation += 1;
-    this.conn?.close();
+    if (options.bumpGeneration) this.generation += 1;
+    options.closeConn?.close();
+    if (options.clearTab) this.tabStorage.clear();
     this.conn = null;
     this.code = null;
     this.selfId = null;
     this.hostId = null;
-    this.tabStorage.clear();
     this.connecting = false;
-    this.error = "你已在另一個分頁開啟這個房間";
+    if (options.error !== undefined) this.error = options.error;
     this.dispatch({ type: "roomLeft" });
+    if (options.pushHome) this.url.pushHome();
     this.emitChange();
-    if (wasInRoom) this.onOpenChange?.(false);
+    if (wasInRoom || options.extraClosePanel) this.onOpenChange?.(false);
+  }
+
+  private handleSeatTakenOver(): void {
+    this.resetToIdle({
+      stopRetrying: true,
+      bumpGeneration: true,
+      closeConn: this.conn,
+      clearTab: true,
+      error: "你已在另一個分頁開啟這個房間",
+    });
   }
 
   /** Out of retries, or the room said no: back to playing alone. */
   private giveUp(message: string): void {
-    const wasInRoom = this.selfId !== null;
     const wasExpired = this.error !== null && isMissingRoomError(this.error);
-    this.stopRetrying();
-    this.stopLiveness();
-    this.conn = null;
-    this.code = null;
-    this.selfId = null;
-    this.hostId = null;
-    this.dispatch({ type: "roomLeft" });
-    this.error = message;
-    this.connecting = false;
-    this.url.pushHome();
-    this.emitChange();
-    if (wasInRoom || (!wasExpired && isMissingRoomError(message))) {
-      this.onOpenChange?.(false);
-    }
+    this.resetToIdle({
+      stopRetrying: true,
+      error: message,
+      pushHome: true,
+      extraClosePanel: !wasExpired && isMissingRoomError(message),
+    });
   }
 
   private begin(hello: (conn: RoomConnection) => void, resuming = false): void {
@@ -712,17 +714,7 @@ export class RoomClient<R> {
       onLeft: () => {
         if (current !== this.generation) return;
         leftOnPurpose = true;
-        const wasInRoom = this.selfId !== null;
-        this.stopLiveness();
-        this.code = null;
-        this.selfId = null;
-        this.hostId = null;
-        this.connecting = false;
-        this.dispatch({ type: "roomLeft" });
-        this.url.pushHome();
-        conn.close();
-        this.emitChange();
-        if (wasInRoom) this.onOpenChange?.(false);
+        this.resetToIdle({ closeConn: conn, pushHome: true });
       },
       onClose: () => {
         if (current !== this.generation) return;

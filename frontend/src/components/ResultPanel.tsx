@@ -9,12 +9,11 @@ import {
   allDriveTimesSummary,
   cleanNotes,
   driveTimeText,
+  effectiveDurationS,
   formatDurationSeconds,
   hasAllRealDurations,
-  hasFiniteDuration,
   hasRealDuration,
   hasScooterFriend,
-  modeSpeedKmh,
   rankFriends,
   travelImbalanceHint,
 } from "./resultView";
@@ -87,13 +86,13 @@ export default function ResultPanel({
     ranked.length > 0 ? ranked.reduce((sum, f) => sum + metricOf(f), 0) / ranked.length : 0;
   const avgPct = ranked.length >= 2 ? Math.min(96, Math.max(4, (avgMetric / barScale) * 100)) : null;
   const hasDur = hasRealDuration(result);
-  const effectiveDurS = (f: (typeof result.friends)[number]) =>
-    hasFiniteDuration(f.duration_s)
-      ? f.duration_s
-      : (f.distance_m / 1000 / modeSpeedKmh(f.mode === "scooter" ? "scooter" : "car")) * 3600;
   const avgDurS =
     result.friends.length > 0
-      ? result.friends.reduce((sum, f) => sum + effectiveDurS(f), 0) / result.friends.length
+      ? result.friends.reduce(
+          (sum, f) =>
+            sum + effectiveDurationS(f.duration_s, f.distance_m, f.mode === "scooter" ? "scooter" : "car"),
+          0,
+        ) / result.friends.length
       : null;
   const avgMin =
     ranked.length >= 2 && avgDurS !== null ? Math.max(1, Math.round(avgDurS / 60)) : null;

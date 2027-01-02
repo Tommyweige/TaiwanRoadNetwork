@@ -4,7 +4,7 @@ import { schemeRouteColor, useColorScheme } from "../theme";
 import type { FairShop, Objective } from "../types/api";
 import { copyToClipboard } from "./clipboard";
 import { formatKm, formatLocation } from "./format";
-import { hasFiniteDuration, travelTimeText } from "./resultView";
+import { hasFiniteDuration, sortLegsByTravelTime, travelTimeText } from "./resultView";
 import { SHOP_LIST_TITLE, sortShopsForObjective, topShopBadge } from "./shopRanking";
 import { selectedShop, shopShareText } from "./shops";
 import { useGooglePlaceId } from "./useGooglePlaceId";
@@ -128,15 +128,7 @@ export default function ShopList({
           const on = shop.place_id === selected.place_id;
           const pressing = pressingId === shop.place_id;
           const where = formatLocation(shop.county, shop.district);
-          const legsHaveDur =
-            shop.friends.length > 0 && shop.friends.every((leg) => hasFiniteDuration(leg.duration_s));
-          const sortedLegs = [...shop.friends].sort((a, b) => {
-            if (legsHaveDur) {
-              const diff = (a.duration_s as number) - (b.duration_s as number);
-              if (diff !== 0) return diff;
-            }
-            return a.distance_m - b.distance_m;
-          });
+          const sortedLegs = sortLegsByTravelTime(shop.friends);
           const compactLegs = !on && !pressing && sortedLegs.length > COMPACT_LEG_THRESHOLD;
           const isTop = shop.place_id === ordered[0]?.place_id;
           const avgDist =
