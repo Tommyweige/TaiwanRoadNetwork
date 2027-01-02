@@ -254,7 +254,8 @@ def _number_edges(edges: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
         ["from_node", "to_node", "length_m", "first_way"], kind="stable"
     ).reset_index(drop=True)
     out.insert(0, "edge_id", np.arange(len(out), dtype=np.int64))
-    return out[EDGE_COLUMNS]
+    cols = [c for c in EDGE_COLUMNS if c in out.columns]
+    return out[cols]
 
 
 def _assemble(chains, segs, coords, starts, stops, seg_len):
