@@ -22,6 +22,7 @@ from app.algorithms.traffic import (
     HIGHWAY_CONGESTION_WEIGHT,
     SIGNAL_DELAY_CAR_S,
     SIGNAL_DELAY_SCOOTER_S,
+    compute_hotspot_boost,
 )
 from app.algorithms.weights import route_speeds_array
 
@@ -135,6 +136,10 @@ class RoadGraph:
         self.edge_geoms = edges.geometry.to_numpy()
         self.edge_from_pos = self._node_pos(self.edge_from)
         self.edge_to_pos = self._node_pos(self.edge_to)
+        # Smooth radial rush-hour hotspot boost per edge midpoint (0.0 .. 0.85).
+        mid_lon = 0.5 * (self.lon[self.edge_from_pos] + self.lon[self.edge_to_pos])
+        mid_lat = 0.5 * (self.lat[self.edge_from_pos] + self.lat[self.edge_to_pos])
+        self.edge_hotspot_boost = compute_hotspot_boost(mid_lon, mid_lat)
         # Intersections touching at least one surface (non-expressway) road are valid meeting spots.
         surface_edge = np.fromiter(
             (h not in EXPRESSWAY_HIGHWAYS for h in hw_lower),

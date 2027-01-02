@@ -17,7 +17,7 @@ import {
   roomInviteCopyText,
 } from "../rooms/roomLink";
 import ResultPanel, { MeetingDetails, ResultNotes } from "../components/ResultPanel";
-import TrafficCurve from "../components/TrafficCurve";
+import HolidayBanner from "../components/HolidayBanner";
 import { hasRealDuration, hasScooterFriend } from "../components/resultView";
 import ShopList from "../components/ShopList";
 import SolveControls, { OBJECTIVE_LABEL, ShopCategories } from "../components/SolveControls";
@@ -734,14 +734,7 @@ export function EditView({ model, phone = false }: { model: ChromeModel; phone?:
             )}
           </section>
           {!phone && model.summaryLine && <PlacementWarning model={model} text={model.summaryLine} />}
-          {model.routing !== "distance" && model.onDepartureHour && model.onDayTypeOverride && (
-            <TrafficCurve
-              departureHour={model.departureHour ?? 12}
-              onDepartureHour={model.onDepartureHour}
-              dayTypeOverride={model.dayTypeOverride ?? "auto"}
-              onDayTypeOverride={model.onDayTypeOverride}
-            />
-          )}
+          {model.routing !== "distance" && <HolidayBanner />}
           {!phone && (
             <div className="controls">
               {model.onRouting && (
@@ -840,14 +833,7 @@ export function EditView({ model, phone = false }: { model: ChromeModel; phone?:
             canShowResult={canShowResult}
             onShowResult={model.onShowResult}
           />
-          {model.routing !== "distance" && model.onDepartureHour && model.onDayTypeOverride && (
-            <TrafficCurve
-              departureHour={model.departureHour ?? 12}
-              onDepartureHour={model.onDepartureHour}
-              dayTypeOverride={model.dayTypeOverride ?? "auto"}
-              onDayTypeOverride={model.onDayTypeOverride}
-            />
-          )}
+          {model.routing !== "distance" && <HolidayBanner />}
         </>
       )}
       {!phone && model.error && (

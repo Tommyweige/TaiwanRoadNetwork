@@ -307,8 +307,13 @@ class _RunIndex:
             dtype=np.float64,
         )
         cong_w = np.concatenate([g.edge_congestion_weight[kept], added_cong_w])
-        car_factor = 1.0 + (float(car_multiplier) - 1.0) * cong_w
-        scooter_factor = 1.0 + (float(scooter_multiplier) - 1.0) * cong_w
+        hotspot = np.concatenate([
+            g.edge_hotspot_boost[kept],
+            np.zeros(len(added), dtype=np.float64),
+        ])
+        scaled_w = cong_w * (1.0 + hotspot)
+        car_factor = 1.0 + (float(car_multiplier) - 1.0) * scaled_w
+        scooter_factor = 1.0 + (float(scooter_multiplier) - 1.0) * scaled_w
         base_car = np.concatenate([g.edge_time_car_s[kept], added_time_car])
         base_scooter = np.concatenate([g.edge_time_scooter_s[kept], added_time_scooter])
         sig_car = np.concatenate([g.edge_signal_delay_car_s[kept], np.zeros(len(added), dtype=np.float64)])
@@ -639,8 +644,7 @@ class PlaygroundService:
         obj_key: str | list = [objective, categories, routing] if categories else [objective, routing]
         if routing == "time":
             obj_key = [objective, categories] if categories else objective
-        if departure_time is not None or day_type != "auto":
-            obj_key = [obj_key, traffic_info["day_type"], round(car_mult, 2), round(scooter_mult, 2)]
+        obj_key = [obj_key, traffic_info["day_type"], traffic_info["time_label"]]
         key = self._request_key(friends, obj_key)
         run = self._lookup(key)
         if run is not None:
@@ -726,8 +730,7 @@ class PlaygroundService:
             if routing == "time"
             else ["fixed", round(dest[0], 6), round(dest[1], 6), routing]
         )
-        if departure_time is not None or day_type != "auto":
-            fixed_key = [*fixed_key, traffic_info["day_type"], round(car_mult, 2), round(scooter_mult, 2)]
+        fixed_key = [*fixed_key, traffic_info["day_type"], traffic_info["time_label"]]
         key = self._request_key(friends, fixed_key)
         run = self._lookup(key)
         if run is not None:

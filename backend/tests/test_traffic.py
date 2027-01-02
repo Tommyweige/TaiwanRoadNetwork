@@ -56,3 +56,22 @@ def test_highway_congestion_weight_scales_excess():
     assert highway_traffic_multiplier("motorway", 1.6) == pytest.approx(1.60)
     assert highway_traffic_multiplier("residential", 1.6) == pytest.approx(1.15)
     assert highway_traffic_multiplier("primary", 1.0) == pytest.approx(1.0)
+
+
+def test_10min_bucket_and_hotspot_boost():
+    import numpy as np
+    from app.algorithms.traffic import compute_hotspot_boost, parse_departure_hour
+
+    fallback = datetime(2027, 1, 6, 17, 29, tzinfo=TAIPEI_TZ)
+    # 17:29 floors to 17:20; 17:39 floors to 17:30 (distinct 10-minute slots).
+    assert parse_departure_hour(None, fallback) == pytest.approx(17 + 20 / 60)
+    assert parse_departure_hour("17:39", fallback) == pytest.approx(17 + 30 / 60)
+
+    # Hsinchu Science Park & Neihu get strong boosts; rural Taitung gets 0.
+    boosts = compute_hotspot_boost(
+        np.array([121.0070, 121.5680, 121.1400]),
+        np.array([24.7820, 25.0802, 22.7600]),
+    )
+    assert boosts[0] == pytest.approx(0.85, abs=0.01)
+    assert boosts[1] == pytest.approx(0.75, abs=0.01)
+    assert boosts[2] == pytest.approx(0.0, abs=0.01)

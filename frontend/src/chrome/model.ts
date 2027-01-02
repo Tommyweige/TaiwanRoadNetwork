@@ -11,7 +11,7 @@ import type { MapRun } from "../map/MapView";
 import type { RoomPanelModel } from "../rooms/useRoom";
 import type { ShopCategoryId } from "../components/shopCategories";
 import type { SolvePhase } from "../components/solveProgress";
-import type { DayTypeOverride, GraphStatus, Objective, RoutingCost, SolveOk, TravelMode, ViewBox } from "../types/api";
+import type { GraphStatus, Objective, RoutingCost, SolveOk, TravelMode, ViewBox } from "../types/api";
 
 export type PanelView = "edit" | "result";
 
@@ -42,10 +42,6 @@ export interface ChromeModel {
   onObjective: (objective: Objective) => void;
   routing?: RoutingCost;
   onRouting?: (routing: RoutingCost) => void;
-  departureHour?: number;
-  onDepartureHour?: (hour: number) => void;
-  dayTypeOverride?: DayTypeOverride;
-  onDayTypeOverride?: (dayType: DayTypeOverride) => void;
   categories: readonly ShopCategoryId[];
   categoryDraft: readonly ShopCategoryId[] | null;
   onDraftCategories: (categories: readonly ShopCategoryId[] | null) => void;

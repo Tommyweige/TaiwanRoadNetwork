@@ -20,7 +20,6 @@ import {
   toFixedSolveRequest,
 } from "./components/destination";
 import { formatKm } from "./components/format";
-import { formatHour, taipeiNowHour } from "./components/TrafficCurve";
 import { driveTimeText } from "./components/resultView";
 import { hasUnreadUpdate, markUpdateSeen } from "./changelog";
 import ChangelogDialog from "./components/ChangelogDialog";
@@ -60,7 +59,7 @@ import { scrollBehavior } from "./map/motion";
 import { selectedPointLabel } from "./map/pointLabel";
 import { meetingTitle } from "./map/routeGeometry";
 import { currentColorScheme } from "./theme";
-import type { DayTypeOverride, GraphStatus, MetroRoute, Objective, RoutingCost, SolveOk, TravelMode, ViewBox } from "./types/api";
+import type { GraphStatus, MetroRoute, Objective, RoutingCost, SolveOk, TravelMode, ViewBox } from "./types/api";
 import "./styles.css";
 
 function objectiveLabel(objective: Objective): string {
@@ -756,12 +755,6 @@ export default function App() {
   const [routing, setRouting] = useState<RoutingCost>("time");
   const routingRef = useRef<RoutingCost>("time");
   routingRef.current = routing;
-  const [departureHour, setDepartureHour] = useState<number>(() => taipeiNowHour());
-  const departureHourRef = useRef<number>(departureHour);
-  departureHourRef.current = departureHour;
-  const [dayTypeOverride, setDayTypeOverride] = useState<DayTypeOverride>("auto");
-  const dayTypeOverrideRef = useRef<DayTypeOverride>("auto");
-  dayTypeOverrideRef.current = dayTypeOverride;
 
   /** 播放搜尋動畫 on a result-only run: load the search and play it, the result stays meanwhile. */
   const onLoadAnimation = async () => {
@@ -866,16 +859,12 @@ export default function App() {
         objectiveOverride ?? meeting.objective,
       );
       const activeRouting = routingOverride ?? routingRef.current;
-      const activeDay = dayTypeOverrideRef.current;
-      const activeHour = departureHourRef.current;
       const res = await api.solve(
         {
           friends: toFriendInputs(meeting.friends),
           objective,
           categories: meeting.categories,
           ...(activeRouting === "distance" ? { routing: "distance" as const } : {}),
-          ...(activeRouting !== "distance" && activeDay !== "auto" ? { day_type: activeDay } : {}),
-          ...(activeRouting !== "distance" ? { departure_time: formatHour(activeHour) } : {}),
         },
         { signal: controller.signal },
       );
@@ -914,16 +903,6 @@ export default function App() {
     }
   };
 
-  const onDepartureHour = (hour: number) => {
-    setDepartureHour(hour);
-    departureHourRef.current = hour;
-  };
-
-  const onDayTypeOverride = (next: DayTypeOverride) => {
-    setDayTypeOverride(next);
-    dayTypeOverrideRef.current = next;
-  };
-
   const onRouting = (nextRouting: RoutingCost) => {
     setRouting(nextRouting);
     routingRef.current = nextRouting;
@@ -956,14 +935,7 @@ export default function App() {
     const baseReq = toFixedSolveRequest(session.fixed.friends, session.fixed.destination);
     if (baseReq === null || placementBlockedRef.current) return;
     const activeRouting = routingOverride ?? routingRef.current;
-    const activeDay = dayTypeOverrideRef.current;
-    const activeHour = departureHourRef.current;
-    const req = {
-      ...baseReq,
-      ...(activeRouting === "distance" ? { routing: "distance" as const } : {}),
-      ...(activeRouting !== "distance" && activeDay !== "auto" ? { day_type: activeDay } : {}),
-      ...(activeRouting !== "distance" ? { departure_time: formatHour(activeHour) } : {}),
-    };
+    const req = activeRouting === "distance" ? { ...baseReq, routing: "distance" as const } : baseReq;
     setShowSolveRetry(false);
     solveAbortRef.current?.abort();
     cancelledControllerRef.current = null;
@@ -1251,10 +1223,6 @@ export default function App() {
     onObjective,
     routing,
     onRouting,
-    departureHour,
-    onDepartureHour,
-    dayTypeOverride,
-    onDayTypeOverride,
     compareText,
     resultRef,
     friends,

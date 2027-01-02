@@ -347,7 +347,8 @@ def test_friend_on_island_is_unreachable(client):
 
 def test_unreachable_in_5km_region_retries_with_a_larger_region(client):
     friends = [_friend("f_a", "A", 121.2005, 25.0001), _friend("f_b", "B", 121.2035, 25.0001)]
-    body = client.post("/api/meeting/solve", json=_request(friends)).json()
+    req = {**_request(friends), "departure_time": "03:00", "day_type": "weekday"}
+    body = client.post("/api/meeting/solve", json=req).json()
 
     assert body["status"] == "ok"
     assert body["region_bbox"][3] > 25.08, "the region grew to include the detour"
