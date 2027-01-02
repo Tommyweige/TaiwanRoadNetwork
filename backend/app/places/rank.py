@@ -172,7 +172,7 @@ _CLOSED_PLACE_IDS = frozenset(
 )
 
 
-def _is_meetup_friendly(name: str, matched: set[str], selected: set[str]) -> bool:
+def is_meetup_friendly(name: str, matched: set[str], selected: set[str]) -> bool:
     """Drop obvious OSM mis-tags from convenience, yakiniku, and cafe rankings."""
     low = name.strip().lower()
     active = matched & selected
@@ -288,7 +288,7 @@ def rank_shops(
         name = str(name_raw)
         if not _is_helpful_name(name):
             continue
-        if not _is_meetup_friendly(name, matched, selected):
+        if not is_meetup_friendly(name, matched, selected):
             continue
         node = int(node_raw)
         if node < 0:
