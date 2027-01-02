@@ -1,4 +1,4 @@
-import type { FriendInput, SolveOk } from "../types/api";
+import type { FriendInput, SolveOk, TravelMode } from "../types/api";
 
 export const MAX_FRIENDS = 20;
 export const MAX_FRIENDS_MESSAGE = "最多 20 位朋友";
@@ -41,6 +41,8 @@ export interface Friend {
   placed?: boolean;
   /** False in a shared room while that member's browser is reconnecting. */
   online?: boolean;
+  /** Travel mode for routing (defaults to "car"). */
+  mode?: TravelMode;
 }
 
 export function friendPlaced(friend: Friend): boolean {
@@ -81,10 +83,21 @@ export function moveFriend(friends: Friend[], id: string, lng: number, lat: numb
   return friends.map((f) => (f.id === id ? { ...f, lng, lat, placed: true } : f));
 }
 
+export function setFriendMode(friends: Friend[], id: string, mode: TravelMode): Friend[] {
+  return friends.map((f) => (f.id === id ? { ...f, mode } : f));
+}
+
 export function toFriendInputs(friends: Friend[]): FriendInput[] {
   return friends
     .filter(friendPlaced)
-    .map((f) => ({ friend_id: f.id, name: f.name, lat: f.lat, lng: f.lng, color: f.color }));
+    .map((f) => ({
+      friend_id: f.id,
+      name: f.name,
+      lat: f.lat,
+      lng: f.lng,
+      color: f.color,
+      ...(f.mode === "scooter" ? { mode: "scooter" as const } : {}),
+    }));
 }
 
 /** `result` with each friend's name taken from `friends` (matched by friend_id); unmatched entries unchanged. Returns the same object when nothing changes. */

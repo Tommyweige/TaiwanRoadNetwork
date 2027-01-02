@@ -97,14 +97,45 @@ app.state.runs_limiter = SlidingWindowLimiter(limit=120, window_s=60.0)
 app.state.solve_slots = threading.BoundedSemaphore(3)
 
 
-def _check_rate(limiter: SlidingWindowLimiter, ip: str, detail: str) -> None:
-    allowed, retry_after = limiter.allow(ip)
-    if not allowed:
-        raise HTTPException(
-            status_code=429,
-            detail=detail,
-            headers={"Retry-After": str(retry_after)},
-        )
+def _rate_limit(state_attr: str, detail: str):
+    """Build a FastAPI dependency that enforces a named ``app.state`` limiter and returns the client IP."""
+
+    def _dep(request: Request) -> str:
+        ip = client_ip(request.headers, request.client.host if request.client else None)
+        limiter: SlidingWindowLimiter = getattr(request.app.state, state_attr)
+        allowed, retry_after = limiter.allow(ip)
+        if not allowed:
+            raise HTTPException(
+                status_code=429,
+                detail=detail,
+                headers={"Retry-After": str(retry_after)},
+            )
+        return ip
+
+    return _dep
+
+
+def _solve_slot(request: Request):
+    """Acquire one process-wide solve concurrency slot for the duration of a request."""
+    slots: threading.BoundedSemaphore = request.app.state.solve_slots
+    if not slots.acquire(timeout=0.2):
+        raise HTTPException(status_code=429, detail="目前使用人數較多，請稍候幾秒再試")
+    try:
+        yield
+    finally:
+        slots.release()
+
+
+_solve_ip_dep = _rate_limit("solve_limiter", "操作太頻繁，請稍候幾秒再試")
+SolveIp = Annotated[str, Depends(_solve_ip_dep)]
+SolveRateLimit = Depends(_solve_ip_dep)
+GeocodeRateLimit = Depends(_rate_limit("geocode_limiter", "搜尋太頻繁，請稍候再試"))
+SuggestRateLimit = Depends(_rate_limit("suggest_limiter", "搜尋太頻繁，請稍候再試"))
+DijkstraRateLimit = Depends(_rate_limit("dijkstra_limiter", "操作太頻繁，請稍候幾秒再試"))
+SnapRateLimit = Depends(_rate_limit("snap_limiter", "操作太頻繁，請稍候再試"))
+GoogleIdRateLimit = Depends(_rate_limit("google_id_limiter", "查詢太頻繁，請稍候再試"))
+RunsRateLimit = Depends(_rate_limit("runs_limiter", "請求過於頻繁，請稍候再試"))
+SolveSlot = Depends(_solve_slot)
 
 
 # --- models -----------------------------------------------------------------------
@@ -116,6 +147,7 @@ class Friend(BaseModel):
     lat: float = Field(ge=-90, le=90, allow_inf_nan=False)
     lng: float = Field(ge=-180, le=180, allow_inf_nan=False)
     color: str
+    mode: Literal["car", "scooter"] = "car"
 
 
 class LatLng(BaseModel):
@@ -203,6 +235,7 @@ class GraphStatus(BaseModel):
     data_version: str | None
     node_count: int
     edge_count: int
+    scooter_mask_available: bool = False
 
 
 class Meeting(BaseModel):
@@ -220,10 +253,12 @@ class FriendRoute(BaseModel):
     friend_id: str
     name: str
     color: str
+    mode: Literal["car", "scooter"] = "car"
     snapped_lon: float
     snapped_lat: float
     snap_distance_m: float
     distance_m: float
+    duration_s: float | None = None
     path: list[list[float]]
     visited_nodes: int
     explored_edges: int
@@ -243,6 +278,7 @@ class ShopLeg(BaseModel):
     friend_id: str
     name: str
     distance_m: float
+    duration_s: float | None = None
     path: list[list[float]]
 
 
@@ -256,6 +292,8 @@ class Shop(BaseModel):
     district: str | None
     total_distance_m: float
     max_distance_m: float
+    total_duration_s: float | None = None
+    max_duration_s: float | None = None
     friends: list[ShopLeg]
     google_place_id: str | None = None
 
@@ -268,6 +306,8 @@ class SolveOk(BaseModel):
     meeting: Meeting
     total_distance_m: float
     max_distance_m: float
+    total_duration_s: float | None = None
+    max_duration_s: float | None = None
     tie_note: str
     friends: list[FriendRoute]
     nearby_places: list[Place]
@@ -426,7 +466,7 @@ def graph_status(request: Request) -> GraphStatus:
     return GraphStatus(**service.status())
 
 
-@app.get("/api/geocode", response_model=GeocodeResponse)
+@app.get("/api/geocode", response_model=GeocodeResponse, dependencies=[GeocodeRateLimit])
 async def geocode(
     request: Request,
     geocoder: GeocoderDep,
@@ -436,8 +476,6 @@ async def geocode(
     query = q.strip()
     if not query:
         raise HTTPException(status_code=422, detail=GEOCODE_EMPTY_QUERY)
-    ip = client_ip(request.headers, request.client.host if request.client else None)
-    _check_rate(request.app.state.geocode_limiter, ip, "搜尋太頻繁，請稍候再試")
     box = _parse_viewbox(viewbox)
     service = getattr(request.app.state, "service", None)
     local: list[dict] = []
@@ -501,7 +539,11 @@ def _parse_center(center: str) -> tuple[float, float]:
     return lng, lat
 
 
-@app.get("/api/places/suggest", response_model=PlaceSuggestResponse)
+@app.get(
+    "/api/places/suggest",
+    response_model=PlaceSuggestResponse,
+    dependencies=[SuggestRateLimit],
+)
 def places_suggest(
     request: Request,
     center: str,
@@ -509,8 +551,6 @@ def places_suggest(
     viewbox: str | None = None,
 ) -> PlaceSuggestResponse:
     center_lon, center_lat = _parse_center(center)
-    ip = client_ip(request.headers, request.client.host if request.client else None)
-    _check_rate(request.app.state.suggest_limiter, ip, "搜尋太頻繁，請稍候再試")
     box = _parse_viewbox(viewbox)
     service = getattr(request.app.state, "service", None)
     if service is None:
@@ -520,56 +560,42 @@ def places_suggest(
     )
 
 
-@app.post("/api/meeting/solve", response_model=SolveResponse)
-def meeting_solve(body: SolveRequest, request: Request, service: Service):
-    ip = client_ip(request.headers, request.client.host if request.client else None)
-    _check_rate(request.app.state.solve_limiter, ip, "操作太頻繁，請稍候幾秒再試")
-    slots: threading.BoundedSemaphore = request.app.state.solve_slots
-    if not slots.acquire(timeout=0.2):
-        raise HTTPException(status_code=429, detail="目前使用人數較多，請稍候幾秒再試")
-    try:
-        friends = [f.model_dump() for f in body.friends]
-        if body.destination is not None:
-            return service.solve_fixed(friends, body.destination.model_dump())
-        return service.solve(friends, body.objective, body.categories, client_ip=ip)
-    finally:
-        slots.release()
+@app.post(
+    "/api/meeting/solve",
+    response_model=SolveResponse,
+    dependencies=[SolveRateLimit, SolveSlot],
+)
+def meeting_solve(body: SolveRequest, service: Service, ip: SolveIp):
+    friends = [f.model_dump() for f in body.friends]
+    if body.destination is not None:
+        return service.solve_fixed(friends, body.destination.model_dump())
+    return service.solve(friends, body.objective, body.categories, client_ip=ip)
 
 
-@app.post("/api/algorithm/dijkstra", response_model=RouteResponse)
-def algorithm_dijkstra(body: RouteRequest, request: Request, service: Service):
-    ip = client_ip(request.headers, request.client.host if request.client else None)
-    _check_rate(request.app.state.dijkstra_limiter, ip, "操作太頻繁，請稍候幾秒再試")
-    slots: threading.BoundedSemaphore = request.app.state.solve_slots
-    if not slots.acquire(timeout=0.2):
-        raise HTTPException(status_code=429, detail="目前使用人數較多，請稍候幾秒再試")
-    try:
-        return service.route(body.source.model_dump(), body.target.model_dump())
-    finally:
-        slots.release()
+@app.post(
+    "/api/algorithm/dijkstra",
+    response_model=RouteResponse,
+    dependencies=[DijkstraRateLimit, SolveSlot],
+)
+def algorithm_dijkstra(body: RouteRequest, service: Service):
+    return service.route(body.source.model_dump(), body.target.model_dump())
 
 
-@app.post("/api/snap/check", response_model=SnapCheckResponse)
-def snap_check(body: SnapCheckRequest, request: Request, service: Service):
-    ip = client_ip(request.headers, request.client.host if request.client else None)
-    _check_rate(request.app.state.snap_limiter, ip, "操作太頻繁，請稍候再試")
+@app.post("/api/snap/check", response_model=SnapCheckResponse, dependencies=[SnapRateLimit])
+def snap_check(body: SnapCheckRequest, service: Service):
     return {"points": service.check_points([p.model_dump() for p in body.points])}
 
 
-@app.get("/api/runs/{run_id}/result", response_model=SolveOk | RouteOk)
-def run_result(run_id: str, request: Request, service: Service):
-    ip = client_ip(request.headers, request.client.host if request.client else None)
-    _check_rate(request.app.state.runs_limiter, ip, "請求過於頻繁，請稍候再試")
+@app.get("/api/runs/{run_id}/result", response_model=SolveOk | RouteOk, dependencies=[RunsRateLimit])
+def run_result(run_id: str, service: Service):
     try:
         return service.result(run_id)
     except RunNotFoundError as exc:
         raise _not_found(exc) from None
 
 
-@app.get("/api/runs/{run_id}/roads")
-def run_roads(run_id: str, request: Request, service: Service) -> JSONResponse:
-    ip = client_ip(request.headers, request.client.host if request.client else None)
-    _check_rate(request.app.state.runs_limiter, ip, "請求過於頻繁，請稍候再試")
+@app.get("/api/runs/{run_id}/roads", dependencies=[RunsRateLimit])
+def run_roads(run_id: str, service: Service) -> JSONResponse:
     # Large plain number arrays: skip response-model validation.
     try:
         return JSONResponse(service.roads(run_id))
@@ -577,10 +603,8 @@ def run_roads(run_id: str, request: Request, service: Service) -> JSONResponse:
         raise _not_found(exc) from None
 
 
-@app.get("/api/runs/{run_id}/playback")
-def run_playback(run_id: str, request: Request, service: Service) -> JSONResponse:
-    ip = client_ip(request.headers, request.client.host if request.client else None)
-    _check_rate(request.app.state.runs_limiter, ip, "請求過於頻繁，請稍候再試")
+@app.get("/api/runs/{run_id}/playback", dependencies=[RunsRateLimit])
+def run_playback(run_id: str, service: Service) -> JSONResponse:
     try:
         return JSONResponse(service.playback(run_id))
     except RunNotFoundError as exc:
@@ -600,20 +624,16 @@ def _bundle_response(service, request: Request, run_id: str, name: str) -> Respo
     return Response(content=build(run_id), media_type=BUNDLE_MEDIA_TYPE, headers={"Vary": "Accept-Encoding"})
 
 
-@app.get("/api/runs/{run_id}/roads.bin")
+@app.get("/api/runs/{run_id}/roads.bin", dependencies=[RunsRateLimit])
 def run_roads_bin(run_id: str, service: Service, request: Request) -> Response:
-    ip = client_ip(request.headers, request.client.host if request.client else None)
-    _check_rate(request.app.state.runs_limiter, ip, "請求過於頻繁，請稍候再試")
     try:
         return _bundle_response(service, request, run_id, "roads.bin")
     except RunNotFoundError as exc:
         raise _not_found(exc) from None
 
 
-@app.get("/api/runs/{run_id}/playback.bin")
+@app.get("/api/runs/{run_id}/playback.bin", dependencies=[RunsRateLimit])
 def run_playback_bin(run_id: str, service: Service, request: Request) -> Response:
-    ip = client_ip(request.headers, request.client.host if request.client else None)
-    _check_rate(request.app.state.runs_limiter, ip, "請求過於頻繁，請稍候再試")
     try:
         return _bundle_response(service, request, run_id, "playback.bin")
     except RunNotFoundError as exc:
@@ -633,13 +653,15 @@ class GooglePlaceIdResponse(BaseModel):
     source: Literal["cache", "api", "miss", "unconfigured", "error"]
 
 
-@app.post("/api/places/google-id", response_model=GooglePlaceIdResponse)
+@app.post(
+    "/api/places/google-id",
+    response_model=GooglePlaceIdResponse,
+    dependencies=[GoogleIdRateLimit],
+)
 async def resolve_google_place_id(
     req: GooglePlaceIdRequest,
     request: Request,
 ) -> GooglePlaceIdResponse:
-    ip = client_ip(request.headers, request.client.host if request.client else None)
-    _check_rate(request.app.state.google_id_limiter, ip, "查詢太頻繁，請稍候再試")
     if not coverage.contains(req.lon, req.lat):
         raise HTTPException(status_code=422, detail=OFF_ISLAND_MESSAGE)
     resolver: GooglePlaceIdResolver = request.app.state.google_places
@@ -657,17 +679,14 @@ async def resolve_google_place_id(
     )
 
 
-@app.get("/api/runs/{run_id}/events", response_model=EventsPage)
+@app.get("/api/runs/{run_id}/events", response_model=EventsPage, dependencies=[RunsRateLimit])
 def run_events(
     run_id: str,
-    request: Request,
     service: Service,
     friend_id: str,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=MAX_EVENTS_LIMIT)] = 1000,
 ):
-    ip = client_ip(request.headers, request.client.host if request.client else None)
-    _check_rate(request.app.state.runs_limiter, ip, "請求過於頻繁，請稍候再試")
     try:
         return service.events(run_id, friend_id, offset, limit)
     except RunNotFoundError as exc:

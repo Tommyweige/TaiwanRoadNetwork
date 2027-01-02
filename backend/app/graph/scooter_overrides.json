@@ -1,0 +1,5 @@
+{
+  "notes": "Manual OSM way_id overrides for Taiwan ordinary heavy scooters (白牌普通重機). deny_way_ids wins over allow_way_ids and survives preprocess_osm.py re-runs.",
+  "allow_way_ids": [],
+  "deny_way_ids": []
+}

@@ -151,8 +151,11 @@ def _search(node_ids, indptr, csr_edge, csr_to, csr_len, source, target):
         hi = indptr[u + 1]
         explored += hi - lo
         for s in range(lo, hi):
+            w = csr_len[s]
+            if w == inf:
+                continue
             v = csr_to[s]
-            nd = d + csr_len[s]
+            nd = d + w
             if nd < tentative[v]:
                 if tentative[v] == inf:
                     disc_pos[n_disc] = v

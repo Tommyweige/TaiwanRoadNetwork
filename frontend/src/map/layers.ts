@@ -184,89 +184,18 @@ export function buildLayers({
   // All trees under all frontiers, so no friend's search buries another's frontier.
   const treeOffsets = routeCoreOffsets(run.friends.length);
   const currentTreeOpacity = treeOpacity(finished, exploreFade, scheme, hideSettledTrees);
-  if (sliced) {
-    const limit = sliced.activeChunks;
-    sliced.run.friends.forEach((sf, index) => {
-      const step = stepOf(sf.friendId);
-      const count = Math.min(limit, sf.treeChunks.length);
-      for (let c = 0; c < count; c++) {
-        const chunk = sf.treeChunks[c]!;
-        layers.push(
-          new PathLayer({
-            id: `tree-${sf.friendId}-c${c}`,
-            data: chunk,
-            ...placed(chunk),
-            _pathType: "open",
-            getWidth: 1.5,
-            widthUnits: "pixels",
-            parameters: searchBlend,
-            extensions: [filter1, pathOffset],
-            getOffset: treeOffsets[index] ?? 0,
-            filterRange: treeFilterRange(step),
-            opacity: currentTreeOpacity,
-            visible: currentTreeOpacity > 0,
-          }),
-        );
-      }
-    });
-    for (const sf of sliced.run.friends) {
-      const step = stepOf(sf.friendId);
-      const count = Math.min(limit, sf.frontierChunks.length);
-      for (let c = 0; c < count; c++) {
-        const chunk = sf.frontierChunks[c]!;
-        layers.push(
-          new ScatterplotLayer({
-            id: `frontier-${sf.friendId}-c${c}`,
-            data: chunk,
-            ...placed(chunk),
-            getRadius: scheme === "light" ? 3 : 2.5,
-            radiusUnits: "pixels",
-            parameters: searchBlend,
-            extensions: [filter2],
-            filterRange: frontierFilterRange(step),
-            visible: !finished,
-            opacity: finished ? 0 : 1,
-          }),
-        );
-      }
-    }
-  } else {
-    run.friends.forEach((f, index) => {
-      layers.push(
-        new PathLayer({
-          id: `tree-${f.friendId}`,
-          data: f.tree,
-          ...placed(f.tree),
-          _pathType: "open",
-          getWidth: 1.5,
-          widthUnits: "pixels",
-          parameters: searchBlend,
-          extensions: [filter1, pathOffset],
-          getOffset: treeOffsets[index] ?? 0,
-          filterRange: treeFilterRange(stepOf(f.friendId)),
-          opacity: currentTreeOpacity,
-          visible: currentTreeOpacity > 0,
-        }),
-      );
-    });
-    for (const f of run.friends) {
-      layers.push(
-        new ScatterplotLayer({
-          id: `frontier-${f.friendId}`,
-          data: f.frontier,
-          ...placed(f.frontier),
-          getRadius: scheme === "light" ? 3 : 2.5,
-          radiusUnits: "pixels",
-          parameters: searchBlend,
-          extensions: [filter2],
-          filterRange: frontierFilterRange(stepOf(f.friendId)),
-          // Hidden once finished so nothing glows over the result; the id stays so layer order is stable.
-          visible: !finished,
-          opacity: finished ? 0 : 1,
-        }),
-      );
-    }
-  }
+  layers.push(
+    ...buildSearchLayers({
+      run,
+      sliced,
+      stepOf,
+      treeOffsets,
+      searchBlend,
+      currentTreeOpacity,
+      finished,
+      scheme,
+    }),
+  );
 
   if (!showResult) return layers;
 
@@ -287,6 +216,97 @@ export function buildLayers({
     );
   }
   return layers;
+}
+
+type SearchBlend = typeof ADDITIVE | typeof ALPHA_BLEND;
+type TreeData = PreparedRun["friends"][number]["tree"];
+type FrontierData = PreparedRun["friends"][number]["frontier"];
+
+function createTreeLayer(
+  id: string,
+  data: TreeData,
+  offset: number,
+  step: number,
+  searchBlend: SearchBlend,
+  opacity: number,
+): PathLayer {
+  return new PathLayer({
+    id,
+    data,
+    ...placed(data),
+    _pathType: "open",
+    getWidth: 1.5,
+    widthUnits: "pixels",
+    parameters: searchBlend,
+    extensions: [filter1, pathOffset],
+    getOffset: offset,
+    filterRange: treeFilterRange(step),
+    opacity,
+    visible: opacity > 0,
+  });
+}
+
+function createFrontierLayer(
+  id: string,
+  data: FrontierData,
+  step: number,
+  scheme: ColorScheme,
+  searchBlend: SearchBlend,
+  finished: boolean,
+): ScatterplotLayer {
+  return new ScatterplotLayer({
+    id,
+    data,
+    ...placed(data),
+    getRadius: scheme === "light" ? 3 : 2.5,
+    radiusUnits: "pixels",
+    parameters: searchBlend,
+    extensions: [filter2],
+    filterRange: frontierFilterRange(step),
+    // Hidden once finished so nothing glows over the result; the id stays so layer order is stable.
+    visible: !finished,
+    opacity: finished ? 0 : 1,
+  });
+}
+
+function buildSearchLayers(params: {
+  run: PreparedRun;
+  sliced?: { run: SlicedRun; activeChunks: number };
+  stepOf: (friendId: string) => number;
+  treeOffsets: number[];
+  searchBlend: SearchBlend;
+  currentTreeOpacity: number;
+  finished: boolean;
+  scheme: ColorScheme;
+}): Layer[] {
+  const { run, sliced, stepOf, treeOffsets, searchBlend, currentTreeOpacity, finished, scheme } = params;
+  const items = sliced
+    ? sliced.run.friends.map((sf, index) => ({
+        friendId: sf.friendId,
+        offset: treeOffsets[index] ?? 0,
+        step: stepOf(sf.friendId),
+        trees: sf.treeChunks.slice(0, sliced.activeChunks).map((data, c) => ({ id: `tree-${sf.friendId}-c${c}`, data })),
+        frontiers: sf.frontierChunks
+          .slice(0, sliced.activeChunks)
+          .map((data, c) => ({ id: `frontier-${sf.friendId}-c${c}`, data })),
+      }))
+    : run.friends.map((f, index) => ({
+        friendId: f.friendId,
+        offset: treeOffsets[index] ?? 0,
+        step: stepOf(f.friendId),
+        trees: [{ id: `tree-${f.friendId}`, data: f.tree }],
+        frontiers: [{ id: `frontier-${f.friendId}`, data: f.frontier }],
+      }));
+
+  const trees = items.flatMap((item) =>
+    item.trees.map(({ id, data }) =>
+      createTreeLayer(id, data, item.offset, item.step, searchBlend, currentTreeOpacity),
+    ),
+  );
+  const frontiers = items.flatMap((item) =>
+    item.frontiers.map(({ id, data }) => createFrontierLayer(id, data, item.step, scheme, searchBlend, finished)),
+  );
+  return [...trees, ...frontiers];
 }
 
 const fullRoutesCache = new WeakMap<SolveOk, { light?: DrawnRoute[]; dark?: DrawnRoute[] }>();
@@ -325,6 +345,24 @@ function offsetPath(path: LonLat[], origin: [number, number, number]): LonLat[] 
   return path.map((p): LonLat => [p[0] - ox, p[1] - oy]);
 }
 
+function buildDrawnRoutes(
+  result: SolveOk,
+  reveal: number,
+  scheme: ColorScheme,
+  origin?: [number, number, number],
+): DrawnRoute[] {
+  const offsets = routeCoreOffsets(result.friends.length);
+  return result.friends.map((f: FriendResult, index) => {
+    const raw = reveal >= 1 ? f.path : trimPath(f.path, reveal);
+    return {
+      friendId: f.friend_id,
+      color: schemeRouteColor(f.color, scheme),
+      path: origin ? offsetPath(raw, origin) : raw,
+      offset: offsets[index] ?? 0,
+    };
+  });
+}
+
 function drawnRoutesFor(
   result: SolveOk,
   reveal: number,
@@ -337,17 +375,7 @@ function drawnRoutesFor(
       byScheme = {};
       fullRoutesCache.set(result, byScheme);
     }
-    const existing = byScheme[scheme];
-    if (existing) return existing;
-    const offsets = routeCoreOffsets(result.friends.length);
-    const built: DrawnRoute[] = result.friends.map((f: FriendResult, index) => ({
-      friendId: f.friend_id,
-      color: schemeRouteColor(f.color, scheme),
-      path: f.path,
-      offset: offsets[index] ?? 0,
-    }));
-    byScheme[scheme] = built;
-    return built;
+    return (byScheme[scheme] ??= buildDrawnRoutes(result, 1, scheme));
   }
   if (reveal >= 1 && origin) {
     const key = `${scheme}:${origin[0]},${origin[1]}`;
@@ -356,28 +384,14 @@ function drawnRoutesFor(
       byKey = new Map();
       offsetRoutesCache.set(result, byKey);
     }
-    const existing = byKey.get(key);
-    if (existing) return existing;
-    const offsets = routeCoreOffsets(result.friends.length);
-    const built: DrawnRoute[] = result.friends.map((f: FriendResult, index) => ({
-      friendId: f.friend_id,
-      color: schemeRouteColor(f.color, scheme),
-      path: offsetPath(f.path, origin),
-      offset: offsets[index] ?? 0,
-    }));
-    byKey.set(key, built);
+    let built = byKey.get(key);
+    if (!built) {
+      built = buildDrawnRoutes(result, 1, scheme, origin);
+      byKey.set(key, built);
+    }
     return built;
   }
-  const offsets = routeCoreOffsets(result.friends.length);
-  return result.friends.map((f: FriendResult, index) => {
-    const trimmed = trimPath(f.path, reveal);
-    return {
-      friendId: f.friend_id,
-      color: schemeRouteColor(f.color, scheme),
-      path: origin ? offsetPath(trimmed, origin) : trimmed,
-      offset: offsets[index] ?? 0,
-    };
-  });
+  return buildDrawnRoutes(result, reveal, scheme, origin);
 }
 
 const offsetRoutesCache = new WeakMap<SolveOk, Map<string, DrawnRoute[]>>();
@@ -445,88 +459,51 @@ function routeLayers(
       }
     : { extensions: [pathOffset] };
   // Contrasting 9 px casing under a solid 4.5 px core so routes stay legible on both light and dark basemaps.
-  // PathStyleExtension scales `getOffset` by `getWidth`, so the casing scales its offset by 4.5/9 = 0.5
+  // PathStyleExtension scales `getOffset` by `getWidth`, so each layer scales its offset by core/width
   // to stay concentric behind its own core line instead of drifting off as a detached shadow.
   const ROUTE_CASING_WIDTH = 9;
   const ROUTE_CORE_WIDTH = 4.5;
-  const casingOffsetScale = ROUTE_CORE_WIDTH / ROUTE_CASING_WIDTH;
-  if (spotlight) {
-    const dimColor: RGBA = scheme === "dark" ? [180, 194, 212, 138] : [71, 85, 105, 128];
-    const dimWidth = 2.6;
-    const backgroundRoutes = drawn.filter((d) => !spotlight.has(d.friendId));
-    const focusRoutes = drawn.filter((d) => spotlight.has(d.friendId));
-    const focusKey = `${spotlight.size}:${[...spotlight].join(",")}:${highlightedFriendId ?? ""}`;
-    return [
-      new PathLayer<DrawnRoute>({
-        id: "route-dim",
-        data: backgroundRoutes,
-        getPath: (d) => d.path,
-        getColor: dimColor,
-        getWidth: dimWidth,
-        widthUnits: "pixels",
-        capRounded: true,
-        jointRounded: true,
-        updateTriggers: { getPath: `${reveal >= 1 ? result.run_id : reveal}:${focusKey}`, getColor: scheme },
-        ...shared,
-        ...({ getOffset: (d: DrawnRoute) => d.offset * (ROUTE_CORE_WIDTH / dimWidth) } as object),
-      }),
-      new PathLayer<DrawnRoute>({
-        id: "route-casing",
-        data: focusRoutes,
-        getPath: (d) => d.path,
-        getColor: tokens.routeCasing,
-        getWidth: ROUTE_CASING_WIDTH,
-        widthUnits: "pixels",
-        capRounded: true,
-        jointRounded: true,
-        updateTriggers: { getPath: `${reveal >= 1 ? result.run_id : reveal}:${focusKey}`, getColor: scheme },
-        ...shared,
-        ...({ getOffset: (d: DrawnRoute) => d.offset * casingOffsetScale } as object),
-      }),
-      new PathLayer<DrawnRoute>({
-        id: "route-core",
-        data: focusRoutes,
-        getPath: (d) => d.path,
-        getColor: (d) => [...d.color, 255],
-        getWidth: ROUTE_CORE_WIDTH,
-        widthUnits: "pixels",
-        capRounded: true,
-        jointRounded: true,
-        updateTriggers: { getPath: `${reveal >= 1 ? result.run_id : reveal}:${focusKey}`, getColor: scheme },
-        ...shared,
-        ...({ getOffset: (d: DrawnRoute) => d.offset } as object),
-      }),
-    ];
-  }
-  return [
-    new PathLayer<DrawnRoute>({
-      id: "route-casing",
-      data: drawn,
+  const pathTrigger = spotlight
+    ? `${reveal >= 1 ? result.run_id : reveal}:${spotlight.size}:${[...spotlight].join(",")}:${highlightedFriendId ?? ""}`
+    : reveal >= 1
+      ? result
+      : reveal;
+
+  const makeRouteLayer = (
+    id: string,
+    data: DrawnRoute[],
+    color: RGBA | ((d: DrawnRoute) => RGBA),
+    width: number,
+  ): PathLayer<DrawnRoute> => {
+    const offsetScale = ROUTE_CORE_WIDTH / width;
+    return new PathLayer<DrawnRoute>({
+      id,
+      data,
       getPath: (d) => d.path,
-      getColor: tokens.routeCasing,
-      getWidth: ROUTE_CASING_WIDTH,
+      getColor: color,
+      getWidth: width,
       widthUnits: "pixels",
       capRounded: true,
       jointRounded: true,
-      updateTriggers: { getPath: reveal >= 1 ? result : reveal, getColor: scheme },
-      ...shared,
-      ...({ getOffset: (d: DrawnRoute) => d.offset * casingOffsetScale } as object),
-    }),
-    new PathLayer<DrawnRoute>({
-      id: "route-core",
-      data: drawn,
-      getPath: (d) => d.path,
-      getColor: (d) => [...d.color, 255],
-      getWidth: ROUTE_CORE_WIDTH,
-      widthUnits: "pixels",
-      capRounded: true,
-      jointRounded: true,
-      updateTriggers: { getPath: reveal >= 1 ? result : reveal, getColor: scheme },
+      updateTriggers: { getPath: pathTrigger, getColor: scheme },
       ...shared,
       // PathStyleExtension reads getOffset; PathLayer's props type does not list it.
-      ...({ getOffset: (d: DrawnRoute) => d.offset } as object),
-    }),
+      ...({ getOffset: (d: DrawnRoute) => (offsetScale === 1 ? d.offset : d.offset * offsetScale) } as object),
+    });
+  };
+
+  const coreColor = (d: DrawnRoute): RGBA => [...d.color, 255];
+  const casingAndCore = (data: DrawnRoute[]) => [
+    makeRouteLayer("route-casing", data, tokens.routeCasing, ROUTE_CASING_WIDTH),
+    makeRouteLayer("route-core", data, coreColor, ROUTE_CORE_WIDTH),
   ];
+
+  if (!spotlight) return casingAndCore(drawn);
+
+  const dimColor: RGBA = scheme === "dark" ? [180, 194, 212, 138] : [71, 85, 105, 128];
+  const backgroundRoutes = drawn.filter((d) => !spotlight.has(d.friendId));
+  const focusRoutes = drawn.filter((d) => spotlight.has(d.friendId));
+  return [makeRouteLayer("route-dim", backgroundRoutes, dimColor, 2.6), ...casingAndCore(focusRoutes)];
 }
 
 function meetingPinLayers(result: SolveOk, scheme: ColorScheme, origin?: [number, number, number]): Layer[] {

@@ -1,12 +1,11 @@
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import { PanelRightClose, PanelRightOpen, Users } from "lucide-react";
 import RoomPanel from "../components/RoomPanel";
-import { destinationName } from "../components/destination";
-import { driveTimeText } from "../components/resultView";
+import { rankFriends, travelTimeText } from "../components/resultView";
 import BrandMark from "./BrandMark";
 import type { ChromeModel } from "./model";
-import { resultSummary } from "./resultSummary";
 import { EditView, Footnote, ModeSegments, PlaybackBlock, ResultSummaryBar, ResultView, SearchBlock } from "./sections";
+import { activeResultSummary, canShowPlayback, hasReadyResult, isInRoom, useRoomDialogDismiss } from "./sharedShell";
 import "./chrome.css";
 
 /** Desktop chrome: a floating toolbar for mode and search, and a right inspector for the rest. */
@@ -21,44 +20,20 @@ export default function DesktopChrome({
 }) {
   const roomToggleRef = useRef<HTMLButtonElement>(null);
   const roomPopoverRef = useRef<HTMLDivElement>(null);
-  const showRoomButton = model.mode === "meeting";
-  const inRoom = model.room.selfId !== null && model.room.code !== null;
-  const showRoomPopover = open && showRoomButton && model.roomOpen;
+  const { view, friends, solve, result, room } = model;
+  const showRoomButton = view.mode === "meeting";
+  const inRoom = isInRoom(room);
+  const showRoomPopover = open && showRoomButton && room.open;
 
-  useEffect(() => {
-    if (!showRoomPopover) return;
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (!target) return;
-      if (roomPopoverRef.current?.contains(target)) return;
-      if (roomToggleRef.current?.contains(target)) return;
-      model.onRoomOpenChange(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      model.onRoomOpenChange(false);
-      roomToggleRef.current?.focus();
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [showRoomPopover, model]);
+  useRoomDialogDismiss({
+    open: showRoomPopover,
+    onClose: () => room.onOpenChange(false),
+    toggleRef: roomToggleRef,
+    popoverRef: roomPopoverRef,
+  });
 
-  const showFooterPlayback =
-    model.view === "result" && model.run !== null && model.shownResult !== null && model.animated === true;
-
-  const collapsedSummary =
-    !open && model.view === "result" && model.run !== null && model.shownResult !== null
-      ? resultSummary({
-          kind: model.isFixed ? "fixed" : "meeting",
-          result: model.shownResult,
-          destinationName: model.shownResult.meeting.name?.trim() || destinationName(model.destination),
-        })
-      : null;
+  const resultReady = view.panel === "result" && hasReadyResult(result);
+  const collapsedSummary = !open && resultReady ? activeResultSummary(model) : null;
 
   return (
     <>
@@ -79,9 +54,9 @@ export default function DesktopChrome({
         <ModeSegments model={model} />
         <SearchBlock model={model} />
         {/* The panel is folded away: its warning or error still has to be readable. */}
-        {!open && (model.summaryLine || model.error) && (
+        {!open && (friends.summaryLine || solve.error) && (
           <p className="warn chrome-collapsed-alert" role="alert">
-            {model.summaryLine ?? model.error}
+            {friends.summaryLine ?? solve.error}
           </p>
         )}
       </div>
@@ -94,9 +69,14 @@ export default function DesktopChrome({
           aria-expanded={false}
           onClick={onToggle}
         >
-          {collapsedSummary && model.shownResult && (
+          {collapsedSummary && result.shown && (
             <span className="chrome-panel-reopen__summary">
-              {collapsedSummary.title} · 最遠 {driveTimeText(model.shownResult.max_distance_m).replace(/^約\s*/, "")}
+              {collapsedSummary.title} · 最遠{" "}
+              {travelTimeText(
+                result.shown.max_duration_s,
+                result.shown.max_distance_m,
+                rankFriends(result.shown).at(-1)?.mode,
+              ).replace(/^約\s*/, "")}
             </span>
           )}
           <PanelRightOpen size={18} aria-hidden />
@@ -110,12 +90,12 @@ export default function DesktopChrome({
                 ref={roomToggleRef}
                 type="button"
                 className={inRoom ? "chrome-room-trigger is-in-room" : "chrome-room-trigger"}
-                aria-expanded={model.roomOpen}
+                aria-expanded={room.open}
                 aria-controls="desktop-room-popover"
-                onClick={() => model.onRoomOpenChange(!model.roomOpen)}
+                onClick={() => room.onOpenChange(!room.open)}
               >
                 <Users size={16} aria-hidden />
-                <span>{inRoom ? `房間 ${model.room.code} · ${model.roomMembers} 人` : "房間"}</span>
+                <span>{inRoom ? `房間 ${room.panel.code} · ${room.members} 人` : "房間"}</span>
               </button>
             ) : (
               <span className="chrome-panel-header__title">到指定地點</span>
@@ -132,16 +112,16 @@ export default function DesktopChrome({
               <PanelRightClose size={18} aria-hidden />
             </button>
           </div>
-          {model.view === "result" && model.run !== null && model.shownResult !== null && (
+          {resultReady && (
             <div className="chrome-panel-sticky-bar">
               <ResultSummaryBar model={model} />
             </div>
           )}
           <div className="chrome-scroll">
-            {model.view === "result" ? <ResultView model={model} /> : <EditView model={model} />}
+            {view.panel === "result" ? <ResultView model={model} /> : <EditView model={model} />}
             <Footnote model={model} />
           </div>
-          {showFooterPlayback && (
+          {canShowPlayback(model) && (
             <div className="chrome-inspector__footer">
               <PlaybackBlock model={model} />
             </div>
@@ -150,7 +130,7 @@ export default function DesktopChrome({
       ) : null}
       {showRoomPopover && (
         <div id="desktop-room-popover" ref={roomPopoverRef} className="room-popover" role="dialog" aria-label="房間">
-          <RoomPanel room={model.room} embedded onClose={() => model.onRoomOpenChange(false)} />
+          <RoomPanel room={room.panel} embedded onClose={() => room.onOpenChange(false)} />
         </div>
       )}
     </>

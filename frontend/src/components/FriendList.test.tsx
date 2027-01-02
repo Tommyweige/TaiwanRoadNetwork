@@ -1,15 +1,19 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Friend } from "./friends";
 import FriendList from "./FriendList";
+import { LONG_PRESS_MS } from "./longPress";
 
 const mine: Friend = { id: "me", slot: 0, name: "小明", color: "#00E5FF", lng: 121.5, lat: 25 };
 const theirs: Friend = { id: "you", slot: 1, name: "小華", color: "#FF2BD6", lng: 121.6, lat: 25.1 };
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 describe("FriendList", () => {
   it("lets every row be renamed and removed when you are not in a room", () => {
@@ -78,5 +82,35 @@ describe("FriendList", () => {
     await user.click(screen.getByRole("button", { name: "小明 的更多操作" }));
     expect(onOpenMenu).toHaveBeenCalledTimes(1);
     expect(onOpenMenu.mock.calls[0]?.[0]).toBe("me");
+  });
+
+  it("opens the friend menu after long press, blurs input, and ignores button presses", () => {
+    vi.useFakeTimers();
+    const onOpenMenu = vi.fn();
+    render(
+      <FriendList
+        friends={[mine]}
+        onRename={vi.fn()}
+        onRemove={vi.fn()}
+        onOpenMenu={onOpenMenu}
+      />,
+    );
+
+    const input = screen.getByRole("textbox");
+    input.focus();
+    const blurSpy = vi.spyOn(input, "blur");
+    fireEvent.touchStart(input, { touches: [{ clientX: 50, clientY: 60 }] });
+    vi.advanceTimersByTime(LONG_PRESS_MS - 1);
+    expect(onOpenMenu).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(1);
+    expect(blurSpy).toHaveBeenCalledTimes(1);
+    expect(onOpenMenu).toHaveBeenCalledWith("me", { x: 50, y: 60 });
+
+    onOpenMenu.mockClear();
+    const removeBtn = screen.getByRole("button", { name: "移除 小明" });
+    fireEvent.touchStart(removeBtn, { touches: [{ clientX: 10, clientY: 20 }] });
+    vi.advanceTimersByTime(LONG_PRESS_MS);
+    expect(onOpenMenu).not.toHaveBeenCalled();
   });
 });

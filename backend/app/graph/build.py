@@ -13,6 +13,8 @@ import pandas as pd
 import shapely
 from pyproj import Geod
 
+from app.graph.scooter import compute_scooter_ok, load_scooter_overrides
+
 DRIVABLE_HIGHWAYS = frozenset(
     {
         "motorway", "motorway_link", "trunk", "trunk_link", "primary", "primary_link",
@@ -32,8 +34,8 @@ _GEOD = Geod(ellps="WGS84")
 
 NODE_COLUMNS = ["node_id", "lon", "lat"]
 EDGE_COLUMNS = [
-    "edge_id", "from_node", "to_node", "length_m", "oneway", "highway", "name", "way_ids",
-    "geometry",
+    "edge_id", "from_node", "to_node", "length_m", "oneway", "scooter_ok",
+    "highway", "name", "way_ids", "geometry",
 ]
 
 
@@ -75,12 +77,14 @@ def _filter_and_orient(edges: gpd.GeoDataFrame) -> pd.DataFrame:
     if rev.any():
         geoms = geoms.copy()
         geoms[rev] = shapely.reverse(geoms[rev])
+    scooter_ok = compute_scooter_ok(edges, load_scooter_overrides())[kept]
     name = edges["name"] if "name" in edges.columns else pd.Series(None, index=edges.index)
     return pd.DataFrame(
         {
             "a": np.where(rev, v, u),
             "b": np.where(rev, u, v),
             "oneway": oneway.to_numpy()[kept],
+            "scooter_ok": scooter_ok,
             "highway": highway.to_numpy()[kept],
             "name": name.to_numpy(dtype=object)[kept],
             "way_id": edges["id"].to_numpy(dtype=np.int64)[kept],
@@ -108,6 +112,7 @@ def _mergeable_nodes(segs: pd.DataFrame) -> pd.Series:
             "other": np.concatenate([segs["b"].to_numpy(), segs["a"].to_numpy()]),
             "seg": np.concatenate([seg_idx, seg_idx]),
             "oneway": np.concatenate([segs["oneway"].to_numpy()] * 2),
+            "scooter_ok": np.concatenate([segs["scooter_ok"].to_numpy()] * 2),
             "is_tail": np.concatenate([np.ones(n, bool), np.zeros(n, bool)]),
             "highway": np.concatenate([segs["highway"].to_numpy()] * 2),
         }
@@ -118,13 +123,19 @@ def _mergeable_nodes(segs: pd.DataFrame) -> pd.Series:
             "count": g.size(),
             "neighbours": g["other"].nunique(),
             "highways": g["highway"].nunique(),
+            "scooter_oks": g["scooter_ok"].nunique(),
             "oneways": g["oneway"].sum(),
             "tails": g["is_tail"].sum(),
         }
     )
     self_loop_nodes = segs.loc[segs["a"] == segs["b"], "a"].unique()
     consistent = (stats["oneways"] == 0) | ((stats["oneways"] == 2) & (stats["tails"] == 1))
-    merge = (stats["count"] == 2) & (stats["neighbours"] == 2) & (stats["highways"] == 1)
+    merge = (
+        (stats["count"] == 2)
+        & (stats["neighbours"] == 2)
+        & (stats["highways"] == 1)
+        & (stats["scooter_oks"] == 1)
+    )
     merge &= consistent
     merge[merge.index.isin(self_loop_nodes)] = False
     return merge, ends
@@ -209,19 +220,21 @@ def _number_edges(edges: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
         ["from_node", "to_node", "length_m", "first_way"], kind="stable"
     ).reset_index(drop=True)
     out.insert(0, "edge_id", np.arange(len(out), dtype=np.int64))
-    return out[EDGE_COLUMNS]
+    cols = [c for c in EDGE_COLUMNS if c in out.columns]
+    return out[cols]
 
 
 def _assemble(chains, segs, coords, starts, stops, seg_len):
     oneway_arr = segs["oneway"].to_numpy()
+    scooter_arr = segs["scooter_ok"].to_numpy()
     highway_arr = segs["highway"].to_numpy()
     name_arr = segs["name"].to_numpy()
     way_arr = segs["way_id"].to_numpy()
     a = segs["a"].to_numpy()
     b = segs["b"].to_numpy()
 
-    rows_from, rows_to, rows_len, rows_oneway, rows_hw, rows_name, rows_ways = (
-        [], [], [], [], [], [], []
+    rows_from, rows_to, rows_len, rows_oneway, rows_scooter, rows_hw, rows_name, rows_ways = (
+        [], [], [], [], [], [], [], []
     )
     coord_parts: list[np.ndarray] = []
 
@@ -249,6 +262,7 @@ def _assemble(chains, segs, coords, starts, stops, seg_len):
         coord_parts.append(np.concatenate(parts))
         rows_len.append(length)
         rows_oneway.append(oneway)
+        rows_scooter.append(bool(scooter_arr[first_seg]))
         rows_hw.append(highway_arr[first_seg])
         rows_name.append(name)
         rows_ways.append(ways)
@@ -273,6 +287,7 @@ def _assemble(chains, segs, coords, starts, stops, seg_len):
             "to_node": np.array(rows_to, dtype=np.int64),
             "length_m": np.array(rows_len, dtype=np.float64),
             "oneway": np.array(rows_oneway, dtype=bool),
+            "scooter_ok": np.array(rows_scooter, dtype=bool),
             "highway": pd.Series(rows_hw, dtype=object),
             "name": pd.Series(rows_name, dtype=object),
             "way_ids": pd.Series(rows_ways, dtype=object),

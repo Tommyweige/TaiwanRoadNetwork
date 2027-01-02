@@ -2,36 +2,15 @@ import { useEffect, useMemo, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { schemeRouteColor, useColorScheme } from "../theme";
 import type { FairShop, Objective } from "../types/api";
+import { copyToClipboard } from "./clipboard";
 import { formatKm, formatLocation } from "./format";
-import { driveTimeText } from "./resultView";
+import { hasFiniteDuration, sortLegsByTravelTime, travelTimeText } from "./resultView";
 import { SHOP_LIST_TITLE, sortShopsForObjective, topShopBadge } from "./shopRanking";
 import { selectedShop, shopShareText } from "./shops";
 import { useGooglePlaceId } from "./useGooglePlaceId";
 
 export const SHOP_PAGE_SIZE = 10;
 const COMPACT_LEG_THRESHOLD = 5;
-
-async function copyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    try {
-      const area = document.createElement("textarea");
-      area.value = text;
-      area.setAttribute("readonly", "");
-      area.style.position = "fixed";
-      area.style.opacity = "0";
-      document.body.appendChild(area);
-      area.select();
-      const ok = document.execCommand("copy");
-      area.remove();
-      return ok;
-    } catch {
-      return false;
-    }
-  }
-}
 
 /** Ranked real shops with optional category tabs and progressive "+10" reveal. */
 export default function ShopList({
@@ -105,7 +84,7 @@ export default function ShopList({
   const showCollapse = visibleCount > SHOP_PAGE_SIZE && remaining === 0 && filtered.length > SHOP_PAGE_SIZE;
 
   const copy = (mode: "copy" | "share" = "copy") => {
-    void copyText(text).then((ok) => setCopyStatus({ mode, ok }));
+    void copyToClipboard(text).then((ok) => setCopyStatus({ mode, ok }));
   };
 
   return (
@@ -149,13 +128,17 @@ export default function ShopList({
           const on = shop.place_id === selected.place_id;
           const pressing = pressingId === shop.place_id;
           const where = formatLocation(shop.county, shop.district);
-          const sortedLegs = [...shop.friends].sort((a, b) => a.distance_m - b.distance_m);
+          const sortedLegs = sortLegsByTravelTime(shop.friends);
           const compactLegs = !on && !pressing && sortedLegs.length > COMPACT_LEG_THRESHOLD;
           const isTop = shop.place_id === ordered[0]?.place_id;
           const avgDist =
             sortedLegs.length > 0
               ? sortedLegs.reduce((sum, leg) => sum + leg.distance_m, 0) / sortedLegs.length
               : 0;
+          const avgDurS =
+            hasFiniteDuration(shop.total_duration_s) && shop.friends.length > 0
+              ? shop.total_duration_s / shop.friends.length
+              : null;
           return (
             <li key={shop.place_id}>
               <button
@@ -181,8 +164,11 @@ export default function ShopList({
                 </span>
                 {compactLegs ? (
                   <span className="shop-list__summary">
-                    最遠 {driveTimeText(shop.max_distance_m).replace(/^約\s*/, "")} · 平均{" "}
-                    {driveTimeText(avgDist).replace(/^約\s*/, "")} · 總距 {formatKm(shop.total_distance_m)}
+                    最遠{" "}
+                    {travelTimeText(shop.max_duration_s, shop.max_distance_m).replace(/^約\s*/, "")}{" "}
+                    · 平均{" "}
+                    {travelTimeText(avgDurS, avgDist).replace(/^約\s*/, "")}{" "}
+                    · 總距 {formatKm(shop.total_distance_m)}
                   </span>
                 ) : (
                   <span className="shop-list__legs">
@@ -191,7 +177,10 @@ export default function ShopList({
                       const dotColor = hex
                         ? `rgb(${schemeRouteColor(hex, scheme).join(", ")})`
                         : undefined;
-                      const compactTime = driveTimeText(leg.distance_m).replace(/^約\s*/, "");
+                      const compactTime = travelTimeText(leg.duration_s, leg.distance_m).replace(
+                        /^約\s*/,
+                        "",
+                      );
                       return (
                         <span key={leg.friend_id} className="shop-list__leg">
                           {dotColor && (

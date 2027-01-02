@@ -1,9 +1,9 @@
-import type { Objective } from "../types/api";
+import type { Objective, TravelMode } from "../types/api";
 import type { RoomLocationMode } from "../rooms/protocol";
 import type { ShopCategoryId } from "./shopCategories";
 import { fixedCheckPoints, meetingCheckPoints, type Checks } from "./checks";
 import { isDestinationId, type Destination } from "./destination";
-import { MAX_FRIENDS, addFriend, friendPlaced, moveFriend, removeFriend, renameFriend, type Friend } from "./friends";
+import { MAX_FRIENDS, addFriend, friendPlaced, moveFriend, removeFriend, renameFriend, setFriendMode, type Friend } from "./friends";
 import { placeFriendName } from "./search";
 
 export type Mode = "meeting" | "fixed";
@@ -12,6 +12,8 @@ export interface ObjectiveSummary {
   objective: Objective;
   total_distance_m: number;
   max_distance_m: number;
+  total_duration_s?: number | null;
+  max_duration_s?: number | null;
 }
 
 /** Result slot shared by both modes. R is the run type (App uses MapRun); kept generic so this module stays free of map code. */
@@ -86,7 +88,17 @@ export type SessionAction<R> =
   | { type: "undoRemove"; tab: Mode }
   | { type: "dismissUndo"; tab: Mode }
   | { type: "renameFriend"; tab: Mode; id: string; name: string }
-  | { type: "setObjective"; objective: Objective; summary?: { total_distance_m: number; max_distance_m: number } }
+  | { type: "setFriendMode"; tab: Mode; id: string; mode: TravelMode }
+  | {
+      type: "setObjective";
+      objective: Objective;
+      summary?: {
+        total_distance_m: number;
+        max_distance_m: number;
+        total_duration_s?: number | null;
+        max_duration_s?: number | null;
+      };
+    }
   | { type: "toggleCategory"; id: ShopCategoryId }
   | { type: "setCategories"; categories: ShopCategoryId[] }
   | {
@@ -439,6 +451,22 @@ export function sessionReducer<R>(s: Session<R>, a: SessionAction<R>): Session<R
       return {
         ...s,
         fixed: { ...s.fixed, friends: renameFriend(s.fixed.friends, a.id, a.name) },
+      };
+    }
+
+    case "setFriendMode": {
+      if (a.tab === "meeting" && s.room.selfId !== null && a.id !== s.room.selfId) return s;
+      if (a.tab === "meeting") {
+        const nextMeeting = edited(s.meeting);
+        return {
+          ...s,
+          meeting: { ...nextMeeting, friends: setFriendMode(s.meeting.friends, a.id, a.mode) },
+        };
+      }
+      const nextFixed = edited(s.fixed);
+      return {
+        ...s,
+        fixed: { ...nextFixed, friends: setFriendMode(s.fixed.friends, a.id, a.mode) },
       };
     }
 

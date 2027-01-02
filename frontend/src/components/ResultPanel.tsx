@@ -3,8 +3,20 @@ import { Check, Navigation, Share } from "lucide-react";
 import { selectedPointLabel } from "../map/pointLabel";
 import { schemeRouteColor, useColorScheme } from "../theme";
 import type { SolveOk } from "../types/api";
+import { copyToClipboard } from "./clipboard";
 import { formatCoord, formatKm, formatLocation, formatMeters, formatMs } from "./format";
-import { allDriveTimesSummary, cleanNotes, driveTimeText, rankFriends, travelImbalanceHint } from "./resultView";
+import {
+  allDriveTimesSummary,
+  cleanNotes,
+  driveTimeText,
+  effectiveDurationS,
+  formatDurationSeconds,
+  hasAllRealDurations,
+  hasRealDuration,
+  hasScooterFriend,
+  rankFriends,
+  travelImbalanceHint,
+} from "./resultView";
 import { useGooglePlaceId } from "./useGooglePlaceId";
 
 const COMPACT_RANKED_THRESHOLD = 8;
@@ -24,25 +36,7 @@ export async function sharePlace(
       if (e instanceof DOMException && e.name === "AbortError") return "aborted";
     }
   }
-  try {
-    await navigator.clipboard.writeText(`${text}\n${url}`);
-    return "copied";
-  } catch {
-    try {
-      const area = document.createElement("textarea");
-      area.value = `${text}\n${url}`;
-      area.setAttribute("readonly", "");
-      area.style.position = "fixed";
-      area.style.opacity = "0";
-      document.body.appendChild(area);
-      area.select();
-      const ok = document.execCommand("copy");
-      area.remove();
-      return ok ? "copied" : "failed";
-    } catch {
-      return "failed";
-    }
-  }
+  return (await copyToClipboard(`${text}\n${url}`)) ? "copied" : "failed";
 }
 
 export default function ResultPanel({
@@ -80,15 +74,40 @@ export default function ResultPanel({
 
   const m = result.meeting;
   const ranked = rankFriends(result);
-  const minDistance = ranked[0]?.distance_m ?? 0;
-  const maxDistance = ranked[ranked.length - 1]?.distance_m ?? Math.max(result.max_distance_m, 1);
-  const barScale = Math.max(maxDistance, 1);
-  const avgDistance =
-    ranked.length > 0 ? ranked.reduce((sum, f) => sum + f.distance_m, 0) / ranked.length : 0;
-  const avgPct = ranked.length >= 2 ? Math.min(96, Math.max(4, (avgDistance / barScale) * 100)) : null;
-  const avgMin = ranked.length >= 2 ? Math.max(1, Math.round((avgDistance / 1000 / 40) * 60)) : null;
-  const minMin = driveTimeText(minDistance).replace(/^約\s*/, "");
-  const maxMin = driveTimeText(maxDistance).replace(/^約\s*/, "");
+  const allHaveDur = hasAllRealDurations(result);
+  const metricOf = (f: (typeof ranked)[number]) =>
+    allHaveDur ? (f.duration_s as number) : f.distance_m;
+  const minMetric = ranked[0] ? metricOf(ranked[0]) : 0;
+  const maxMetric = ranked[ranked.length - 1]
+    ? metricOf(ranked[ranked.length - 1]!)
+    : Math.max(allHaveDur ? (result.max_duration_s ?? 1) : result.max_distance_m, 1);
+  const barScale = Math.max(maxMetric, 1);
+  const avgMetric =
+    ranked.length > 0 ? ranked.reduce((sum, f) => sum + metricOf(f), 0) / ranked.length : 0;
+  const avgPct = ranked.length >= 2 ? Math.min(96, Math.max(4, (avgMetric / barScale) * 100)) : null;
+  const hasDur = hasRealDuration(result);
+  const avgDurS =
+    result.friends.length > 0
+      ? result.friends.reduce(
+          (sum, f) =>
+            sum + effectiveDurationS(f.duration_s, f.distance_m, f.mode === "scooter" ? "scooter" : "car"),
+          0,
+        ) / result.friends.length
+      : null;
+  const avgMin =
+    ranked.length >= 2 && avgDurS !== null ? Math.max(1, Math.round(avgDurS / 60)) : null;
+  const minDurS = allHaveDur ? Math.min(...result.friends.map((f) => f.duration_s as number)) : null;
+  const maxDurS = allHaveDur ? Math.max(...result.friends.map((f) => f.duration_s as number)) : null;
+  const minMin = (
+    minDurS !== null
+      ? formatDurationSeconds(minDurS)
+      : (ranked[0]?.driveText ?? driveTimeText(result.max_distance_m))
+  ).replace(/^約\s*/, "");
+  const maxMin = (
+    maxDurS !== null
+      ? formatDurationSeconds(maxDurS)
+      : (ranked[ranked.length - 1]?.driveText ?? driveTimeText(result.max_distance_m))
+  ).replace(/^約\s*/, "");
   const isCompactable = ranked.length > COMPACT_RANKED_THRESHOLD;
   const displayedRanked =
     !isCompactable || showAllRanked
@@ -109,6 +128,10 @@ export default function ResultPanel({
   const googlePlaceId = useGooglePlaceId(m);
   const href = selectedPointLabel({ ...m, googlePlaceId }).href;
   const who = allDriveTimesSummary(result);
+  const mixedMode = hasScooterFriend(result);
+  const farthest = ranked.find((f) => f.farthest) ?? ranked[ranked.length - 1];
+  const farthestVerb = farthest?.mode === "scooter" ? "騎車" : "開車";
+  const farthestTime = farthest ? farthest.driveText : driveTimeText(result.max_distance_m);
 
   return (
     <section className="result">
@@ -120,7 +143,7 @@ export default function ResultPanel({
         <p className="result-hero__summary">
           {m.name && <span className="result-hero__loc">{locationText}</span>}
           <span className="result-hero__stats">
-            <span className="nowrap">最遠開車{driveTimeText(result.max_distance_m)}</span>
+            <span className="nowrap">最遠{mixedMode ? farthestVerb : "開車"}{farthestTime}</span>
             {" · "}
             <span className="nowrap">總距離 {formatKm(result.total_distance_m)}</span>
           </span>
@@ -173,7 +196,7 @@ export default function ResultPanel({
                 )}
                 {ranked.map((f) => {
                   const [r, g, b] = schemeRouteColor(f.color, scheme);
-                  const pct = Math.max(2, Math.min(98, (f.distance_m / barScale) * 100));
+                  const pct = Math.max(2, Math.min(98, (metricOf(f) / barScale) * 100));
                   const active = highlightedFriendId === f.friend_id;
                   return (
                     <span
@@ -190,8 +213,8 @@ export default function ResultPanel({
             {displayedRanked.map((f) => {
               const [r, g, b] = schemeRouteColor(f.color, scheme);
               const color = `rgb(${r}, ${g}, ${b})`;
-              const isNearest = ranked.length >= 2 && f.distance_m === minDistance;
-              const pct = Math.max(4, Math.min(100, (f.distance_m / barScale) * 100));
+              const isNearest = ranked.length >= 2 && metricOf(f) === minMetric;
+              const pct = Math.max(4, Math.min(100, (metricOf(f) / barScale) * 100));
               const isHighlighted = highlightedFriendId === f.friend_id;
               const isPinned = pinnedFriendId === f.friend_id;
               return (
@@ -222,11 +245,12 @@ export default function ResultPanel({
                       <span className="swatch" style={{ background: color }} aria-hidden />
                       <span className="ranked__name">
                         <strong>{f.name}</strong>
+                        {f.mode === "scooter" && <span className="tag">機車</span>}
                         {ranked.length >= 2 && f.farthest && <span className="tag tag--amber">最遠</span>}
                         {objective === "min_sum" && isNearest && !f.farthest && <span className="tag tag--jade">最近</span>}
                       </span>
                       <span className="ranked__metric">
-                        <span className="ranked__drive">開車{f.driveText}</span>
+                        <span className="ranked__drive">{f.mode === "scooter" ? "騎車" : "開車"}{f.driveText}</span>
                         <span className="ranked__dist muted">{f.distanceText}</span>
                       </span>
                     </div>
@@ -257,8 +281,12 @@ export default function ResultPanel({
           )}
           <p className="hint result-legs__caption">
             {ranked.length > 10
-              ? "超過 10 位時路線先以柔和灰線顯示，移到或點選名字可高亮路線。時間以平均時速 40 公里粗估。"
-              : "開車時間以平均時速 40 公里粗估，不是導航時間"}
+              ? hasDur
+                ? "超過 10 位時路線先以柔和灰線顯示，移到或點選名字可高亮路線。時間依道路等級均速粗估，供比較參考；實際導航請以 Google 地圖為準。"
+                : "超過 10 位時路線先以柔和灰線顯示，移到或點選名字可高亮路線。時間以平均時速 40 公里粗估。"
+              : hasDur
+                ? "時間依道路等級均速粗估，供比較誰較遠參考；實際導航與即時路況請以 Google 地圖為準"
+                : "開車時間以平均時速 40 公里粗估，不是導航時間"}
           </p>
         </div>
       )}

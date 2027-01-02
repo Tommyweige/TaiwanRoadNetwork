@@ -1,3 +1,4 @@
+import type { TravelMode } from "../types/api";
 import {
   ROOM_MOVE_INTERVAL_MS,
   parseServerMessage,
@@ -12,6 +13,19 @@ export interface RoomSocket {
   close(): void;
   addEventListener(type: "open" | "message" | "close" | "error", listener: (event: { data?: unknown }) => void): void;
   removeEventListener(type: "open" | "message" | "close" | "error", listener: (event: { data?: unknown }) => void): void;
+}
+
+/** Seam for opening room sockets: real WebSocket in production, in-memory fake in tests. */
+export interface RoomSocketAdapter {
+  connect(url: string): RoomSocket;
+}
+
+export function createWebSocketAdapter(): RoomSocketAdapter {
+  return {
+    connect(url: string): RoomSocket {
+      return new WebSocket(url) as unknown as RoomSocket;
+    },
+  };
 }
 
 const OPEN = 1;
@@ -89,6 +103,10 @@ export class RoomConnection {
 
   setLocationMode(mode: RoomLocationMode): void {
     this.send({ op: "set_mode", location_mode: mode });
+  }
+
+  setTravelMode(mode: TravelMode): void {
+    this.send({ op: "set_travel_mode", mode });
   }
 
   leave(): void {

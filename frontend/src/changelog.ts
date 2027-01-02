@@ -5,9 +5,18 @@ export interface ChangelogEntry {
   items: string[];
 }
 
-export const APP_VERSION: string = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "1.4.6";
+export const APP_VERSION: string = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "1.5.0";
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
+  {
+    version: "1.5.0",
+    date: "2027-01-02",
+    headline: "新增汽車／機車模式，路線改依道路等級均速估算",
+    items: [
+      "支援每位朋友個別切換「汽車」或「機車（白牌普通重機）」模式（含多人房間即時同步）：機車自動避開國道、快速道路與禁行機車路段，吸附時也不會誤吸到高架上。",
+      "依台灣道路等級均速估算車程（汽車會自動走國道／快速道路），純路口集合點自動排除高架與交流道節點；結果明確標示為粗估比較用，實際導航與即時路況請以 Google 地圖為準。",
+    ],
+  },
   {
     version: "1.4.6",
     date: "2027-01-01",

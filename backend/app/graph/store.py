@@ -17,6 +17,10 @@ import pandas as pd
 import shapely
 from shapely import STRtree
 
+from app.algorithms.weights import route_speeds_array
+
+EXPRESSWAY_HIGHWAYS = frozenset({"motorway", "motorway_link", "trunk", "trunk_link"})
+
 # Metres per degree, chosen so a buffer of ``buffer_m`` metres in degrees is never shorter
 # than ``buffer_m`` on the WGS84 ellipsoid:
 # - latitude: one degree is shortest at the equator, 110 574 m;
@@ -89,9 +93,36 @@ class RoadGraph:
         self.edge_to = edges["to_node"].to_numpy(dtype=np.int64)
         self.edge_length = edges["length_m"].to_numpy(dtype=np.float64)
         self.edge_oneway = edges["oneway"].to_numpy(dtype=bool)
+        self.has_scooter_mask = "scooter_ok" in edges.columns
+        self.edge_scooter_ok = (
+            edges["scooter_ok"].fillna(True).to_numpy(dtype=bool)
+            if self.has_scooter_mask
+            else np.ones(len(edges), dtype=bool)
+        )
+        highways = edges["highway"].tolist() if "highway" in edges.columns else [""] * len(edges)
+        hw_lower = [str(h or "").strip().lower() for h in highways]
+        self.edge_speed_car_mps = route_speeds_array(highways, "car") / 3.6
+        self.edge_speed_scooter_mps = route_speeds_array(highways, "scooter") / 3.6
+        self.edge_time_car_s = self.edge_length / self.edge_speed_car_mps
+        self.edge_time_scooter_s = np.where(
+            self.edge_scooter_ok,
+            self.edge_length / self.edge_speed_scooter_mps,
+            np.inf,
+        )
         self.edge_geoms = edges.geometry.to_numpy()
         self.edge_from_pos = self._node_pos(self.edge_from)
         self.edge_to_pos = self._node_pos(self.edge_to)
+        # Intersections touching at least one surface (non-expressway) road are valid meeting spots.
+        surface_edge = np.fromiter(
+            (h not in EXPRESSWAY_HIGHWAYS for h in hw_lower),
+            dtype=bool,
+            count=len(hw_lower),
+        )
+        meeting_ok = np.zeros(len(self.node_id), dtype=bool)
+        if surface_edge.any():
+            meeting_ok[self.edge_from_pos[surface_edge]] = True
+            meeting_ok[self.edge_to_pos[surface_edge]] = True
+        self.node_meeting_ok = meeting_ok
         self.max_edge_id = int(edge_id[-1]) if len(edge_id) else -1
         # STRtree indices are positions in edge_geoms, which equal edge ids.
         self.tree = STRtree(self.edge_geoms)

@@ -19,7 +19,6 @@ import logging
 import math
 import os
 import sqlite3
-import threading
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -28,7 +27,11 @@ from pathlib import Path
 import httpx
 
 from app.places.categories import SHOP_CATEGORIES
-from app.places.rank import _is_meetup_friendly
+from app.places.google_transport import (
+    GOOGLE_PLACES_TEXT_SEARCH_URL,
+    GooglePlacesTransport,
+)
+from app.places.rank import is_meetup_friendly
 from app.ratelimit import SlidingWindowLimiter
 
 logger = logging.getLogger(__name__)
@@ -38,7 +41,12 @@ GOOGLE_PRO_FIELD_MASK = (
     "places.id,places.displayName,places.location,"
     "places.businessStatus,places.formattedAddress"
 )
-GOOGLE_PLACES_TEXT_SEARCH_URL = "https://places.googleapis.com/v1/places:searchText"
+_QUOTA_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS pro_search_quota (
+    period_key TEXT PRIMARY KEY,
+    count INTEGER NOT NULL
+)
+"""
 
 # Default hard caps allow launch-day bursts up to 950/day (Console cap: 1,000/day)
 # while strictly locking monthly Pro usage at 4,500/month (below the 5,000 free tier).
@@ -119,30 +127,30 @@ class GoogleProTextSearch:
         enabled: bool | None = None,
         client: httpx.Client | None = None,
     ) -> None:
-        self._explicit_key = api_key
         self._explicit_daily_cap = daily_cap
         self._explicit_monthly_cap = monthly_cap
         self._explicit_enabled = enabled
-        self._quota_db_path = Path(quota_db_path) if quota_db_path is not None else None
-        self._client = client
-        self._owned_client: httpx.Client | None = None
-        self._client_lock = threading.Lock()
+        self._transport = GooglePlacesTransport(
+            api_key=api_key,
+            db_path=quota_db_path,
+            schema_sql=_QUOTA_SCHEMA_SQL,
+            timeout_s=REQUEST_TIMEOUT_SECONDS,
+            client=client,
+            db_unavailable_warning=(
+                "Google Pro quota SQLite unavailable; using in-memory fallback."
+            ),
+        )
         ip_cap = (
             per_ip_hourly_cap
             if per_ip_hourly_cap is not None
             else _env_int("GOOGLE_PRO_PER_IP_HOURLY_CAP", DEFAULT_PER_IP_HOURLY_CAP)
         )
         self._ip_limiter = SlidingWindowLimiter(ip_cap, 3600.0) if ip_cap > 0 else None
-        self._lock = threading.Lock()
-        self._conn: sqlite3.Connection | None = None
         self._mem_counts: dict[str, int] = {}
-        self._init_db()
 
     @property
     def api_key(self) -> str:
-        if self._explicit_key is not None:
-            return self._explicit_key.strip()
-        return (os.environ.get("GOOGLE_PLACES_API_KEY") or "").strip()
+        return self._transport.api_key
 
     @property
     def enabled(self) -> bool:
@@ -162,28 +170,6 @@ class GoogleProTextSearch:
             return self._explicit_monthly_cap
         return _env_int("GOOGLE_PRO_MONTHLY_CAP", DEFAULT_MONTHLY_CAP)
 
-    def _init_db(self) -> None:
-        if self._quota_db_path is None:
-            return
-        try:
-            self._quota_db_path.parent.mkdir(parents=True, exist_ok=True)
-            conn = sqlite3.connect(str(self._quota_db_path), check_same_thread=False)
-            conn.execute("PRAGMA busy_timeout = 5000;")
-            conn.execute("PRAGMA journal_mode=WAL;")
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS pro_search_quota (
-                    period_key TEXT PRIMARY KEY,
-                    count INTEGER NOT NULL
-                )
-                """
-            )
-            conn.commit()
-            self._conn = conn
-        except (sqlite3.Error, OSError):
-            logger.warning("Google Pro quota SQLite unavailable; using in-memory fallback.")
-            self._conn = None
-
     def _reserve_calls(self, n: int, now: float) -> bool:
         """Atomically reserve ``n`` Pro API calls against daily and monthly hard caps."""
         if n <= 0:
@@ -193,42 +179,42 @@ class GoogleProTextSearch:
         if d_cap <= 0 or m_cap <= 0 or n > d_cap or n > m_cap:
             return False
         day_key, month_key = _utc_keys(now)
-        with self._lock:
-            if self._conn is not None:
+        with self._transport.db() as conn:
+            if conn is not None:
                 try:
-                    self._conn.execute("BEGIN IMMEDIATE")
-                    row_d = self._conn.execute(
+                    conn.execute("BEGIN IMMEDIATE")
+                    row_d = conn.execute(
                         "SELECT count FROM pro_search_quota WHERE period_key = ?",
                         (f"day:{day_key}",),
                     ).fetchone()
-                    row_m = self._conn.execute(
+                    row_m = conn.execute(
                         "SELECT count FROM pro_search_quota WHERE period_key = ?",
                         (f"month:{month_key}",),
                     ).fetchone()
                     used_d = int(row_d[0]) if row_d else 0
                     used_m = int(row_m[0]) if row_m else 0
                     if used_d + n > d_cap or used_m + n > m_cap:
-                        self._conn.rollback()
+                        conn.rollback()
                         return False
-                    self._conn.execute(
+                    conn.execute(
                         """
                         INSERT INTO pro_search_quota (period_key, count) VALUES (?, ?)
                         ON CONFLICT(period_key) DO UPDATE SET count = count + excluded.count
                         """,
                         (f"day:{day_key}", n),
                     )
-                    self._conn.execute(
+                    conn.execute(
                         """
                         INSERT INTO pro_search_quota (period_key, count) VALUES (?, ?)
                         ON CONFLICT(period_key) DO UPDATE SET count = count + excluded.count
                         """,
                         (f"month:{month_key}", n),
                     )
-                    self._conn.commit()
+                    conn.commit()
                     return True
                 except sqlite3.Error:
                     try:
-                        self._conn.rollback()
+                        conn.rollback()
                     except sqlite3.Error:
                         pass
                     logger.warning("Google Pro quota reservation failed; failing closed.")
@@ -245,14 +231,14 @@ class GoogleProTextSearch:
     def usage(self, now: float | None = None) -> dict[str, int]:
         """Current UTC daily and monthly Pro call counts alongside configured caps."""
         day_key, month_key = _utc_keys(time.time() if now is None else now)
-        with self._lock:
-            if self._conn is not None:
+        with self._transport.db() as conn:
+            if conn is not None:
                 try:
-                    row_d = self._conn.execute(
+                    row_d = conn.execute(
                         "SELECT count FROM pro_search_quota WHERE period_key = ?",
                         (f"day:{day_key}",),
                     ).fetchone()
-                    row_m = self._conn.execute(
+                    row_m = conn.execute(
                         "SELECT count FROM pro_search_quota WHERE period_key = ?",
                         (f"month:{month_key}",),
                     ).fetchone()
@@ -271,34 +257,6 @@ class GoogleProTextSearch:
             "monthly_used": used_m,
             "monthly_cap": self.monthly_cap,
         }
-
-    def _http_client(self) -> httpx.Client:
-        if self._client is not None:
-            return self._client
-        with self._client_lock:
-            if self._owned_client is None:
-                self._owned_client = httpx.Client(
-                    timeout=REQUEST_TIMEOUT_SECONDS,
-                    limits=httpx.Limits(max_connections=8, max_keepalive_connections=4),
-                )
-            return self._owned_client
-
-    def _post(self, headers: dict[str, str], payload: dict) -> tuple[dict | None, int | None]:
-        try:
-            resp = self._http_client().post(
-                GOOGLE_PLACES_TEXT_SEARCH_URL,
-                headers=headers,
-                json=payload,
-                timeout=REQUEST_TIMEOUT_SECONDS,
-            )
-            if resp.status_code != 200:
-                logger.warning("Google Text Search Pro returned HTTP %s", resp.status_code)
-                return None, resp.status_code
-            body = resp.json()
-            return (body if isinstance(body, dict) else None), 200
-        except (httpx.HTTPError, ValueError):
-            logger.warning("Google Text Search Pro request failed.")
-            return None, None
 
     def search(
         self,
@@ -352,7 +310,12 @@ class GoogleProTextSearch:
                     }
                 },
             }
-            body, status = self._post(headers, payload)
+            body, status = self._transport.post_json(
+                url=GOOGLE_PLACES_TEXT_SEARCH_URL,
+                headers=headers,
+                payload=payload,
+                log_label="Google Text Search Pro",
+            )
             if status in {401, 403, 429}:
                 break
             if body is None:
@@ -389,7 +352,7 @@ class GoogleProTextSearch:
                 if gid_clean in by_id:
                     continue
                 clean_name = _clean_display_name(name)
-                if not clean_name or not _is_meetup_friendly(clean_name, {cid}, {cid}):
+                if not clean_name or not is_meetup_friendly(clean_name, {cid}, {cid}):
                     continue
                 addr = item.get("formattedAddress")
                 by_id[gid_clean] = LiveGooglePlace(
@@ -408,11 +371,4 @@ class GoogleProTextSearch:
         return list(by_id.values())
 
     def close(self) -> None:
-        with self._client_lock:
-            if self._owned_client is not None:
-                self._owned_client.close()
-                self._owned_client = None
-        with self._lock:
-            if self._conn is not None:
-                self._conn.close()
-                self._conn = None
+        self._transport.close()

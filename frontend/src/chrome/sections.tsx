@@ -17,6 +17,7 @@ import {
   roomInviteCopyText,
 } from "../rooms/roomLink";
 import ResultPanel, { MeetingDetails, ResultNotes } from "../components/ResultPanel";
+import { hasRealDuration, hasScooterFriend } from "../components/resultView";
 import ShopList from "../components/ShopList";
 import SolveControls, { OBJECTIVE_LABEL, ShopCategories } from "../components/SolveControls";
 import { SHOP_CATEGORIES, type ShopCategoryId } from "../components/shopCategories";
@@ -24,11 +25,12 @@ import { solveProgressPercent } from "../components/solveProgress";
 import { DESTINATION_COLOR, DESTINATION_ID, destinationName } from "../components/destination";
 import { OFF_ISLAND_MESSAGE } from "../map/island";
 import { scrollBehavior } from "../map/motion";
-import { resultSummary } from "./resultSummary";
-import type { ChromeModel } from "./model";
+import type { ChromeModel, ChromeViewModel } from "./model";
+import { activeResultSummary, hasReadyResult, isInRoom } from "./sharedShell";
 
 export function ModeSegments({ model }: { model: ChromeModel }) {
-  const tabs: { value: ChromeModel["mode"]; label: string }[] = [
+  const { view } = model;
+  const tabs: { value: ChromeViewModel["mode"]; label: string }[] = [
     { value: "meeting", label: "找集合點" },
     { value: "fixed", label: "到指定地點" },
   ];
@@ -43,13 +45,13 @@ export function ModeSegments({ model }: { model: ChromeModel }) {
     event.preventDefault();
     const target = tabs[next];
     if (!target) return;
-    model.onMode(target.value);
+    view.onMode(target.value);
     tabRefs.current[next]?.focus();
   };
   return (
     <div className="chrome-segments" role="tablist" aria-label="模式">
       {tabs.map((tab, i) => {
-        const selected = model.mode === tab.value;
+        const selected = view.mode === tab.value;
         return (
           <button
             key={tab.value}
@@ -63,7 +65,7 @@ export function ModeSegments({ model }: { model: ChromeModel }) {
             aria-controls="mode-panel"
             tabIndex={selected ? 0 : -1}
             className={selected ? "is-selected" : undefined}
-            onClick={() => model.onMode(tab.value)}
+            onClick={() => view.onMode(tab.value)}
             onKeyDown={(event) => onKeyDown(event, i)}
           >
             {tab.label}
@@ -76,18 +78,19 @@ export function ModeSegments({ model }: { model: ChromeModel }) {
 
 /** A room that is gone, or a link that cannot be a room: one callout, at the top, either way. */
 export function RoomExpiredCallout({ model }: { model: ChromeModel }) {
-  const badLink = model.room.linkError !== null;
-  if (!model.room.roomExpired && !badLink) return null;
+  const { panel } = model.room;
+  const badLink = panel.linkError !== null;
+  if (!panel.roomExpired && !badLink) return null;
   return (
     <div className="room-expired-callout" role="alert">
       <p className="room-expired-callout__title">
         {badLink ? ROOM_PATH_INVALID.replace("。", "") : ROOM_EXPIRED_HEADLINE}
       </p>
       <p className="room-expired-callout__body">{badLink ? ROOM_LINK_BAD_DETAIL : ROOM_EXPIRED_DETAIL}</p>
-      <button type="button" className="primary" onClick={model.room.onStartNewRoom}>
+      <button type="button" className="primary" onClick={panel.onStartNewRoom}>
         開新房間
       </button>
-      <button type="button" className="link" onClick={model.room.onGoHome}>
+      <button type="button" className="link" onClick={panel.onGoHome}>
         自己先用
       </button>
     </div>
@@ -95,28 +98,30 @@ export function RoomExpiredCallout({ model }: { model: ChromeModel }) {
 }
 
 export function RoomReconnecting({ model }: { model: ChromeModel }) {
-  if (!model.room.reconnectMessage) return null;
+  const msg = model.room.panel.reconnectMessage;
+  if (!msg) return null;
   return (
     <p className="room-reconnecting" role="status">
-      {model.room.reconnectMessage}
+      {msg}
     </p>
   );
 }
 
 /** What the search and placement report back: off the island, moved to a road, reconnecting. */
 export function StatusRail({ model, className = "status-rail" }: { model: ChromeModel; className?: string }) {
-  const status = model.room.reconnectMessage || model.offIsland || model.searchNote;
+  const { search, room } = model;
+  const status = room.panel.reconnectMessage || search.offIsland || search.note;
   return (
     <div className={status ? className : `${className} is-empty`}>
       <RoomReconnecting model={model} />
-      {model.offIsland && (
+      {search.offIsland && (
         <p className="warn" role="alert">
           {OFF_ISLAND_MESSAGE}
         </p>
       )}
-      {model.searchNote && (
+      {search.note && (
         <p className="hint" role="status">
-          {model.searchNote}
+          {search.note}
         </p>
       )}
     </div>
@@ -128,16 +133,17 @@ export function StatusRail({ model, className = "status-rail" }: { model: Chrome
  * capsule stays one row tall and shows the status as a floating toast below it instead.
  */
 export function SearchBlock({ model, status = true }: { model: ChromeModel; status?: boolean }) {
-  const gpsOnly = model.room.selfId !== null && model.room.locationMode === "gps";
+  const { view, search, room } = model;
+  const gpsOnly = room.panel.selfId !== null && room.panel.locationMode === "gps";
   return (
     <div className="chrome-search">
       <Search className="chrome-search__glyph" size={20} strokeWidth={2} aria-hidden />
       <PlaceSearch
-        mode={model.mode}
-        points={model.points}
-        onPick={model.onSearchPick}
-        onOffIsland={model.onOffIsland}
-        getViewbox={model.getViewbox}
+        mode={view.mode}
+        points={search.points}
+        onPick={search.onPick}
+        onOffIsland={search.onOffIsland}
+        getViewbox={search.getViewbox}
         gpsOnly={gpsOnly}
       />
       {status && <StatusRail model={model} />}
@@ -147,50 +153,52 @@ export function SearchBlock({ model, status = true }: { model: ChromeModel; stat
 
 /** This browser's own pin in a shared room, if any. */
 function selfFriend(model: ChromeModel) {
-  const selfId = model.room.selfId;
-  return selfId === null ? undefined : model.friends.find((friend) => friend.id === selfId);
+  const selfId = model.room.panel.selfId;
+  return selfId === null ? undefined : model.friends.list.find((friend) => friend.id === selfId);
 }
 
 /** What to do next when there is nothing to compute yet. Null once the main button can run. */
 function nextStep(model: ChromeModel): string | null {
-  const inRoom = model.room.selfId !== null;
-  const gpsOnly = inRoom && model.room.locationMode === "gps";
-  if (!model.isFixed && selfFriend(model)?.placed === false) {
+  const { friends, solve, room } = model;
+  const inRoom = room.panel.selfId !== null;
+  const gpsOnly = inRoom && room.panel.locationMode === "gps";
+  if (!solve.isFixed && selfFriend(model)?.placed === false) {
     return gpsOnly
       ? "此房間為「僅限 GPS」模式，請按「用我的位置」放置你的點。"
       : "拖曳有藍框的標記到你的位置，或搜尋地點設定你在哪裡。";
   }
-  if (model.isFixed) {
-    if (model.destination === null) return "搜尋或在地圖上點一下，先放目的地。";
-    if (model.friends.length === 0) return `再加入出發的人，1 到 ${MAX_FRIENDS} 位都可以。`;
+  if (solve.isFixed) {
+    if (friends.destination === null) return "搜尋或在地圖上點一下，先放目的地。";
+    if (friends.list.length === 0) return `再加入出發的人，1 到 ${MAX_FRIENDS} 位都可以。`;
     return null;
   }
-  if (model.friends.length === 0) {
+  if (friends.list.length === 0) {
     return inRoom
       ? gpsOnly
         ? "等朋友加入，或按「用我的位置」放自己的點。"
         : "等朋友加入，或在地圖上點一下放自己的位置。"
       : "點地圖或搜尋，加入第一位朋友。";
   }
-  if (model.friends.length === 1) return inRoom ? "等另一位朋友加入後就能找集合點。" : "再加一位朋友就能找集合點。";
+  if (friends.list.length === 1) return inRoom ? "等另一位朋友加入後就能找集合點。" : "再加一位朋友就能找集合點。";
   return null;
 }
 
 /** Collapsed-sheet status once the main button can run. */
 function readyLine(model: ChromeModel): string | null {
-  if (model.isFixed) return model.canFixed ? `${model.friends.length} 人出發 · 可以計算了` : null;
-  return model.canSolve ? `${model.friends.filter(friendPlaced).length} 位朋友 · 可以計算了` : null;
+  const { friends, solve } = model;
+  if (solve.isFixed) return solve.canFixed ? `${friends.list.length} 人出發 · 可以計算了` : null;
+  return solve.canSolve ? `${friends.list.filter(friendPlaced).length} 位朋友 · 可以計算了` : null;
 }
 
 /** Why the main button is off: every point that cannot be used, in one sentence. */
 function PlacementWarning({ model, text }: { model: ChromeModel; text: string }) {
-  const destination = model.isFixed && model.warnings[DESTINATION_ID] !== undefined;
+  const destination = model.solve.isFixed && model.friends.warnings[DESTINATION_ID] !== undefined;
   return (
     <div className="placement-warning" role="alert">
       <TriangleAlert size={18} aria-hidden className="placement-warning__icon" />
       <p>{text}</p>
       {destination && (
-        <button type="button" className="link" onClick={model.onResetDestination}>
+        <button type="button" className="link" onClick={model.friends.onResetDestination}>
           重新放目的地
         </button>
       )}
@@ -216,7 +224,7 @@ function renameDismissed(code: string | null): boolean {
  */
 export function RenamePrompt({ model }: { model: ChromeModel }) {
   const self = selfFriend(model);
-  const code = model.room.code;
+  const code = model.room.panel.code;
   const [text, setText] = useState("");
   const [dismissed, setDismissed] = useState(() => renameDismissed(code));
   useEffect(() => setDismissed(renameDismissed(code)), [code]);
@@ -236,7 +244,7 @@ export function RenamePrompt({ model }: { model: ChromeModel }) {
       onSubmit={(event) => {
         event.preventDefault();
         const name = text.trim();
-        if (name !== "") model.onRename(self.id, name);
+        if (name !== "") model.friends.onRename(self.id, name);
       }}
     >
       <p className="sheet-lead__text">大家看到的你叫「{self.name}」。要換成你的名字嗎？</p>
@@ -262,24 +270,25 @@ export function RenamePrompt({ model }: { model: ChromeModel }) {
 
 /** Solve progress: message, bar, cancel and retry. */
 export function SolveWait({ model }: { model: ChromeModel }) {
-  if (!model.waitMessage) return null;
+  const { solve } = model;
+  if (!solve.waitMessage) return null;
   return (
     <div className="solve-wait" role="status">
-      <p className="hint">{model.waitMessage}</p>
-      {model.solvePhase !== "idle" && (
+      <p className="hint">{solve.waitMessage}</p>
+      {solve.phase !== "idle" && (
         <progress
           max={100}
-          value={solveProgressPercent(model.solvePhase, model.solveWaitSeconds, model.prepareProgress) ?? 0}
+          value={solveProgressPercent(solve.phase, solve.waitSeconds, solve.prepareProgress) ?? 0}
           aria-label="搜尋進度"
         />
       )}
-      {model.solving && model.onCancelSolve && (
-        <button type="button" className="outline solve-cancel" onClick={model.onCancelSolve}>
+      {solve.solving && solve.onCancel && (
+        <button type="button" className="outline solve-cancel" onClick={solve.onCancel}>
           取消
         </button>
       )}
-      {model.showSolveRetry && model.onRetrySolve && (
-        <button type="button" className="primary" onClick={model.onRetrySolve}>
+      {solve.showRetry && solve.onRetry && (
+        <button type="button" className="primary" onClick={solve.onRetry}>
           重試
         </button>
       )}
@@ -290,7 +299,8 @@ export function SolveWait({ model }: { model: ChromeModel }) {
 /** Room code, everyone in it (whichever tab is open), and the link to send. */
 function RoomBadge({ model }: { model: ChromeModel }) {
   const [status, setStatus] = useState<"idle" | "copied" | "failed">("idle");
-  const url = model.room.shareUrl;
+  const { room } = model;
+  const url = room.panel.shareUrl;
   useEffect(() => {
     if (status !== "copied") return;
     const timer = window.setTimeout(() => setStatus("idle"), 2000);
@@ -300,7 +310,7 @@ function RoomBadge({ model }: { model: ChromeModel }) {
     <div className="room-badge-row">
       <p className="room-badge">
         <Users size={16} aria-hidden />
-        房間 {model.room.code} · {model.roomMembers} 人
+        房間 {room.panel.code} · {room.members} 人
       </p>
       {url !== null && (
         <button
@@ -308,8 +318,8 @@ function RoomBadge({ model }: { model: ChromeModel }) {
           className="link room-badge__copy"
           onClick={() => {
             const text =
-              model.room.code !== null ? roomInviteCopyText(window.location.origin, model.room.code) : url;
-            void model.room.onCopy(text).then((ok) => {
+              room.panel.code !== null ? roomInviteCopyText(window.location.origin, room.panel.code) : url;
+            void room.panel.onCopy(text).then((ok) => {
               setStatus(ok ? "copied" : "failed");
             });
           }}
@@ -329,23 +339,25 @@ function RoomBadge({ model }: { model: ChromeModel }) {
 
 /** Room friends who have not set a spot yet: the solve leaves them out, so say so. */
 function unplacedNote(model: ChromeModel): string | null {
-  if (model.isFixed || model.room.selfId === null) return null;
-  const waiting = model.friends.filter((friend) => !friendPlaced(friend) && friend.id !== model.room.selfId);
+  const { solve, room, friends } = model;
+  if (solve.isFixed || room.panel.selfId === null) return null;
+  const waiting = friends.list.filter((friend) => !friendPlaced(friend) && friend.id !== room.panel.selfId);
   if (waiting.length === 0) return null;
   const names = waiting.map((friend) => friend.name || "朋友").join("、");
   return `${names} 還沒放位置，這次計算不會算進去。`;
 }
 
 function useScrollTopOnAlert(model: ChromeModel, root: React.RefObject<HTMLDivElement>) {
-  const prevFriends = useRef(model.friends.length);
-  const prevStale = useRef(model.stale);
+  const { view, friends, solve, result, room } = model;
+  const prevFriends = useRef(friends.list.length);
+  const prevStale = useRef(result.stale);
   const alertKey = [
-    model.error,
-    model.notice,
-    model.animationError,
-    model.room.roomExpired ? "expired" : null,
-    model.room.error,
-    model.summaryLine,
+    solve.error,
+    friends.notice,
+    result.animationError,
+    room.panel.roomExpired ? "expired" : null,
+    room.panel.error,
+    friends.summaryLine,
   ].join("|");
   useEffect(() => {
     if (alertKey.replace(/\|/g, "") === "") return;
@@ -353,28 +365,29 @@ function useScrollTopOnAlert(model: ChromeModel, root: React.RefObject<HTMLDivEl
     if (scroller instanceof HTMLElement) scroller.scrollTop = 0;
   }, [alertKey, root]);
   useEffect(() => {
-    const addedFriend = model.friends.length > prevFriends.current;
-    const becameStale = model.stale && !prevStale.current;
-    prevFriends.current = model.friends.length;
-    prevStale.current = model.stale;
+    const addedFriend = friends.list.length > prevFriends.current;
+    const becameStale = result.stale && !prevStale.current;
+    prevFriends.current = friends.list.length;
+    prevStale.current = result.stale;
     if (!addedFriend && !becameStale) return;
-    if (model.view !== "result" && !model.stale) return;
+    if (view.panel !== "result" && !result.stale) return;
     const scroller = root.current?.closest(".chrome-scroll");
     if (scroller instanceof HTMLElement) scroller.scrollTop = 0;
-  }, [model.friends.length, model.stale, model.view, root]);
+  }, [friends.list.length, result.stale, view.panel, root]);
 }
 
 function RoomLeadAlerts({ model }: { model: ChromeModel }) {
+  const { room, solve } = model;
   const waitingNote = unplacedNote(model);
   return (
     <>
       <RoomExpiredCallout model={model} />
-      {model.room.code !== null && model.room.selfId !== null && <RoomBadge model={model} />}
-      {model.isFixed && model.room.selfId !== null && (
+      {isInRoom(room) && <RoomBadge model={model} />}
+      {solve.isFixed && room.panel.selfId !== null && (
         <p className="hint">房間的朋友在「找集合點」，這裡的出發的人只有你看得到。</p>
       )}
       {waitingNote && <p className="hint room-waiting">{waitingNote}</p>}
-      {!model.isFixed && <RenamePrompt model={model} />}
+      {!solve.isFixed && <RenamePrompt model={model} />}
     </>
   );
 }
@@ -387,59 +400,57 @@ function RoomLeadAlerts({ model }: { model: ChromeModel }) {
 export function PhoneTopNotices({ model }: { model: ChromeModel }) {
   const root = useRef<HTMLDivElement>(null);
   useScrollTopOnAlert(model, root);
+  const { view, search, friends, solve, result, room } = model;
 
-  const selfUnplaced = !model.isFixed && selfFriend(model)?.placed === false;
-  const step = model.view === "result" || model.run || model.summaryLine || model.room.roomExpired || model.room.linkError ? null : nextStep(model);
-  const ready = model.view === "edit" && !model.run && !model.summaryLine && !step && !model.solving && !model.error ? readyLine(model) : null;
-  const inRoom = model.room.selfId !== null;
-  const emptyMeeting = !model.isFixed && model.friends.length === 0;
+  const selfUnplaced = !solve.isFixed && selfFriend(model)?.placed === false;
+  const step =
+    view.panel === "result" || result.run || friends.summaryLine || room.panel.roomExpired || room.panel.linkError
+      ? null
+      : nextStep(model);
+  const ready =
+    view.panel === "edit" && !result.run && !friends.summaryLine && !step && !solve.solving && !solve.error
+      ? readyLine(model)
+      : null;
+  const inRoom = room.panel.selfId !== null;
+  const emptyMeeting = !solve.isFixed && friends.list.length === 0;
   const canUseLocation =
-    emptyMeeting || selfUnplaced || (model.isFixed && model.destination !== null && model.friends.length === 0);
+    emptyMeeting || selfUnplaced || (solve.isFixed && friends.destination !== null && friends.list.length === 0);
 
   const showCollapsedPeek =
-    model.view === "result" &&
-    model.sheetSize === "collapsed" &&
-    model.run !== null &&
-    model.shownResult !== null;
+    view.panel === "result" && view.sheetSize === "collapsed" && hasReadyResult(result);
 
-  const peekParts = showCollapsedPeek
-    ? resultSummary({
-        kind: model.isFixed ? "fixed" : "meeting",
-        result: model.shownResult,
-        destinationName: model.shownResult?.meeting.name?.trim() || destinationName(model.destination),
-      })
-    : null;
+  const peekParts = showCollapsedPeek ? activeResultSummary(model) : null;
 
   return (
     <div className="sheet-top-notices" ref={root}>
       <RoomLeadAlerts model={model} />
-      {model.error && (
+      {solve.error && (
         <p className="error" role="alert">
-          {model.error}
+          {solve.error}
         </p>
       )}
-      {model.notice && (
+      {friends.notice && (
         <p className="warn" role="alert">
-          {model.notice}
+          {friends.notice}
         </p>
       )}
       <SolveWait model={model} />
       <StaleBar model={model} />
-      {model.summaryLine && <PlacementWarning model={model} text={model.summaryLine} />}
+      {friends.summaryLine && <PlacementWarning model={model} text={friends.summaryLine} />}
       {ready && <p className="sheet-lead__text sheet-lead__ready">{ready}</p>}
-      {step && !(model.error || model.waitMessage) && (
+      {step && !(solve.error || solve.waitMessage) && (
         <>
           <p className="sheet-lead__text">{step}</p>
           {(canUseLocation || (emptyMeeting && !inRoom)) && (
             <div className="sheet-lead__actions">
               {canUseLocation && (
-                <button type="button" className="bordered sheet-lead__pill" onClick={model.onUseMyLocation}>
+                <button type="button" className="bordered sheet-lead__pill" onClick={search.onUseMyLocation}>
                   <LocateFixed size={16} aria-hidden />
                   用我的位置
                 </button>
               )}
               {emptyMeeting && !inRoom && (
-                <button type="button" className="outline sheet-lead__pill" onClick={model.onOpenRoomPanel}>
+                <button type="button" className="outline sheet-lead__pill" onClick={room.onOpenPanel}>
                   <Users size={16} aria-hidden />
                   加入或開房間
                 </button>
@@ -454,7 +465,7 @@ export function PhoneTopNotices({ model }: { model: ChromeModel }) {
           <button
             type="button"
             className="link phone-result-peek__btn"
-            onClick={() => model.onSheet({ type: "set", size: "half" })}
+            onClick={() => view.onSheet({ type: "set", size: "half" })}
           >
             查看
           </button>
@@ -466,32 +477,33 @@ export function PhoneTopNotices({ model }: { model: ChromeModel }) {
 
 /** The phone sheet's main CTA area. Hidden in result view or while solving. */
 export function PrimaryAction({ model }: { model: ChromeModel }) {
-  if (model.view === "result" || model.solving) return null;
-  const ready = model.isFixed ? model.canFixed : model.canSolve;
-  const canShowResult = model.run !== null && model.shownResult !== null && !model.stale;
-  if (!ready && !model.placementBlocked && !canShowResult) return null;
-  const showQuickCategories = !model.isFixed && model.sheetSize === "collapsed" && ready;
+  const { view, friends, solve, result } = model;
+  if (view.panel === "result" || solve.solving) return null;
+  const ready = solve.isFixed ? solve.canFixed : solve.canSolve;
+  const canShowResult = hasReadyResult(result) && !result.stale;
+  if (!ready && !friends.placementBlocked && !canShowResult) return null;
+  const showQuickCategories = !solve.isFixed && view.sheetSize === "collapsed" && ready;
   return (
     <div className="sheet-action">
       {showQuickCategories && (
         <div className="sheet-action__cats">
-          <ShopCategories categories={model.categories} onToggleCategory={model.onToggleCategory} />
+          <ShopCategories categories={solve.categories} onToggleCategory={solve.onToggleCategory} />
         </div>
       )}
       <div className="sheet-action__buttons">
         {canShowResult && (
-          <button type="button" className="bordered" onClick={model.onShowResult}>
+          <button type="button" className="bordered" onClick={view.onShowResult}>
             查看結果
           </button>
         )}
-        {(ready || model.placementBlocked) && (
+        {(ready || friends.placementBlocked) && (
           <button
             type="button"
             className="primary"
             disabled={!ready}
-            onClick={() => (model.isFixed ? model.onFixedSolve() : model.onSolve())}
+            onClick={() => (solve.isFixed ? solve.onFixedSolve() : solve.onSolve())}
           >
-            {model.isFixed ? "開始計算" : "找集合點"}
+            {solve.isFixed ? "開始計算" : "找集合點"}
           </button>
         )}
       </div>
@@ -500,15 +512,16 @@ export function PrimaryAction({ model }: { model: ChromeModel }) {
 }
 
 export function StaleBar({ model }: { model: ChromeModel }) {
-  if (!model.run || !model.stale) return null;
+  const { solve, result } = model;
+  if (!result.run || !result.stale) return null;
   return (
     <div className="stale" role="status">
       <span className="stale__text">位置改了，結果是舊的</span>
       <button
         type="button"
         className="primary"
-        disabled={model.solving || !model.canRecalculate}
-        onClick={model.onRecalculate}
+        disabled={solve.solving || !solve.canRecalculate}
+        onClick={solve.onRecalculate}
       >
         重新計算
       </button>
@@ -517,12 +530,13 @@ export function StaleBar({ model }: { model: ChromeModel }) {
 }
 
 export function AlgoBlock({ model }: { model: ChromeModel }) {
-  const run = model.run;
-  const shown = model.shownResult;
+  const { view, result } = model;
+  const run = result.run;
+  const shown = result.shown;
   if (!run || !shown) return null;
-  const sameCount = model.animated
+  const sameCount = result.animated
     ? sameSearchNote(
-        model.mode,
+        view.mode,
         shown.friends.map((friend) => run.player.settledCount(friend.friend_id)),
       )
     : null;
@@ -537,7 +551,7 @@ export function AlgoBlock({ model }: { model: ChromeModel }) {
     >
       <summary>演算法細節</summary>
       <SearchLegend />
-      {model.animated && (
+      {result.animated && (
         <>
           <div className="algo-step-mode">
             <span className="algo-step-mode__label">上一步／下一步</span>
@@ -545,18 +559,18 @@ export function AlgoBlock({ model }: { model: ChromeModel }) {
               <button
                 type="button"
                 role="radio"
-                aria-checked={model.stepMode === "node"}
-                className={model.stepMode === "node" ? "on" : ""}
-                onClick={() => model.onStepMode("node")}
+                aria-checked={result.stepMode === "node"}
+                className={result.stepMode === "node" ? "on" : ""}
+                onClick={() => result.onStepMode("node")}
               >
                 一個路口
               </button>
               <button
                 type="button"
                 role="radio"
-                aria-checked={model.stepMode === "segment"}
-                className={model.stepMode === "segment" ? "on" : ""}
-                onClick={() => model.onStepMode("segment")}
+                aria-checked={result.stepMode === "segment"}
+                className={result.stepMode === "segment" ? "on" : ""}
+                onClick={() => result.onStepMode("segment")}
               >
                 一小段
               </button>
@@ -567,7 +581,7 @@ export function AlgoBlock({ model }: { model: ChromeModel }) {
           <Pseudocode progress={run.player.progress} status={run.player.status} />
         </>
       )}
-      {(model.finished || !model.animated) && <MeetingDetails result={shown} />}
+      {(result.finished || !result.animated) && <MeetingDetails result={shown} />}
       <p className="algo-author-link">
         更多作品與技術筆記 →{" "}
         <a
@@ -583,23 +597,25 @@ export function AlgoBlock({ model }: { model: ChromeModel }) {
 }
 
 export function PlaybackBlock({ model }: { model: ChromeModel }) {
-  if (!model.run || !model.shownResult || !model.animated) return null;
+  const { result } = model;
+  if (!result.run || !result.shown || !result.animated) return null;
   return (
     <PlaybackControls
-      player={model.run.player}
-      stepMode={model.stepMode}
-      onSkipToEnd={model.onSkipToEnd}
-      drawingRoutes={model.drawingRoutes}
+      player={result.run.player}
+      stepMode={result.stepMode}
+      onSkipToEnd={result.onSkipToEnd}
+      drawingRoutes={result.drawingRoutes}
     />
   );
 }
 
 function UndoToast({ model }: { model: ChromeModel }) {
-  if (!model.undo) return null;
+  const { undo } = model.friends;
+  if (!undo) return null;
   return (
     <div className="undo" role="status">
-      已移除 {model.undo.name}・
-      <button type="button" className="link" onClick={model.undo.onUndo}>
+      已移除 {undo.name}・
+      <button type="button" className="link" onClick={undo.onUndo}>
         復原
       </button>
     </div>
@@ -609,19 +625,21 @@ function UndoToast({ model }: { model: ChromeModel }) {
 function DesktopEditLead({ model }: { model: ChromeModel }) {
   const root = useRef<HTMLDivElement>(null);
   useScrollTopOnAlert(model, root);
-  const selfUnplaced = !model.isFixed && selfFriend(model)?.placed === false;
-  const step = model.run || model.summaryLine || model.room.roomExpired || model.room.linkError ? null : nextStep(model);
-  const inRoom = model.room.selfId !== null;
-  const emptyMeeting = !model.isFixed && model.friends.length === 0;
+  const { view, search, friends, solve, result, room } = model;
+  const selfUnplaced = !solve.isFixed && selfFriend(model)?.placed === false;
+  const step =
+    result.run || friends.summaryLine || room.panel.roomExpired || room.panel.linkError ? null : nextStep(model);
+  const inRoom = room.panel.selfId !== null;
+  const emptyMeeting = !solve.isFixed && friends.list.length === 0;
   const canUseLocation =
-    emptyMeeting || selfUnplaced || (model.isFixed && model.destination !== null && model.friends.length === 0);
+    emptyMeeting || selfUnplaced || (solve.isFixed && friends.destination !== null && friends.list.length === 0);
 
   return (
     <div className="sheet-lead" ref={root}>
       <RoomLeadAlerts model={model} />
-      {model.notice && (
+      {friends.notice && (
         <p className="warn" role="alert">
-          {model.notice}
+          {friends.notice}
         </p>
       )}
       {step && (
@@ -632,13 +650,13 @@ function DesktopEditLead({ model }: { model: ChromeModel }) {
           {(canUseLocation || (emptyMeeting && !inRoom)) && (
             <div className="sheet-lead__actions">
               {canUseLocation && (
-                <button type="button" className="bordered sheet-lead__pill" onClick={model.onUseMyLocation}>
+                <button type="button" className="bordered sheet-lead__pill" onClick={search.onUseMyLocation}>
                   <LocateFixed size={16} aria-hidden />
                   用我的位置
                 </button>
               )}
               {emptyMeeting && !inRoom && (
-                <button type="button" className="outline sheet-lead__pill" onClick={model.onOpenRoomPanel}>
+                <button type="button" className="outline sheet-lead__pill" onClick={room.onOpenPanel}>
                   <Users size={16} aria-hidden />
                   加入或開房間
                 </button>
@@ -648,10 +666,10 @@ function DesktopEditLead({ model }: { model: ChromeModel }) {
           {emptyMeeting && !inRoom && (
             <p className="sheet-lead__privacy">
               免登入・不長期留存定位紀錄・離線自動清除・房間 12 小時過期。
-              {model.onOpenOnboarding && (
+              {view.onOpenOnboarding && (
                 <>
                   {" "}
-                  <button type="button" className="link sheet-lead__guide" onClick={model.onOpenOnboarding}>
+                  <button type="button" className="link sheet-lead__guide" onClick={view.onOpenOnboarding}>
                     使用說明
                   </button>
                 </>
@@ -665,34 +683,35 @@ function DesktopEditLead({ model }: { model: ChromeModel }) {
 }
 
 export function EditView({ model, phone = false }: { model: ChromeModel; phone?: boolean }) {
-  const inRoom = model.room.selfId !== null;
-  const canShowResult = model.run !== null && model.shownResult !== null && !model.stale;
-  const showHeaderLocate = !inRoom && model.friends.length > 0 && (!model.isFixed || model.destination !== null);
-  const destWarning = model.warnings[DESTINATION_ID];
+  const { view, search, friends, solve, result, room } = model;
+  const inRoom = room.panel.selfId !== null;
+  const canShowResult = hasReadyResult(result) && !result.stale;
+  const showHeaderLocate = !inRoom && friends.list.length > 0 && (!solve.isFixed || friends.destination !== null);
+  const destWarning = friends.warnings[DESTINATION_ID];
   const showQuickCategories =
-    phone && !model.isFixed && model.sheetSize === "collapsed" && model.canSolve && !model.solving;
+    phone && !solve.isFixed && view.sheetSize === "collapsed" && solve.canSolve && !solve.solving;
 
   return (
-    <div id="mode-panel" className="view-edit" role="tabpanel" aria-labelledby={`mode-tab-${model.mode}`}>
+    <div id="mode-panel" className="view-edit" role="tabpanel" aria-labelledby={`mode-tab-${view.mode}`}>
       {!phone && <DesktopEditLead model={model} />}
-      {model.isFixed ? (
+      {solve.isFixed ? (
         <>
           <section>
             <h2>① 目的地</h2>
-            {model.destination === null ? (
+            {friends.destination === null ? (
               <p className="hint">還沒放目的地</p>
             ) : (
               <ul className="friend-list">
                 <li className={destWarning ? "has-warning" : undefined}>
                   <span className="swatch" style={{ background: DESTINATION_COLOR }} aria-hidden />
-                  <span className="name">{destinationName(model.destination)}</span>
+                  <span className="name">{destinationName(friends.destination)}</span>
                   {destWarning && <RowWarning text={destWarning} />}
                   <button
                     type="button"
                     className="friend-list__remove"
                     aria-label="移除目的地"
                     title="移除目的地"
-                    onClick={model.onResetDestination}
+                    onClick={friends.onResetDestination}
                   >
                     <X size={16} aria-hidden />
                   </button>
@@ -700,11 +719,11 @@ export function EditView({ model, phone = false }: { model: ChromeModel; phone?:
               </ul>
             )}
           </section>
-          <section className={model.destination === null ? "step-locked" : undefined}>
+          <section className={friends.destination === null ? "step-locked" : undefined}>
             <div className="section-header">
-              <h2>② 出發的人（{model.friends.length}/{MAX_FRIENDS}）</h2>
+              <h2>② 出發的人（{friends.list.length}/{MAX_FRIENDS}）</h2>
               {showHeaderLocate && (
-                <button type="button" className="section-locate-btn" onClick={model.onUseMyLocation}>
+                <button type="button" className="section-locate-btn" onClick={search.onUseMyLocation}>
                   <LocateFixed size={15} aria-hidden />
                   用我的位置
                 </button>
@@ -712,32 +731,33 @@ export function EditView({ model, phone = false }: { model: ChromeModel; phone?:
             </div>
             <UndoToast model={model} />
             <FriendList
-              friends={model.friends}
-              onRename={model.onRename}
-              onRemove={model.onRemove}
+              friends={friends.list}
+              onRename={friends.onRename}
+              onRemove={friends.onRemove}
+              onChangeMode={friends.onChangeMode}
               nameLabel="名字"
-              warnings={model.warnings}
+              warnings={friends.warnings}
               emptyHint=""
-              onOpenMenu={model.onOpenFriendMenu}
+              onOpenMenu={friends.onOpenMenu}
             />
-            {model.friends.length === 0 && model.meetingFriendCount > 0 && (
+            {friends.list.length === 0 && friends.meetingFriendCount > 0 && (
               <button
                 type="button"
                 className="link copy-friends-btn"
-                onClick={model.onCopyMeetingFriends}
+                onClick={friends.onCopyMeetingFriends}
               >
-                帶入找集合點的朋友（{model.meetingFriendCount}）
+                帶入找集合點的朋友（{friends.meetingFriendCount}）
               </button>
             )}
           </section>
-          {!phone && model.summaryLine && <PlacementWarning model={model} text={model.summaryLine} />}
+          {!phone && friends.summaryLine && <PlacementWarning model={model} text={friends.summaryLine} />}
           {!phone && (
             <div className="controls">
               <SolveWait model={model} />
-              {!model.canFixed && !model.solving && (
+              {!solve.canFixed && !solve.solving && (
                 <p className="solve-ready-hint">
-                  {model.destination === null
-                    ? model.friends.length > 0
+                  {friends.destination === null
+                    ? friends.list.length > 0
                       ? "請重新設定目的地，即可重新計算"
                       : "先設目的地，再加入出發的人"
                     : "再加 1 位出發的人即可開始計算"}
@@ -746,13 +766,13 @@ export function EditView({ model, phone = false }: { model: ChromeModel; phone?:
               <button
                 type="button"
                 className="primary"
-                disabled={!model.canFixed || model.solving}
-                onClick={model.onFixedSolve}
+                disabled={!solve.canFixed || solve.solving}
+                onClick={solve.onFixedSolve}
               >
-                {model.solving ? "計算中…" : "開始計算"}
+                {solve.solving ? "計算中…" : "開始計算"}
               </button>
               {canShowResult && (
-                <button type="button" className="bordered" onClick={model.onShowResult}>
+                <button type="button" className="bordered" onClick={view.onShowResult}>
                   查看結果
                 </button>
               )}
@@ -763,9 +783,9 @@ export function EditView({ model, phone = false }: { model: ChromeModel; phone?:
         <>
           <section>
             <div className="section-header">
-              <h2>朋友（{model.friends.length}/{MAX_FRIENDS}）</h2>
+              <h2>朋友（{friends.list.length}/{MAX_FRIENDS}）</h2>
               {showHeaderLocate && (
-                <button type="button" className="section-locate-btn" onClick={model.onUseMyLocation}>
+                <button type="button" className="section-locate-btn" onClick={search.onUseMyLocation}>
                   <LocateFixed size={15} aria-hidden />
                   用我的位置
                 </button>
@@ -773,50 +793,51 @@ export function EditView({ model, phone = false }: { model: ChromeModel; phone?:
             </div>
             <UndoToast model={model} />
             <FriendList
-              friends={model.friends}
-              onRename={model.onRename}
-              onRemove={model.onRemove}
-              warnings={model.warnings}
-              ownFriendId={model.room.selfId}
-              gpsOnly={model.room.selfId !== null && model.room.locationMode === "gps"}
+              friends={friends.list}
+              onRename={friends.onRename}
+              onRemove={friends.onRemove}
+              onChangeMode={friends.onChangeMode}
+              warnings={friends.warnings}
+              ownFriendId={room.panel.selfId}
+              gpsOnly={room.panel.selfId !== null && room.panel.locationMode === "gps"}
               emptyHint={phone ? "" : "點地圖或上方搜尋新增第一位朋友"}
-              onOpenMenu={model.onOpenFriendMenu}
+              onOpenMenu={friends.onOpenMenu}
             />
           </section>
-          {!phone && model.summaryLine && <PlacementWarning model={model} text={model.summaryLine} />}
+          {!phone && friends.summaryLine && <PlacementWarning model={model} text={friends.summaryLine} />}
           <SolveControls
-            categories={model.categories}
-            onToggleCategory={model.onToggleCategory}
-            friendCount={model.friends.length}
-            objective={model.objective}
-            onObjective={model.onObjective}
-            canSolve={model.canSolve}
-            solving={model.solving}
-            onSolve={model.onSolve}
-            solvePhase={model.solvePhase}
-            solveWaitSeconds={model.solveWaitSeconds}
-            prepareProgress={model.prepareProgress}
-            waitMessage={model.waitMessage}
-            onCancelSolve={model.onCancelSolve ?? undefined}
-            onRetrySolve={model.onRetrySolve ?? undefined}
-            showRetry={model.showSolveRetry}
+            categories={solve.categories}
+            onToggleCategory={solve.onToggleCategory}
+            friendCount={friends.list.length}
+            objective={solve.objective}
+            onObjective={solve.onObjective}
+            canSolve={solve.canSolve}
+            solving={solve.solving}
+            onSolve={solve.onSolve}
+            solvePhase={solve.phase}
+            solveWaitSeconds={solve.waitSeconds}
+            prepareProgress={solve.prepareProgress}
+            waitMessage={solve.waitMessage}
+            onCancelSolve={solve.onCancel ?? undefined}
+            onRetrySolve={solve.onRetry ?? undefined}
+            showRetry={solve.showRetry}
             showAction={!phone}
             showCategories={!showQuickCategories}
             canShowResult={canShowResult}
-            onShowResult={model.onShowResult}
+            onShowResult={view.onShowResult}
           />
         </>
       )}
-      {!phone && model.error && (
+      {!phone && solve.error && (
         <div className="status-rail status-rail--error" aria-live="polite">
           <p className="error" role="alert">
-            {model.error}
+            {solve.error}
           </p>
-          {!model.isFixed && model.categories.length > 0 && model.error.includes("這幾類沒有") && (
+          {!solve.isFixed && solve.categories.length > 0 && solve.error.includes("這幾類沒有") && (
             <button
               type="button"
               className="link status-rail--error__action"
-              onClick={() => model.onApplyCategories([])}
+              onClick={() => solve.onApplyCategories([])}
             >
               清除類別，只找中間路口
             </button>
@@ -828,16 +849,17 @@ export function EditView({ model, phone = false }: { model: ChromeModel; phone?:
 }
 
 export function conditionSummaryText(model: ChromeModel): string {
-  const placedCount = model.friends.filter(friendPlaced).length;
-  if (model.isFixed) {
+  const { friends, solve } = model;
+  const placedCount = friends.list.filter(friendPlaced).length;
+  if (solve.isFixed) {
     return `${placedCount} 人出發 · 到指定地點`;
   }
-  const categoryLabels = model.categories
+  const categoryLabels = solve.categories
     .map((id) => SHOP_CATEGORIES.find((c) => c.id === id)?.label)
     .filter((label): label is NonNullable<typeof label> => Boolean(label));
   const parts = [
     `${placedCount} 位朋友`,
-    ...(placedCount >= 3 ? [OBJECTIVE_LABEL[model.objective]] : []),
+    ...(placedCount >= 3 ? [OBJECTIVE_LABEL[solve.objective]] : []),
     ...(categoryLabels.length > 0 ? [categoryLabels.join("/")] : []),
   ];
   return parts.join(" · ");
@@ -847,7 +869,7 @@ export function ResultSummaryBar({ model }: { model: ChromeModel }) {
   return (
     <div className="result-summary-bar">
       <span className="result-summary-bar__text">{conditionSummaryText(model)}</span>
-      <button type="button" className="result-summary-bar__edit" onClick={model.onEditConditions}>
+      <button type="button" className="result-summary-bar__edit" onClick={model.view.onEditConditions}>
         編輯
       </button>
     </div>
@@ -864,25 +886,26 @@ function resetNearestScrollTop(el: HTMLElement | null) {
 }
 
 function ResultNearbySection({ model }: { model: ChromeModel }) {
+  const { solve, result } = model;
   const sectionRef = useRef<HTMLElement>(null);
-  const committedKey = categoriesKey(model.categories);
-  const draft = model.categoryDraft ?? model.categories;
+  const committedKey = categoriesKey(solve.categories);
+  const draft = solve.categoryDraft ?? solve.categories;
   const isDirty = categoriesKey(draft) !== committedKey;
 
   useEffect(() => {
     resetNearestScrollTop(sectionRef.current);
   }, [committedKey]);
 
-  if (!model.shownResult) return null;
-  const shops = model.shownResult.shops ?? [];
+  if (!result.shown) return null;
+  const shops = result.shown.shops ?? [];
   const toggleDraft = (id: ShopCategoryId) => {
     const next = draft.includes(id) ? draft.filter((item) => item !== id) : [...draft, id];
-    model.onDraftCategories(categoriesKey(next) === committedKey ? null : next);
+    solve.onDraftCategories(categoriesKey(next) === committedKey ? null : next);
   };
   const isClearAction = isDirty && draft.length === 0;
   const applyLabel = isClearAction
     ? "清除類別"
-    : model.categories.length === 0
+    : solve.categories.length === 0
       ? `找附近的店（${draft.length}）`
       : `套用（${draft.length}）`;
 
@@ -892,21 +915,21 @@ function ResultNearbySection({ model }: { model: ChromeModel }) {
       : `已暫選 ${draft.length} 個類別，按下方確認`
     : shops.length > 0
       ? "篩選附近店家"
-      : model.categories.length > 0
+      : solve.categories.length > 0
         ? "附近找不到符合所選類別的店家，試試換個類別或移動位置。"
         : "選類別可以找附近的店";
 
-  const showMeta = !isDirty && (shops.length > 0 || model.categories.length === 0);
-  const metaText = shops.length > 0 ? "可複選" : model.categories.length === 0 ? "可複選" : "";
+  const showMeta = !isDirty && (shops.length > 0 || solve.categories.length === 0);
+  const metaText = shops.length > 0 ? "可複選" : solve.categories.length === 0 ? "可複選" : "";
 
   const actionBar = isDirty ? (
     <div className="result-nearby__actions">
       <button
         type="button"
         className={`result-nearby__apply${isClearAction ? " result-nearby__apply--clear" : ""}`}
-        disabled={!model.canSolve || model.solving}
+        disabled={!solve.canSolve || solve.solving}
         onClick={() => {
-          model.onApplyCategories(draft);
+          solve.onApplyCategories(draft);
           resetNearestScrollTop(sectionRef.current);
         }}
       >
@@ -916,7 +939,7 @@ function ResultNearbySection({ model }: { model: ChromeModel }) {
         type="button"
         className="link result-nearby__cancel"
         onClick={() => {
-          model.onDraftCategories(null);
+          solve.onDraftCategories(null);
           resetNearestScrollTop(sectionRef.current);
         }}
       >
@@ -943,10 +966,10 @@ function ResultNearbySection({ model }: { model: ChromeModel }) {
         <div className={`result-nearby__list${isDirty ? " is-stale-draft" : ""}`}>
           <ShopList
             shops={shops}
-            selectedId={model.selectedShopId}
-            objective={model.objective}
-            friendColors={Object.fromEntries(model.shownResult.friends.map((f) => [f.friend_id, f.color]))}
-            onSelect={model.onSelectShop}
+            selectedId={result.selectedShopId}
+            objective={solve.objective}
+            friendColors={Object.fromEntries(result.shown.friends.map((f) => [f.friend_id, f.color]))}
+            onSelect={result.onSelectShop}
           />
         </div>
       )}
@@ -957,84 +980,84 @@ function ResultNearbySection({ model }: { model: ChromeModel }) {
 export function ResultView({ model, phone = false }: { model: ChromeModel; phone?: boolean }) {
   const root = useRef<HTMLDivElement>(null);
   useScrollTopOnAlert(model, root);
+  const { view, friends, solve, result, room } = model;
 
-  if (!model.run || !model.shownResult) return null;
-  const showResult = model.finished || Boolean(model.run.keepResultVisible);
-  const resolvedDestName = model.shownResult.meeting.name?.trim() || destinationName(model.destination);
+  if (!result.run || !result.shown) return null;
+  const showResult = result.finished || Boolean(result.run.keepResultVisible);
+  const resolvedDestName = result.shown.meeting.name?.trim() || destinationName(friends.destination);
 
   return (
-    <div id="mode-panel" className="view-result" role="tabpanel" aria-labelledby={`mode-tab-${model.mode}`} ref={root}>
+    <div id="mode-panel" className="view-result" role="tabpanel" aria-labelledby={`mode-tab-${view.mode}`} ref={root}>
       {!phone && (
         <div className="sheet-lead">
           <RoomLeadAlerts model={model} />
-          {model.summaryLine && <PlacementWarning model={model} text={model.summaryLine} />}
+          {friends.summaryLine && <PlacementWarning model={model} text={friends.summaryLine} />}
           <StaleBar model={model} />
-          {model.error && (
+          {solve.error && (
             <p className="error" role="alert">
-              {model.error}
+              {solve.error}
             </p>
           )}
-          {model.notice && (
+          {friends.notice && (
             <p className="warn" role="alert">
-              {model.notice}
+              {friends.notice}
             </p>
           )}
           <SolveWait model={model} />
         </div>
       )}
       <UndoToast model={model} />
-      {phone && model.sheetSize !== "half" && <ResultSummaryBar model={model} />}
-      <div ref={model.resultRef} className="result-anchor">
+      {phone && view.sheetSize !== "half" && <ResultSummaryBar model={model} />}
+      <div ref={result.ref} className="result-anchor">
         {showResult ? (
           <ResultPanel
-            result={model.shownResult}
-            title={model.isFixed ? "目的地" : "集合點"}
-            objective={model.isFixed ? undefined : model.objective}
-            compareText={model.isFixed ? null : model.compareText}
-            ownFriendId={model.isFixed ? null : model.room.selfId}
-            highlightedFriendId={model.highlightedFriendId ?? null}
-            onHighlightFriend={model.onHighlightFriend}
+            result={result.shown}
+            title={solve.isFixed ? "目的地" : "集合點"}
+            objective={solve.isFixed ? undefined : solve.objective}
+            compareText={solve.isFixed ? null : result.compareText}
+            ownFriendId={solve.isFixed ? null : room.panel.selfId}
+            highlightedFriendId={friends.highlightedId ?? null}
+            onHighlightFriend={friends.onHighlight}
           />
         ) : (
           <p className="hint">
-            {model.isFixed
+            {solve.isFixed
               ? `正在播放搜尋動畫（目的地：${resolvedDestName}），播完後會畫出每個人的路線。`
-              : model.categories.length > 0
+              : solve.categories.length > 0
                 ? "搜尋動畫播完後會列出折衷推薦的店，點一家就畫出路線。"
                 : "搜尋動畫播完後會標出集合點和每個人的路線。"}
           </p>
         )}
       </div>
-      {!model.isFixed && showResult && <ResultNearbySection model={model} />}
-      {showResult && <ResultNotes result={model.shownResult} />}
-      {model.animationError && (
+      {!solve.isFixed && showResult && <ResultNearbySection model={model} />}
+      {showResult && <ResultNotes result={result.shown} />}
+      {result.animationError && (
         <p className="error" role="alert">
-          {model.animationError}
+          {result.animationError}
         </p>
       )}
-      {model.slowNote && <p className="hint">這台裝置畫搜尋動畫太慢，已直接顯示結果。</p>}
+      {result.slowNote && <p className="hint">這台裝置畫搜尋動畫太慢，已直接顯示結果。</p>}
       <div className="result-bottom-links">
-        {!model.animated && (
-          model.shownResult.friends.length > 10 ? (
+        {!result.animated &&
+          (result.shown.friends.length > 10 ? (
             <span className="result-bottom-links__note muted">人數超過 10 位時暫不播放全體擴散動畫</span>
           ) : (
             <>
               <button
                 type="button"
                 className="link result-bottom-links__anim"
-                onClick={model.onLoadAnimation}
-                disabled={model.animationLoading !== null}
+                onClick={result.onLoadAnimation}
+                disabled={result.animationLoading !== null}
               >
-                {model.animationLoading === null
+                {result.animationLoading === null
                   ? "播放搜尋動畫"
-                  : `正在準備動畫… ${Math.round(model.animationLoading)}%`}
+                  : `正在準備動畫… ${Math.round(result.animationLoading)}%`}
               </button>
               <span className="result-bottom-links__sep" aria-hidden>
                 |
               </span>
             </>
-          )
-        )}
+          ))}
         <AlgoBlock model={model} />
       </div>
     </div>
@@ -1042,14 +1065,15 @@ export function ResultView({ model, phone = false }: { model: ChromeModel; phone
 }
 
 export function Footnote({ model }: { model: ChromeModel }) {
-  if (!model.graphText) return null;
-  const isLoadedSummary = model.graphText.includes("個路口");
+  const { view, result } = model;
+  if (!view.graphText) return null;
+  const isLoadedSummary = view.graphText.includes("個路口");
   const latest = CHANGELOG[0];
   return (
     <div className="chrome-meta-footer-wrap">
-      {model.hasUnreadUpdate && latest && (
+      {view.hasUnreadUpdate && latest && (
         <div className="update-notice" role="status">
-          <button type="button" className="update-notice__link" onClick={model.onOpenChangelog}>
+          <button type="button" className="update-notice__link" onClick={view.onOpenChangelog}>
             <span className="update-notice__dot" aria-hidden />
             <span>
               v{APP_VERSION} 更新：{latest.headline}
@@ -1059,14 +1083,20 @@ export function Footnote({ model }: { model: ChromeModel }) {
             type="button"
             className="update-notice__dismiss"
             aria-label="關閉更新提示"
-            onClick={model.onDismissUpdate}
+            onClick={view.onDismissUpdate}
           >
             <X size={14} aria-hidden />
           </button>
         </div>
       )}
-      <p className="chrome-meta-footer" title={isLoadedSummary ? model.graphText : undefined}>
-        {isLoadedSummary ? "時間以平均時速 40 公里粗估，未含即時路況" : model.graphText}
+      <p className="chrome-meta-footer" title={isLoadedSummary ? view.graphText : undefined}>
+        {isLoadedSummary
+          ? result.shown && hasRealDuration(result.shown)
+            ? "時間依道路等級均速粗估，未含即時路況"
+            : result.shown && hasScooterFriend(result.shown)
+              ? "時間依道路等級均速粗估（含汽車／機車），未含即時路況"
+              : "時間依道路等級均速粗估，未含即時路況"
+          : view.graphText}
       </p>
       <p className="chrome-meta-author">
         由{" "}

@@ -177,6 +177,7 @@ def test_status_reports_loaded_graph_counts(client, cache):
         "data_version": DATA_VERSION,
         "node_count": len(nodes),
         "edge_count": len(edges),
+        "scooter_mask_available": True,
     }
 
 
@@ -346,7 +347,8 @@ def test_friend_on_island_is_unreachable(client):
 
 def test_unreachable_in_5km_region_retries_with_a_larger_region(client):
     friends = [_friend("f_a", "A", 121.2005, 25.0001), _friend("f_b", "B", 121.2035, 25.0001)]
-    body = client.post("/api/meeting/solve", json=_request(friends)).json()
+    req = _request(friends)
+    body = client.post("/api/meeting/solve", json=req).json()
 
     assert body["status"] == "ok"
     assert body["region_bbox"][3] > 25.08, "the region grew to include the detour"
@@ -401,7 +403,7 @@ def test_roads_and_playback_agree_with_the_result(client):
             assert edges["from_index"][edge] in seen
             seen.add(node)
         dist = dict(zip(settle, p["settleDist"]))
-        assert dist[meeting_index] == pytest.approx(f["distance_m"])
+        assert dist[meeting_index] == pytest.approx(f["duration_s"])
 
         assert p["discoverNode"][0] == settle[0] and p["discoverStep"][0] == 0
         assert len(set(p["discoverNode"])) == len(p["discoverNode"])
@@ -437,7 +439,8 @@ def test_same_request_reuses_run_and_events_page(client):
 
 
 def test_large_responses_are_gzipped(client):
-    run = client.post("/api/meeting/solve", json=_request(THREE)).json()["run_id"]
+    req = _request(THREE)
+    run = client.post("/api/meeting/solve", json=req).json()["run_id"]
     r = client.get(f"/api/runs/{run}/roads", headers={"Accept-Encoding": "gzip"})
     assert r.headers["content-encoding"] == "gzip"
 
@@ -465,7 +468,8 @@ def _get_bin(client, url):
 
 
 def test_bundles_without_gzip_support_are_identity(client):
-    run = client.post("/api/meeting/solve", json=_request(THREE)).json()["run_id"]
+    req = _request(THREE)
+    run = client.post("/api/meeting/solve", json=req).json()["run_id"]
     for name in ("roads.bin", "playback.bin"):
         plain = client.get(f"/api/runs/{run}/{name}", headers={"Accept-Encoding": "identity"})
         assert "content-encoding" not in plain.headers
@@ -474,7 +478,8 @@ def test_bundles_without_gzip_support_are_identity(client):
 
 
 def test_roads_bin_matches_roads_json_and_is_gzipped(client):
-    run = client.post("/api/meeting/solve", json=_request(THREE)).json()["run_id"]
+    req = _request(THREE)
+    run = client.post("/api/meeting/solve", json=req).json()["run_id"]
     roads = client.get(f"/api/runs/{run}/roads").json()
     arrays, meta = _get_bin(client, f"/api/runs/{run}/roads.bin")
 
@@ -491,7 +496,8 @@ def test_roads_bin_matches_roads_json_and_is_gzipped(client):
 
 
 def test_playback_bin_matches_playback_json_and_is_gzipped(client):
-    run = client.post("/api/meeting/solve", json=_request(THREE)).json()["run_id"]
+    req = _request(THREE)
+    run = client.post("/api/meeting/solve", json=req).json()["run_id"]
     playback = client.get(f"/api/runs/{run}/playback").json()
     arrays, meta = _get_bin(client, f"/api/runs/{run}/playback.bin")
 
@@ -518,7 +524,8 @@ def test_playback_bin_matches_playback_json_and_is_gzipped(client):
 
 
 def test_json_stays_gzipped_and_bin_endpoints_404_for_unknown_run(client):
-    run = client.post("/api/meeting/solve", json=_request(THREE)).json()["run_id"]
+    req = _request(THREE)
+    run = client.post("/api/meeting/solve", json=req).json()["run_id"]
     for what in ("roads", "playback"):
         r = client.get(f"/api/runs/{run}/{what}", headers={"Accept-Encoding": "gzip"})
         assert r.headers["content-encoding"] == "gzip"
@@ -1111,7 +1118,8 @@ def _frontend_fixture(client) -> dict:
     expected output); the frontend's bundle tests read this file."""
     import base64
 
-    run = client.post("/api/meeting/solve", json=_request(THREE)).json()["run_id"]
+    req = _request(THREE)
+    run = client.post("/api/meeting/solve", json=req).json()["run_id"]
     raw = {name: _get_raw(client, f"/api/runs/{run}/{name}")
            for name in ("roads.bin", "playback.bin")}
     return {
@@ -1180,18 +1188,18 @@ def test_has_exact_local_match_allows_canonical_sources_only():
 
 
 def test_local_geocode_evaluates_exact_match_before_limit_cap(cache, monkeypatch):
-    import app.service as service_mod
+    import app.local_suggest as local_suggest_mod
 
     svc = PlaygroundService(cache[0])
     six_stations = [
         {"name": f"中山分站{i}站", "category": "捷運站", "lng": 121.0 + i * 0.001, "lat": 25.0}
         for i in range(6)
     ]
-    monkeypatch.setattr(service_mod, "suggest_landmarks", lambda *a, **kw: [])
-    monkeypatch.setattr(service_mod, "suggest_metro_stations", lambda *a, **kw: six_stations)
-    monkeypatch.setattr(service_mod, "rank_admin_areas", lambda *a, **kw: [])
+    monkeypatch.setattr(local_suggest_mod, "suggest_landmarks", lambda *a, **kw: [])
+    monkeypatch.setattr(local_suggest_mod, "suggest_metro_stations", lambda *a, **kw: six_stations)
+    monkeypatch.setattr(local_suggest_mod, "rank_admin_areas", lambda *a, **kw: [])
     monkeypatch.setattr(
-        service_mod,
+        local_suggest_mod,
         "rank_places",
         lambda *a, **kw: [{"name": "中山", "category": "景點", "lng": 121.005, "lat": 25.005}],
     )
@@ -1326,3 +1334,48 @@ def test_geocode_endpoint_falls_back_to_local_on_upstream_unavailable_or_empty(t
             assert r.status_code == 502
         finally:
             app.dependency_overrides.pop(get_geocoder, None)
+
+
+def test_rate_limited_solve_and_dijkstra_do_not_acquire_solve_slot(client, monkeypatch):
+    class _SpySlots:
+        def __init__(self):
+            self.acquire_calls = 0
+
+        def acquire(self, timeout=0.2):
+            self.acquire_calls += 1
+            return True
+
+        def release(self):
+            pass
+
+    spy_slots = _SpySlots()
+    monkeypatch.setattr(app.state, "solve_slots", spy_slots)
+
+    solve_allow_calls = 0
+    orig_solve_allow = app.state.solve_limiter.allow
+
+    def counting_solve_allow(ip):
+        nonlocal solve_allow_calls
+        solve_allow_calls += 1
+        return orig_solve_allow(ip)
+
+    monkeypatch.setattr(app.state.solve_limiter, "allow", counting_solve_allow)
+    monkeypatch.setattr(app.state.solve_limiter, "limit", 0)
+    monkeypatch.setattr(app.state.dijkstra_limiter, "limit", 0)
+
+    r_solve = client.post("/api/meeting/solve", json=_request(THREE))
+    assert r_solve.status_code == 429
+    assert r_solve.json()["detail"] == "操作太頻繁，請稍候幾秒再試"
+    assert solve_allow_calls == 1
+    assert spy_slots.acquire_calls == 0
+
+    r_dijk = client.post(
+        "/api/algorithm/dijkstra",
+        json={
+            "source": {"lat": 25.0, "lng": 121.5},
+            "target": {"lat": 25.01, "lng": 121.51},
+        },
+    )
+    assert r_dijk.status_code == 429
+    assert r_dijk.json()["detail"] == "操作太頻繁，請稍候幾秒再試"
+    assert spy_slots.acquire_calls == 0

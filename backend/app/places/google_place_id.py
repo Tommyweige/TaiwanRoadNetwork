@@ -12,9 +12,7 @@ Billing safety invariant:
 from __future__ import annotations
 
 import logging
-import os
 import sqlite3
-import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,11 +20,22 @@ from typing import Literal
 
 import httpx
 
+from app.places.google_transport import (
+    GOOGLE_PLACES_TEXT_SEARCH_URL,
+    GooglePlacesTransport,
+)
+
 logger = logging.getLogger(__name__)
 
 # HARD-LOCKED billing guard — do NOT add any additional fields!
 GOOGLE_PLACES_FIELD_MASK = "places.id"
-GOOGLE_PLACES_TEXT_SEARCH_URL = "https://places.googleapis.com/v1/places:searchText"
+_CACHE_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS place_id_cache (
+    cache_key TEXT PRIMARY KEY,
+    google_place_id TEXT,
+    updated_at REAL NOT NULL
+)
+"""
 
 # Google permits indefinite caching of place_id; refresh hits after 12 months.
 HIT_TTL_SECONDS = 365 * 24 * 3600
@@ -65,50 +74,27 @@ class GooglePlaceIdResolver:
         cache_path: str | Path | None = None,
         client: httpx.Client | None = None,
     ) -> None:
-        self._explicit_key = api_key
-        self._cache_path = Path(cache_path) if cache_path is not None else None
-        self._client = client
-        self._owned_client: httpx.Client | None = None
-        self._client_lock = threading.Lock()
-        self._lock = threading.Lock()
-        self._conn: sqlite3.Connection | None = None
+        self._transport = GooglePlacesTransport(
+            api_key=api_key,
+            db_path=cache_path,
+            schema_sql=_CACHE_SCHEMA_SQL,
+            timeout_s=REQUEST_TIMEOUT_SECONDS,
+            client=client,
+            db_unavailable_warning=(
+                "Google place_id SQLite cache unavailable; using in-memory fallback."
+            ),
+        )
         self._mem_cache: dict[str, tuple[str | None, float]] = {}
-        self._init_db()
 
     @property
     def api_key(self) -> str:
-        if self._explicit_key is not None:
-            return self._explicit_key.strip()
-        return (os.environ.get("GOOGLE_PLACES_API_KEY") or "").strip()
-
-    def _init_db(self) -> None:
-        if self._cache_path is None:
-            return
-        try:
-            self._cache_path.parent.mkdir(parents=True, exist_ok=True)
-            conn = sqlite3.connect(str(self._cache_path), check_same_thread=False)
-            conn.execute("PRAGMA busy_timeout = 5000;")
-            conn.execute("PRAGMA journal_mode=WAL;")
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS place_id_cache (
-                    cache_key TEXT PRIMARY KEY,
-                    google_place_id TEXT,
-                    updated_at REAL NOT NULL
-                )
-                """
-            )
-            conn.commit()
-            self._conn = conn
-        except (sqlite3.Error, OSError):
-            logger.warning("Google place_id SQLite cache unavailable; using in-memory fallback.")
-            self._conn = None
+        return self._transport.api_key
 
     def _get_cached(self, key: str, now: float) -> tuple[bool, str | None]:
-        with self._lock:
-            if self._conn is not None:
+        with self._transport.db() as conn:
+            if conn is not None:
                 try:
-                    row = self._conn.execute(
+                    row = conn.execute(
                         "SELECT google_place_id, updated_at FROM place_id_cache WHERE cache_key = ?",
                         (key,),
                     ).fetchone()
@@ -128,10 +114,10 @@ class GooglePlaceIdResolver:
         return False, None
 
     def _set_cached(self, key: str, place_id: str | None, now: float) -> None:
-        with self._lock:
-            if self._conn is not None:
+        with self._transport.db() as conn:
+            if conn is not None:
                 try:
-                    self._conn.execute(
+                    conn.execute(
                         """
                         INSERT INTO place_id_cache (cache_key, google_place_id, updated_at)
                         VALUES (?, ?, ?)
@@ -141,22 +127,11 @@ class GooglePlaceIdResolver:
                         """,
                         (key, place_id, now),
                     )
-                    self._conn.commit()
+                    conn.commit()
                 except sqlite3.Error:
                     logger.warning("Google place_id cache write failed.")
             else:
                 self._mem_cache[key] = (place_id, now)
-
-    def _http_client(self) -> httpx.Client:
-        if self._client is not None:
-            return self._client
-        with self._client_lock:
-            if self._owned_client is None:
-                self._owned_client = httpx.Client(
-                    timeout=REQUEST_TIMEOUT_SECONDS,
-                    limits=httpx.Limits(max_connections=8, max_keepalive_connections=4),
-                )
-            return self._owned_client
 
     def resolve(
         self,
@@ -202,19 +177,13 @@ class GooglePlaceIdResolver:
             "X-Goog-FieldMask": GOOGLE_PLACES_FIELD_MASK,
         }
 
-        try:
-            resp = self._http_client().post(
-                GOOGLE_PLACES_TEXT_SEARCH_URL,
-                headers=headers,
-                json=payload,
-                timeout=REQUEST_TIMEOUT_SECONDS,
-            )
-            if resp.status_code != 200:
-                logger.warning("Google Places IDs-Only returned HTTP %s", resp.status_code)
-                return GooglePlaceIdResult(google_place_id=None, source="error")
-            body = resp.json()
-        except (httpx.HTTPError, ValueError):
-            logger.warning("Google Places IDs-Only request failed.")
+        body, status = self._transport.post_json(
+            url=GOOGLE_PLACES_TEXT_SEARCH_URL,
+            headers=headers,
+            payload=payload,
+            log_label="Google Places IDs-Only",
+        )
+        if status != 200:
             return GooglePlaceIdResult(google_place_id=None, source="error")
 
         places = body.get("places") if isinstance(body, dict) else None
@@ -230,11 +199,4 @@ class GooglePlaceIdResolver:
         return GooglePlaceIdResult(google_place_id=raw_id, source="api")
 
     def close(self) -> None:
-        with self._client_lock:
-            if self._owned_client is not None:
-                self._owned_client.close()
-                self._owned_client = None
-        with self._lock:
-            if self._conn is not None:
-                self._conn.close()
-                self._conn = None
+        self._transport.close()

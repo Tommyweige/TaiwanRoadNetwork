@@ -1,31 +1,21 @@
 import { maplibregl } from "./maplibreSetup";
 import { DESTINATION_ID } from "../components/destination";
 import type { Friend } from "../components/friends";
+import { bindLongPress, type LongPressBinding } from "../components/longPress";
 import { onTaiwanIsland } from "./island";
+import {
+  MULTI_TOUCH_COOLDOWN_MS,
+  PinGestureStateMachine,
+  TOUCH_DRAG_COMMIT_MS,
+  isMultiTouchSuppressed,
+} from "./pinGesture";
+
+export { MULTI_TOUCH_COOLDOWN_MS, TOUCH_DRAG_COMMIT_MS, isMultiTouchSuppressed };
 
 type MoveHandler = (id: string, lng: number, lat: number) => void;
 type PlaceHandler = (id: string, lng: number, lat: number) => void;
 type HoverHandler = (id: string | null) => void;
 type MenuHandler = (id: string, pos: { x: number; y: number }) => void;
-
-const LONG_PRESS_MS = 480;
-const LONG_PRESS_MOVE_PX = 8;
-/** Keep marker drags suppressed briefly after lifting a second finger so a pinch release cannot nudge a pin. */
-export const MULTI_TOUCH_COOLDOWN_MS = 250;
-/**
- * Delay the first `onMove` on a touch drag briefly so a staggered two-finger pinch
- * (second finger landing within ~100 ms) never marks a solved result stale or triggers
- * a redundant `/api/snap/check` or WebSocket broadcast.
- */
-export const TOUCH_DRAG_COMMIT_MS = 100;
-
-export function isMultiTouchSuppressed(
-  activeTouches: number,
-  lastMultiTouchEndMs: number,
-  nowMs: number,
-): boolean {
-  return activeTouches >= 2 || (lastMultiTouchEndMs >= 0 && nowMs - lastMultiTouchEndMs < MULTI_TOUCH_COOLDOWN_MS);
-}
 
 /** Default names are 朋友A, 朋友B, ...; their initial is the suffix, not the shared 「朋」. */
 const DEFAULT_NAME = /^朋友(.+)$/u;
@@ -228,17 +218,9 @@ interface MarkerVisualState {
 export class FriendMarkers {
   private readonly markers = new Map<string, maplibregl.Marker>();
   private readonly visuals = new Map<string, MarkerVisualState>();
-  private readonly dragging = new Set<string>();
-  private readonly movedDrags = new Set<string>();
-  private readonly abortedDrags = new Set<string>();
-  private readonly dragHomes = new Map<string, [number, number]>();
-  private readonly restPositions = new Map<string, [number, number]>();
-  private readonly pressCancelers = new Set<() => void>();
+  private readonly longPressBindings = new Map<string, LongPressBinding>();
   private readonly lockedIds = new Set<string>();
-  private activeTouches = 0;
-  private lastInputWasTouch = false;
-  private gestureHadMultiTouch = false;
-  private lastMultiTouchEndMs = -1;
+  private readonly gesture: PinGestureStateMachine;
   private readonly onContainerTouchStart: (event: TouchEvent) => void;
   private readonly onContainerTouchEnd: (event: TouchEvent) => void;
   private onMove: MoveHandler;
@@ -260,64 +242,34 @@ export class FriendMarkers {
     this.onRefuse = onRefuse;
     this.onHover = onHover;
     this.onMenu = onMenu;
-    this.onContainerTouchStart = (event: TouchEvent) => {
-      this.lastInputWasTouch = true;
-      const prev = this.activeTouches;
-      this.activeTouches = event.touches.length;
-      if (prev === 0 && this.activeTouches === 1) {
-        this.gestureHadMultiTouch = false;
-        this.abortedDrags.clear();
-        if (!isMultiTouchSuppressed(this.activeTouches, this.lastMultiTouchEndMs, performance.now())) {
-          this.restoreDraggability();
-        }
-      }
-      if (this.activeTouches >= 2) {
-        this.gestureHadMultiTouch = true;
-        for (const cancel of this.pressCancelers) cancel();
-        this.lastMultiTouchEndMs = performance.now();
-        // Immediately revert any marker drag that began right before the second finger landed.
-        for (const id of this.dragging) {
-          this.abortedDrags.add(id);
-          const home = this.dragHomes.get(id) ?? this.restPositions.get(id);
-          const marker = this.markers.get(id);
-          if (home && marker) {
-            marker.setLngLat(home);
-            if (this.movedDrags.delete(id)) this.onMove(id, home[0], home[1]);
-          }
-        }
-        // Temporarily disable dragging on all pins so MapLibre handles the pinch/two-finger pan cleanly.
+    this.gesture = new PinGestureStateMachine({
+      onRevertVisual: (id, home, { clearDragging }) => {
+        const marker = this.markers.get(id);
+        if (!marker) return;
+        marker.setLngLat(home);
+        if (clearDragging) marker.getElement().classList.remove("friend-marker--dragging");
+      },
+      onMove: (id, lng, lat) => this.onMove(id, lng, lat),
+      onDisableAllDragging: () => {
         for (const marker of this.markers.values()) {
           if (marker.isDraggable()) marker.setDraggable(false);
         }
-      } else if (prev >= 2 && this.activeTouches < 2) {
-        this.lastMultiTouchEndMs = performance.now();
-      }
+      },
+      onRestoreAllDragging: () => this.restoreDraggability(),
+      onDisableMarkerDragging: (id) => {
+        const marker = this.markers.get(id);
+        if (marker && marker.isDraggable()) marker.setDraggable(false);
+      },
+      onCancelPresses: () => {
+        for (const binding of this.longPressBindings.values()) binding.cancel();
+      },
+      onSpread: () => this.spread(),
+    });
+    this.onContainerTouchStart = (event: TouchEvent) => {
+      this.gesture.handleContainerTouchStart(event.touches.length);
     };
     this.onContainerTouchEnd = (event: TouchEvent) => {
-      const prev = this.activeTouches;
-      this.activeTouches = event.touches.length;
-      if (prev >= 2 && this.activeTouches < 2) {
-        this.lastMultiTouchEndMs = performance.now();
-      }
-      if (this.activeTouches === 0 && this.gestureHadMultiTouch) {
-        this.lastMultiTouchEndMs = performance.now();
-        for (const id of this.abortedDrags) {
-          const home = this.dragHomes.get(id) ?? this.restPositions.get(id);
-          const marker = this.markers.get(id);
-          if (home && marker) {
-            marker.setLngLat(home);
-            marker.getElement().classList.remove("friend-marker--dragging");
-            if (this.movedDrags.delete(id)) this.onMove(id, home[0], home[1]);
-          }
-          this.dragging.delete(id);
-          this.movedDrags.delete(id);
-          this.dragHomes.delete(id);
-        }
-        this.spread();
-        window.setTimeout(() => {
-          if (this.activeTouches === 0) this.restoreDraggability();
-        }, MULTI_TOUCH_COOLDOWN_MS);
-      }
+      this.gesture.handleContainerTouchEnd(event.touches.length);
     };
     if (typeof document !== "undefined") {
       // Listen at document capture so stopPropagation on a marker/overlay cannot hide the second finger.
@@ -325,13 +277,6 @@ export class FriendMarkers {
       document.addEventListener("touchend", this.onContainerTouchEnd, { capture: true, passive: true });
       document.addEventListener("touchcancel", this.onContainerTouchEnd, { capture: true, passive: true });
     }
-  }
-
-  private multiTouchSuppressed(): boolean {
-    return (
-      this.gestureHadMultiTouch ||
-      isMultiTouchSuppressed(this.activeTouches, this.lastMultiTouchEndMs, performance.now())
-    );
   }
 
   private restoreDraggability(): void {
@@ -374,31 +319,11 @@ export class FriendMarkers {
         const el = markerElement();
         el.addEventListener("pointerenter", () => this.onHover?.(f.id));
         el.addEventListener("pointerleave", () => this.onHover?.(null));
-        let pressTimer: number | null = null;
-        let pressX = 0;
-        let pressY = 0;
-        let moveCommitTimer: number | null = null;
-        let pendingMove: [number, number] | null = null;
-        let touchDragCommitted = false;
-        const cancelMoveCommit = () => {
-          if (moveCommitTimer !== null) {
-            window.clearTimeout(moveCommitTimer);
-            moveCommitTimer = null;
-          }
-          pendingMove = null;
-        };
-        const cancelPress = () => {
-          if (pressTimer !== null) {
-            window.clearTimeout(pressTimer);
-            pressTimer = null;
-          }
-          cancelMoveCommit();
-        };
-        this.pressCancelers.add(cancelPress);
+        let longPress: LongPressBinding | null = null;
         el.addEventListener(
           "mousedown",
           () => {
-            this.lastInputWasTouch = false;
+            this.gesture.recordMouseDown();
           },
           { capture: true, passive: true },
         );
@@ -406,10 +331,8 @@ export class FriendMarkers {
         el.addEventListener(
           "touchstart",
           (event) => {
-            if (event.touches.length >= 2 || this.multiTouchSuppressed()) {
-              cancelPress();
-              this.abortedDrags.add(f.id);
-              if (marker && marker.isDraggable()) marker.setDraggable(false);
+            if (this.gesture.handleMarkerTouchStart(f.id, event.touches.length)) {
+              longPress?.cancel();
             }
           },
           { capture: true, passive: true },
@@ -419,160 +342,65 @@ export class FriendMarkers {
             if (!this.onMenu) return;
             event.preventDefault();
             event.stopPropagation();
-            cancelPress();
+            longPress?.cancel();
             this.onMenu(f.id, { x: event.clientX, y: event.clientY });
           });
-          el.addEventListener(
-            "touchstart",
-            (event) => {
-              if (!this.onMenu || event.touches.length !== 1 || this.multiTouchSuppressed()) return;
-              const touch = event.touches[0];
-              if (!touch) return;
-              cancelPress();
-              pressX = touch.clientX;
-              pressY = touch.clientY;
-              pressTimer = window.setTimeout(() => {
-                pressTimer = null;
-                if (this.multiTouchSuppressed()) return;
-                this.onMenu?.(f.id, { x: pressX, y: pressY });
-              }, LONG_PRESS_MS);
-            },
-            { passive: true },
-          );
-          el.addEventListener(
-            "touchmove",
-            (event) => {
-              if (event.touches.length >= 2 || this.multiTouchSuppressed()) {
-                cancelPress();
-                this.abortedDrags.add(f.id);
-                return;
-              }
-              if (pressTimer === null) return;
-              const touch = event.touches[0];
-              if (!touch) return;
-              if (Math.hypot(touch.clientX - pressX, touch.clientY - pressY) > LONG_PRESS_MOVE_PX) {
-                cancelPress();
-              }
-            },
-            { passive: true },
-          );
-          el.addEventListener("touchend", cancelPress, { passive: true });
-          el.addEventListener("touchcancel", cancelPress, { passive: true });
+          longPress = bindLongPress(el, {
+            shouldStart: () => Boolean(this.onMenu) && !this.gesture.isSuppressed(),
+            shouldContinue: (event) => !this.gesture.handleMarkerTouchMove(f.id, event.touches.length),
+            shouldFire: () => !this.gesture.isSuppressed(),
+            onLongPress: (pos) => this.onMenu?.(f.id, pos),
+          });
+          this.longPressBindings.set(f.id, longPress);
         }
         marker = new maplibregl.Marker({ element: el, draggable: !isLocked, anchor: "center" })
           .setLngLat([f.lng, f.lat])
           .addTo(this.map);
-        this.restPositions.set(f.id, [f.lng, f.lat]);
+        this.gesture.setRestPosition(f.id, [f.lng, f.lat]);
         const m = marker;
-        let home: [number, number] = [f.lng, f.lat];
-        let moved = false;
         m.on("dragstart", () => {
-          cancelPress();
+          longPress?.cancel();
           // MapLibre mutates marker._lngLat to the dragged point BEFORE firing dragstart,
           // so always anchor `home` to the last resting position recorded before the drag began.
           const cur = m.getLngLat();
-          const resting = this.restPositions.get(f.id);
-          if (this.multiTouchSuppressed()) {
-            this.abortedDrags.add(f.id);
-            home = resting ? [resting[0], resting[1]] : [cur.lng, cur.lat];
-            this.dragHomes.set(f.id, home);
-            m.setLngLat(home);
-            moved = false;
+          const result = this.gesture.handleDragStart(f.id, [cur.lng, cur.lat], () => {
+            const offset = m.getOffset();
+            if (offset.x !== 0 || offset.y !== 0) {
+              // Pick the pin up where it is drawn, not where its shared spot is.
+              const drawn = this.map.project(m.getLngLat()).add(offset);
+              m.setOffset([0, 0]).setLngLat(this.map.unproject(drawn));
+            }
+            const picked = m.getLngLat();
+            return [picked.lng, picked.lat];
+          });
+          if (!result.started) {
+            m.setLngLat(result.home);
             return;
           }
-          this.abortedDrags.delete(f.id);
-          const offset = m.getOffset();
-          if (offset.x !== 0 || offset.y !== 0) {
-            // Pick the pin up where it is drawn, not where its shared spot is.
-            const drawn = this.map.project(m.getLngLat()).add(offset);
-            m.setOffset([0, 0]).setLngLat(this.map.unproject(drawn));
-          }
-          const picked = m.getLngLat();
-          home = resting ? [resting[0], resting[1]] : [picked.lng, picked.lat];
-          this.dragHomes.set(f.id, home);
-          moved = false;
-          this.movedDrags.delete(f.id);
-          touchDragCommitted = false;
-          cancelMoveCommit();
-          this.dragging.add(f.id);
           m.getElement().classList.add("friend-marker--dragging");
         });
         m.on("drag", () => {
-          // Check suppression before isDraggable() so MapLibre's active _onMove cannot visually
-          // slide an aborted marker across the map while draggable is disabled mid-pinch.
-          if (this.multiTouchSuppressed() || this.abortedDrags.has(f.id)) {
-            cancelMoveCommit();
-            this.abortedDrags.add(f.id);
-            m.setLngLat(home);
-            return;
-          }
-          if (!m.isDraggable()) return;
           const p = m.getLngLat();
-          if (!onTaiwanIsland(p.lng, p.lat)) return;
-          if (this.lastInputWasTouch && !touchDragCommitted) {
-            pendingMove = [p.lng, p.lat];
-            if (moveCommitTimer === null) {
-              moveCommitTimer = window.setTimeout(() => {
-                moveCommitTimer = null;
-                if (
-                  !pendingMove ||
-                  this.multiTouchSuppressed() ||
-                  this.abortedDrags.has(f.id) ||
-                  !this.dragging.has(f.id)
-                ) {
-                  pendingMove = null;
-                  return;
-                }
-                const next = pendingMove;
-                pendingMove = null;
-                touchDragCommitted = true;
-                moved = true;
-                this.movedDrags.add(f.id);
-                this.onMove(f.id, next[0], next[1]);
-              }, TOUCH_DRAG_COMMIT_MS);
-            }
-            return;
-          }
-          moved = true;
-          this.movedDrags.add(f.id);
-          this.onMove(f.id, p.lng, p.lat);
+          this.gesture.handleDrag(f.id, [p.lng, p.lat], m.isDraggable(), onTaiwanIsland(p.lng, p.lat));
         });
         m.on("dragend", () => {
-          cancelMoveCommit();
-          touchDragCommitted = false;
           m.getElement().classList.remove("friend-marker--dragging");
-          this.dragging.delete(f.id);
-          this.dragHomes.delete(f.id);
-          const wasMoved = this.movedDrags.delete(f.id) || moved;
-          if (this.abortedDrags.delete(f.id) || this.multiTouchSuppressed()) {
-            // Revert any early single-finger movement triggered right before the second finger landed.
-            m.setLngLat(home);
-            if (wasMoved) this.onMove(f.id, home[0], home[1]);
-            moved = false;
-            this.spread();
-            if (this.activeTouches === 0 && !this.multiTouchSuppressed()) this.restoreDraggability();
-            return;
-          }
           const p = m.getLngLat();
-          if (!onTaiwanIsland(p.lng, p.lat)) {
-            m.setLngLat(home);
-            if (wasMoved) this.onMove(f.id, home[0], home[1]);
-            this.spread();
+          const outcome = this.gesture.handleDragEnd(f.id, [p.lng, p.lat], onTaiwanIsland(p.lng, p.lat));
+          if (outcome === "reverted") return;
+          if (outcome === "refused") {
             this.onRefuse();
             return;
           }
-          this.restPositions.set(f.id, [p.lng, p.lat]);
           if (this.onPlace) this.onPlace(f.id, p.lng, p.lat);
           else this.onMove(f.id, p.lng, p.lat);
         });
         this.markers.set(f.id, marker);
-      } else if (!this.multiTouchSuppressed() && marker.isDraggable() === isLocked) {
+      } else if (!this.gesture.isSuppressed() && marker.isDraggable() === isLocked) {
         marker.setDraggable(!isLocked);
       }
-      if (!this.dragging.has(f.id)) {
-        if (!this.abortedDrags.has(f.id) && !this.multiTouchSuppressed()) {
-          this.restPositions.set(f.id, [f.lng, f.lat]);
-        }
+      if (!this.gesture.isDragging(f.id)) {
+        this.gesture.setRestPosition(f.id, [f.lng, f.lat]);
         const cur = marker.getLngLat();
         if (cur.lng !== f.lng || cur.lat !== f.lat) marker.setLngLat([f.lng, f.lat]);
       }
@@ -629,18 +457,16 @@ export class FriendMarkers {
     }
     for (const [id, marker] of this.markers) {
       if (!seen.has(id)) {
+        this.longPressBindings.get(id)?.dispose();
+        this.longPressBindings.delete(id);
         marker.remove();
         this.markers.delete(id);
         this.visuals.delete(id);
-        this.dragging.delete(id);
-        this.movedDrags.delete(id);
-        this.abortedDrags.delete(id);
-        this.dragHomes.delete(id);
-        this.restPositions.delete(id);
+        this.gesture.remove(id);
       }
     }
     this.selfId = locked.size > 0 ? (friends.find((f) => !locked.has(f.id))?.id ?? null) : null;
-    if (this.dragging.size === 0) this.spread();
+    if (!this.gesture.hasActiveDrags()) this.spread();
   }
 
   private selfId: string | null = null;
@@ -656,14 +482,14 @@ export class FriendMarkers {
         this.avoidPoint[1] === point[1]);
     if (same) return;
     this.avoidPoint = point;
-    if (this.dragging.size === 0) this.spread();
+    if (!this.gesture.hasActiveDrags()) this.spread();
   }
 
   /** Fans out markers that overlap on screen. Called after a sync and when the zoom changes. */
   spread(): void {
     const points: { id: string; x: number; y: number }[] = [];
     for (const [id, marker] of this.markers) {
-      if (this.dragging.has(id)) continue;
+      if (this.gesture.isDragging(id)) continue;
       const p = this.map.project(marker.getLngLat());
       points.push({ id, x: p.x, y: p.y });
     }
@@ -701,8 +527,8 @@ export class FriendMarkers {
   }
 
   destroy(): void {
-    for (const cancel of this.pressCancelers) cancel();
-    this.pressCancelers.clear();
+    for (const binding of this.longPressBindings.values()) binding.dispose();
+    this.longPressBindings.clear();
     if (typeof document !== "undefined") {
       document.removeEventListener("touchstart", this.onContainerTouchStart, { capture: true });
       document.removeEventListener("touchend", this.onContainerTouchEnd, { capture: true });
@@ -711,10 +537,7 @@ export class FriendMarkers {
     for (const m of this.markers.values()) m.remove();
     this.markers.clear();
     this.visuals.clear();
-    this.abortedDrags.clear();
-    this.movedDrags.clear();
-    this.dragHomes.clear();
-    this.restPositions.clear();
+    this.gesture.clear();
     this.lockedIds.clear();
   }
 }
