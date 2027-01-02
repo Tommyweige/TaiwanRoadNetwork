@@ -1379,3 +1379,14 @@ def test_rate_limited_solve_and_dijkstra_do_not_acquire_solve_slot(client, monke
     assert r_dijk.status_code == 429
     assert r_dijk.json()["detail"] == "操作太頻繁，請稍候幾秒再試"
     assert spy_slots.acquire_calls == 0
+
+
+def test_region_buffer_scales_for_cross_county_trips():
+    from app.service import BASE_BUFFER_M, region_buffer_m
+
+    # Short urban trip (Taipei Station <-> Banqiao Station, ~7 km) keeps 5 km buffer.
+    assert region_buffer_m([(121.517, 25.048), (121.464, 25.014)]) == BASE_BUFFER_M
+    # Long cross-county trip (Taichung <-> Yilan, ~128 km) widens enough to include 國3/國5.
+    tc_yl = region_buffer_m([(120.685, 24.137), (121.758, 24.754)])
+    assert tc_yl > 50_000.0
+    assert tc_yl < 80_000.0
