@@ -1,9 +1,9 @@
 """Taiwan main island coastline. Ocean, Penghu, Kinmen, Matsu and the mainland are outside.
 
-Same ring as frontend/src/map/taiwanMainIsland.json: the Natural Earth 10m Taiwan
-outline (public domain), largest part only, extended out to the four shoreline
-extremes (富貴角, 鵝鑾鼻, 國聖港, 三貂角). The bounding box is only a fast reject
-and the search window. A point in that box can still be open sea.
+Same ring as frontend/src/map/taiwanMainIsland.json: derived from the OpenStreetMap
+Taiwan main-island township boundary union (largest polygon only, +~33m coastal pad
+for seawall/harbor roads, simplified to ~28m, 3,754 vertices). The bounding box is
+only a fast reject and the search window. A point in that box can still be open sea.
 """
 
 from __future__ import annotations
