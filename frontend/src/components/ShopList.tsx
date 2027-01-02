@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { schemeRouteColor, useColorScheme } from "../theme";
-import type { FairShop, Objective } from "../types/api";
+import type { FairShop, MetroRoute, Objective } from "../types/api";
 import { copyToClipboard } from "./clipboard";
 import { formatKm, formatLocation } from "./format";
+import { findNearestMrt } from "./metroNearby";
 import { googleMapsDirectionsUrl, googleMapsPlaceUrl } from "./nearbyPlaces";
 import { hasFiniteDuration, sortLegsByTravelTime, travelTimeText } from "./resultView";
 import { SHOP_LIST_TITLE, sortShopsForObjective, topShopBadge } from "./shopRanking";
@@ -20,6 +21,7 @@ export default function ShopList({
   objective,
   friendColors,
   avoidHighways = false,
+  metroRoutes,
   onSelect,
 }: {
   shops: FairShop[];
@@ -27,6 +29,7 @@ export default function ShopList({
   objective: Objective;
   friendColors?: Record<string, string>;
   avoidHighways?: boolean;
+  metroRoutes?: readonly MetroRoute[];
   onSelect: (placeId: string) => void;
 }) {
   const scheme = useColorScheme();
@@ -135,6 +138,9 @@ export default function ShopList({
           const on = shop.place_id === selected.place_id;
           const pressing = pressingId === shop.place_id;
           const where = formatLocation(shop.county, shop.district);
+          const nearestMrt = metroRoutes?.length
+            ? findNearestMrt(shop.lon, shop.lat, metroRoutes)
+            : null;
           const sortedLegs = sortLegsByTravelTime(shop.friends);
           const compactLegs = !on && !pressing && sortedLegs.length > COMPACT_LEG_THRESHOLD;
           const isTop = shop.place_id === ordered[0]?.place_id;
@@ -169,6 +175,31 @@ export default function ShopList({
                 <span className="shop-list__meta">
                   {shop.category}，{where}
                 </span>
+                {nearestMrt && (
+                  <span
+                    className="shop-list__mrt"
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 5,
+                      fontSize: "0.75rem",
+                      fontWeight: 400,
+                      color: "var(--muted)",
+                    }}
+                  >
+                    <span
+                      aria-hidden
+                      style={{
+                        width: 7,
+                        height: 7,
+                        borderRadius: "50%",
+                        background: nearestMrt.color,
+                        flex: "0 0 auto",
+                      }}
+                    />
+                    <span>{nearestMrt.label}</span>
+                  </span>
+                )}
                 {compactLegs ? (
                   <span className="shop-list__summary">
                     最遠{" "}
