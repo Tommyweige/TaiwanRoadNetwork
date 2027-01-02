@@ -5,7 +5,15 @@ Kinmen, Matsu and the mainland, are outside the coastline.
 """
 
 import pytest
-from app.coverage import MAX_LAT, MAX_LNG, MIN_LAT, MIN_LNG, bbox_string, contains
+from app.coverage import (
+    MAX_LAT,
+    MAX_LNG,
+    MIN_LAT,
+    MIN_LNG,
+    bbox_string,
+    contains,
+    load_island_polygon,
+)
 from app.main import OFF_ISLAND_MESSAGE, app
 from fastapi.testclient import TestClient
 
@@ -81,3 +89,13 @@ def test_snap_check_rejects_places_outside_taiwan_island(client, lng, lat):
     assert response.status_code == 422
     if MIN_LNG <= lng <= MAX_LNG and MIN_LAT <= lat <= MAX_LAT:
         assert OFF_ISLAND_MESSAGE in response.text
+
+
+def test_load_island_polygon_missing_file_explains_path_and_staging(tmp_path):
+    missing = tmp_path / "frontend" / "src" / "map" / "taiwanMainIsland.json"
+    with pytest.raises(FileNotFoundError) as exc_info:
+        load_island_polygon(missing)
+    message = str(exc_info.value)
+    assert str(missing) in message
+    assert "frontend/src/map/taiwanMainIsland.json" in message
+    assert "staging" in message.lower()
