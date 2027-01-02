@@ -85,6 +85,8 @@ export interface ChromeSolveModel {
   onToggleCategory: (id: ShopCategoryId) => void;
   onApplyCategories: (categories: readonly ShopCategoryId[]) => void;
   error: string | null;
+  /** True when `error` came from a `no_shop` solve response. */
+  isNoShop?: boolean;
   /** Shown while a search is still computing. */
   waitMessage: string | null;
   phase: SolvePhase;

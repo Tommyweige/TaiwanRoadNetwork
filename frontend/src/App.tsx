@@ -1027,6 +1027,7 @@ export default function App() {
         });
       },
       error,
+      isNoShop: solveRunner.isNoShop,
       waitMessage: solveRunner.waitMessage,
       phase: solveRunner.solvePhase,
       waitSeconds: solveRunner.solveWaitSeconds,
