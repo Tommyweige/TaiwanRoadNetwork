@@ -21,23 +21,27 @@ TAIPEI_TZ = timezone(timedelta(hours=8))
 # Quantize live time into 10-minute slots (144 distinct settings per day).
 TIME_BUCKET_MINUTES = 10
 
-# Taiwan rush-hour congestion hotspots (Freeway Bureau / science-park commuter corridors).
+# Taiwan rush-hour congestion hotspots (Freeway Bureau bottleneck corridors,
+# science-park commuter zones, and TomTom Traffic Index evening-peak calibration:
+# Taichung ~97h/yr 17.3 km/h, Kaohsiung ~90h/yr 16.8 km/h, Hsinchu ~89h/yr 21–23 km/h,
+# New Taipei ~84h/yr 40.3%).
 # Each entry: (name, lat, lon, radius_km, extra_excess_boost).
 # The boost scales only excess congestion (mult - 1.0) with smooth Gaussian radial falloff,
 # so off-peak (mult == 1.0) stays flat everywhere with no abrupt zone boundaries.
 CONGESTION_HOTSPOTS: tuple[tuple[str, float, float, float, float], ...] = (
-    ("台北市核心／信義／市民廊道", 25.0418, 121.5435, 3.5, 0.45),
+    ("台北市核心／信義／市民廊道", 25.0418, 121.5435, 3.5, 0.50),
     ("內湖科學園區", 25.0802, 121.5680, 3.2, 0.75),
     ("國1 汐止～五堵／大華系統", 25.0700, 121.6550, 4.5, 0.55),
-    ("台北橋／忠孝橋／三重跨河廊道", 25.0350, 121.4880, 4.0, 0.45),
+    ("台北橋／忠孝橋／三重跨河廊道", 25.0350, 121.4880, 4.2, 0.55),
     ("國3 中和～土城～三峽", 24.9700, 121.4350, 5.0, 0.55),
     ("國1 桃園／中壢～楊梅", 24.9600, 121.2250, 6.0, 0.55),
     ("新竹科學園區／慈雲路／國1 竹科段", 24.7820, 121.0070, 5.5, 0.85),
     ("國5 南港系統～雪山隧道", 24.9400, 121.7450, 8.0, 0.65),
-    ("台中核心／臺灣大道／台74", 24.1620, 120.6400, 5.5, 0.45),
+    ("台中核心／臺灣大道／台74", 24.1620, 120.6400, 6.0, 0.80),
     ("國1 彰化系統～埔鹽系統", 24.0600, 120.5200, 5.0, 0.45),
     ("台南科學園區／國8", 23.1050, 120.2750, 5.0, 0.60),
-    ("高雄鼎金系統／楠梓", 22.6850, 120.3350, 4.5, 0.50),
+    ("高雄市區／博愛／中華廊道", 22.6350, 120.3050, 5.0, 0.78),
+    ("高雄鼎金系統／楠梓", 22.6850, 120.3350, 4.5, 0.55),
 )
 
 DayType = Literal["weekday", "weekend", "holiday"]

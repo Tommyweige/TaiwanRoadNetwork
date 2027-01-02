@@ -5,9 +5,19 @@ export interface ChangelogEntry {
   items: string[];
 }
 
-export const APP_VERSION: string = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "1.4.6";
+export const APP_VERSION: string = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "1.5.0";
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
+  {
+    version: "1.5.0",
+    date: "2027-01-02",
+    headline: "新增汽車／機車模式、預估最快／最短路程切換與尖離峰車流估算",
+    items: [
+      "支援每位朋友個別切換「汽車」或「機車（白牌普通重機）」模式（含多人房間即時同步）：機車自動避開國道、快速道路與禁行機車路段，吸附時也不會誤吸到高架上。",
+      "新增「預估最快（預設）／最短路程」切換：採用 OSM 真實道路限速與實開折減係數、納入 4.2 萬個平面紅綠燈路口停等延誤，汽車會依實際情況走國道／快速道路，純路口集合點自動排除高架與交流道節點。",
+      "後端依台北時間每 10 分鐘自動套用平滑鐘形尖離峰車流曲線（17:00–18:00 晚尖峰最高，離峰貼平），並參考高公局瓶頸路段、科學園區與 TomTom 實測都會區晚尖峰數據校準 13 個台灣塞車熱點；國定假日／連假自動顯示提醒橫幅。",
+    ],
+  },
   {
     version: "1.4.6",
     date: "2027-01-01",

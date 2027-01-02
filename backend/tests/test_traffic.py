@@ -67,11 +67,13 @@ def test_10min_bucket_and_hotspot_boost():
     assert parse_departure_hour(None, fallback) == pytest.approx(17 + 20 / 60)
     assert parse_departure_hour("17:39", fallback) == pytest.approx(17 + 30 / 60)
 
-    # Hsinchu Science Park & Neihu get strong boosts; rural Taitung gets 0.
+    # Hsinchu Science Park, Taichung core, Kaohsiung core & Neihu get strong boosts; rural Taitung gets 0.
     boosts = compute_hotspot_boost(
-        np.array([121.0070, 121.5680, 121.1400]),
-        np.array([24.7820, 25.0802, 22.7600]),
+        np.array([121.0070, 120.6400, 120.3050, 121.5680, 121.1400]),
+        np.array([24.7820, 24.1620, 22.6350, 25.0802, 22.7600]),
     )
     assert boosts[0] == pytest.approx(0.85, abs=0.01)
-    assert boosts[1] == pytest.approx(0.75, abs=0.01)
-    assert boosts[2] == pytest.approx(0.0, abs=0.01)
+    assert boosts[1] == pytest.approx(0.80, abs=0.01)
+    assert boosts[2] == pytest.approx(0.78, abs=0.01)
+    assert boosts[3] == pytest.approx(0.75, abs=0.01)
+    assert boosts[4] == pytest.approx(0.0, abs=0.01)
