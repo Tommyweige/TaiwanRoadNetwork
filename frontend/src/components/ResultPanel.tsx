@@ -9,8 +9,11 @@ import {
   cleanNotes,
   driveTimeText,
   formatDurationSeconds,
+  hasAllRealDurations,
+  hasFiniteDuration,
   hasRealDuration,
   hasScooterFriend,
+  modeSpeedKmh,
   rankFriends,
   travelImbalanceHint,
 } from "./resultView";
@@ -89,27 +92,40 @@ export default function ResultPanel({
 
   const m = result.meeting;
   const ranked = rankFriends(result);
-  const minDistance = ranked[0]?.distance_m ?? 0;
-  const maxDistance = ranked[ranked.length - 1]?.distance_m ?? Math.max(result.max_distance_m, 1);
-  const barScale = Math.max(maxDistance, 1);
-  const avgDistance =
-    ranked.length > 0 ? ranked.reduce((sum, f) => sum + f.distance_m, 0) / ranked.length : 0;
-  const avgPct = ranked.length >= 2 ? Math.min(96, Math.max(4, (avgDistance / barScale) * 100)) : null;
+  const allHaveDur = hasAllRealDurations(result);
+  const metricOf = (f: (typeof ranked)[number]) =>
+    allHaveDur ? (f.duration_s as number) : f.distance_m;
+  const minMetric = ranked[0] ? metricOf(ranked[0]) : 0;
+  const maxMetric = ranked[ranked.length - 1]
+    ? metricOf(ranked[ranked.length - 1]!)
+    : Math.max(allHaveDur ? (result.max_duration_s ?? 1) : result.max_distance_m, 1);
+  const barScale = Math.max(maxMetric, 1);
+  const avgMetric =
+    ranked.length > 0 ? ranked.reduce((sum, f) => sum + metricOf(f), 0) / ranked.length : 0;
+  const avgPct = ranked.length >= 2 ? Math.min(96, Math.max(4, (avgMetric / barScale) * 100)) : null;
   const hasDur = hasRealDuration(result);
+  const effectiveDurS = (f: (typeof result.friends)[number]) =>
+    hasFiniteDuration(f.duration_s)
+      ? f.duration_s
+      : (f.distance_m / 1000 / modeSpeedKmh(f.mode === "scooter" ? "scooter" : "car")) * 3600;
   const avgDurS =
-    hasDur && result.friends.length > 0
-      ? result.friends.reduce((sum, f) => sum + (f.duration_s ?? 0), 0) / result.friends.length
+    result.friends.length > 0
+      ? result.friends.reduce((sum, f) => sum + effectiveDurS(f), 0) / result.friends.length
       : null;
   const avgMin =
-    avgDurS !== null
-      ? Math.max(1, Math.round(avgDurS / 60))
-      : ranked.length >= 2
-        ? Math.max(1, Math.round((avgDistance / 1000 / 40) * 60))
-        : null;
-  const minDurS = hasDur ? Math.min(...result.friends.map((f) => f.duration_s ?? 0)) : null;
-  const maxDurS = hasDur ? Math.max(...result.friends.map((f) => f.duration_s ?? 0)) : null;
-  const minMin = (minDurS !== null ? formatDurationSeconds(minDurS) : driveTimeText(minDistance)).replace(/^約\s*/, "");
-  const maxMin = (maxDurS !== null ? formatDurationSeconds(maxDurS) : driveTimeText(maxDistance)).replace(/^約\s*/, "");
+    ranked.length >= 2 && avgDurS !== null ? Math.max(1, Math.round(avgDurS / 60)) : null;
+  const minDurS = allHaveDur ? Math.min(...result.friends.map((f) => f.duration_s as number)) : null;
+  const maxDurS = allHaveDur ? Math.max(...result.friends.map((f) => f.duration_s as number)) : null;
+  const minMin = (
+    minDurS !== null
+      ? formatDurationSeconds(minDurS)
+      : (ranked[0]?.driveText ?? driveTimeText(result.max_distance_m))
+  ).replace(/^約\s*/, "");
+  const maxMin = (
+    maxDurS !== null
+      ? formatDurationSeconds(maxDurS)
+      : (ranked[ranked.length - 1]?.driveText ?? driveTimeText(result.max_distance_m))
+  ).replace(/^約\s*/, "");
   const isCompactable = ranked.length > COMPACT_RANKED_THRESHOLD;
   const displayedRanked =
     !isCompactable || showAllRanked
@@ -198,7 +214,7 @@ export default function ResultPanel({
                 )}
                 {ranked.map((f) => {
                   const [r, g, b] = schemeRouteColor(f.color, scheme);
-                  const pct = Math.max(2, Math.min(98, (f.distance_m / barScale) * 100));
+                  const pct = Math.max(2, Math.min(98, (metricOf(f) / barScale) * 100));
                   const active = highlightedFriendId === f.friend_id;
                   return (
                     <span
@@ -215,8 +231,8 @@ export default function ResultPanel({
             {displayedRanked.map((f) => {
               const [r, g, b] = schemeRouteColor(f.color, scheme);
               const color = `rgb(${r}, ${g}, ${b})`;
-              const isNearest = ranked.length >= 2 && f.distance_m === minDistance;
-              const pct = Math.max(4, Math.min(100, (f.distance_m / barScale) * 100));
+              const isNearest = ranked.length >= 2 && metricOf(f) === minMetric;
+              const pct = Math.max(4, Math.min(100, (metricOf(f) / barScale) * 100));
               const isHighlighted = highlightedFriendId === f.friend_id;
               const isPinned = pinnedFriendId === f.friend_id;
               return (

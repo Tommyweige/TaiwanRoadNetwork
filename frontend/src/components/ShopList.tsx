@@ -3,7 +3,7 @@ import { Check, Copy } from "lucide-react";
 import { schemeRouteColor, useColorScheme } from "../theme";
 import type { FairShop, Objective } from "../types/api";
 import { formatKm, formatLocation } from "./format";
-import { driveTimeText, formatDurationSeconds } from "./resultView";
+import { hasFiniteDuration, travelTimeText } from "./resultView";
 import { SHOP_LIST_TITLE, sortShopsForObjective, topShopBadge } from "./shopRanking";
 import { selectedShop, shopShareText } from "./shops";
 import { useGooglePlaceId } from "./useGooglePlaceId";
@@ -149,13 +149,25 @@ export default function ShopList({
           const on = shop.place_id === selected.place_id;
           const pressing = pressingId === shop.place_id;
           const where = formatLocation(shop.county, shop.district);
-          const sortedLegs = [...shop.friends].sort((a, b) => a.distance_m - b.distance_m);
+          const legsHaveDur =
+            shop.friends.length > 0 && shop.friends.every((leg) => hasFiniteDuration(leg.duration_s));
+          const sortedLegs = [...shop.friends].sort((a, b) => {
+            if (legsHaveDur) {
+              const diff = (a.duration_s as number) - (b.duration_s as number);
+              if (diff !== 0) return diff;
+            }
+            return a.distance_m - b.distance_m;
+          });
           const compactLegs = !on && !pressing && sortedLegs.length > COMPACT_LEG_THRESHOLD;
           const isTop = shop.place_id === ordered[0]?.place_id;
           const avgDist =
             sortedLegs.length > 0
               ? sortedLegs.reduce((sum, leg) => sum + leg.distance_m, 0) / sortedLegs.length
               : 0;
+          const avgDurS =
+            hasFiniteDuration(shop.total_duration_s) && shop.friends.length > 0
+              ? shop.total_duration_s / shop.friends.length
+              : null;
           return (
             <li key={shop.place_id}>
               <button
@@ -182,15 +194,9 @@ export default function ShopList({
                 {compactLegs ? (
                   <span className="shop-list__summary">
                     最遠{" "}
-                    {(typeof shop.max_duration_s === "number"
-                      ? formatDurationSeconds(shop.max_duration_s)
-                      : driveTimeText(shop.max_distance_m)
-                    ).replace(/^約\s*/, "")}{" "}
+                    {travelTimeText(shop.max_duration_s, shop.max_distance_m).replace(/^約\s*/, "")}{" "}
                     · 平均{" "}
-                    {(typeof shop.total_duration_s === "number" && shop.friends.length > 0
-                      ? formatDurationSeconds(shop.total_duration_s / shop.friends.length)
-                      : driveTimeText(avgDist)
-                    ).replace(/^約\s*/, "")}{" "}
+                    {travelTimeText(avgDurS, avgDist).replace(/^約\s*/, "")}{" "}
                     · 總距 {formatKm(shop.total_distance_m)}
                   </span>
                 ) : (
@@ -200,11 +206,10 @@ export default function ShopList({
                       const dotColor = hex
                         ? `rgb(${schemeRouteColor(hex, scheme).join(", ")})`
                         : undefined;
-                      const compactTime = (
-                        typeof leg.duration_s === "number"
-                          ? formatDurationSeconds(leg.duration_s)
-                          : driveTimeText(leg.distance_m)
-                      ).replace(/^約\s*/, "");
+                      const compactTime = travelTimeText(leg.duration_s, leg.distance_m).replace(
+                        /^約\s*/,
+                        "",
+                      );
                       return (
                         <span key={leg.friend_id} className="shop-list__leg">
                           {dotColor && (

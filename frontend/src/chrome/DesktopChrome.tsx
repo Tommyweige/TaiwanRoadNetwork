@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { PanelRightClose, PanelRightOpen, Users } from "lucide-react";
 import RoomPanel from "../components/RoomPanel";
 import { destinationName } from "../components/destination";
-import { driveTimeText } from "../components/resultView";
+import { rankFriends, travelTimeText } from "../components/resultView";
 import BrandMark from "./BrandMark";
 import type { ChromeModel } from "./model";
 import { resultSummary } from "./resultSummary";
@@ -96,7 +96,12 @@ export default function DesktopChrome({
         >
           {collapsedSummary && model.shownResult && (
             <span className="chrome-panel-reopen__summary">
-              {collapsedSummary.title} · 最遠 {driveTimeText(model.shownResult.max_distance_m).replace(/^約\s*/, "")}
+              {collapsedSummary.title} · 最遠{" "}
+              {travelTimeText(
+                model.shownResult.max_duration_s,
+                model.shownResult.max_distance_m,
+                rankFriends(model.shownResult).at(-1)?.mode,
+              ).replace(/^約\s*/, "")}
             </span>
           )}
           <PanelRightOpen size={18} aria-hidden />

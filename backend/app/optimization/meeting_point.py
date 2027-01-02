@@ -7,8 +7,10 @@ search is never used: it would only give the distance to the nearest friend.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import math
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from typing import Literal
 
 import numpy as np
 
@@ -19,6 +21,8 @@ from app.algorithms.trace import Trace
 
 TIE_NOTE = "依規則選出的路口，可能有其他同樣好的路口"
 OBJECTIVES = ("min_sum", "minimax")
+METRICS = ("distance_m", "duration_s")
+Metric = Literal["distance_m", "duration_s"]
 
 
 class UnreachableFriendsError(Exception):
@@ -35,6 +39,7 @@ class FriendRoute:
     distance_m: float
     path_nodes: list[int]
     path_edge_ids: list[int]
+    duration_s: float | None = None
 
 
 @dataclass
@@ -48,6 +53,9 @@ class MeetingResult:
     traces: dict[str, Trace] = field(default_factory=dict)
     results: dict[str, ShortestPathResult] = field(default_factory=dict)
     tie_note: str = TIE_NOTE
+    total_duration_s: float | None = None
+    max_duration_s: float | None = None
+    metric: Metric = "distance_m"
 
 
 def solve_meeting(
@@ -57,11 +65,13 @@ def solve_meeting(
     candidates: set[int] | None = None,
     algorithm: ShortestPathAlgorithm | None = None,
     trace: bool = True,
+    metric: Metric = "distance_m",
+    distance_fn: Callable[[str, list[int]], float] | None = None,
 ) -> MeetingResult:
     """Pick exactly one meeting intersection for ``friend_sources`` (friend id -> node).
 
-    ``min_sum`` minimises the total distance (ties: smaller max, then smaller
-    node id); ``minimax`` minimises the largest distance (ties: smaller total,
+    ``min_sum`` minimises the total search metric (ties: smaller max, then smaller
+    node id); ``minimax`` minimises the largest search metric (ties: smaller total,
     then smaller node id). Only real intersections (node id > 0) settled by
     every friend, optionally intersected with ``candidates``, are considered.
     """
@@ -69,6 +79,8 @@ def solve_meeting(
         raise ValueError("need at least 2 friends")
     if objective not in OBJECTIVES:
         raise ValueError(f"unknown objective {objective!r}; expected one of {OBJECTIVES}")
+    if metric not in METRICS:
+        raise ValueError(f"unknown metric {metric!r}; expected one of {METRICS}")
     if algorithm is None:
         algorithm = Dijkstra()
     if not algorithm.get_metadata().get("single_source_all_targets"):
@@ -84,7 +96,15 @@ def solve_meeting(
         else:
             results[fid] = algorithm.run(adjacency, source)
 
-    return meeting_from_results(friend_sources, results, objective, candidates, traces)
+    return meeting_from_results(
+        friend_sources,
+        results,
+        objective,
+        candidates,
+        traces,
+        metric=metric,
+        distance_fn=distance_fn,
+    )
 
 
 def meeting_from_results(
@@ -94,13 +114,20 @@ def meeting_from_results(
     candidates: set[int] | None = None,
     traces: dict[str, Trace] | None = None,
     allowed_mask: np.ndarray | None = None,
+    metric: Metric = "distance_m",
+    distance_fn: Callable[[str, list[int]], float] | None = None,
 ) -> MeetingResult:
     """Pick the meeting intersection from finished per-friend searches (see ``solve_meeting``).
 
+    When ``metric`` is ``"duration_s"``, search costs are stored in ``duration_s``
+    fields and real road metres are read from ``distance_fn(friend_id, edge_ids)``
+    (or left ``nan`` if omitted) so seconds never masquerade as metres.
     ``SearchResult``s over one shared graph take a vectorised path with the same choice.
     """
     if objective not in OBJECTIVES:
         raise ValueError(f"unknown objective {objective!r}; expected one of {OBJECTIVES}")
+    if metric not in METRICS:
+        raise ValueError(f"unknown metric {metric!r}; expected one of {METRICS}")
     found = list(results.values())
     if candidates is None and found and all(
         isinstance(r, SearchResult) and r.graph.node_ids is found[0].graph.node_ids
@@ -127,9 +154,20 @@ def meeting_from_results(
 
     per_friend: dict[str, FriendRoute] = {}
     for fid, source in friend_sources.items():
-        path_nodes, path_edges, distance = results[fid].path(node)
-        per_friend[fid] = FriendRoute(source, distance, path_nodes, path_edges)
+        path_nodes, path_edges, cost = results[fid].path(node)
+        if metric == "duration_s":
+            dist_m = distance_fn(fid, path_edges) if distance_fn is not None else math.nan
+            dur_s: float | None = float(cost)
+        else:
+            dist_m = float(cost)
+            dur_s = None
+        per_friend[fid] = FriendRoute(
+            source, dist_m, path_nodes, path_edges, duration_s=dur_s
+        )
     distances = [route.distance_m for route in per_friend.values()]
+    durations = [
+        route.duration_s for route in per_friend.values() if route.duration_s is not None
+    ]
     return MeetingResult(
         objective=objective,
         meeting_node=node,
@@ -139,6 +177,9 @@ def meeting_from_results(
         candidate_count=candidate_count,
         traces=traces or {},
         results=dict(results),
+        total_duration_s=sum(durations) if metric == "duration_s" else None,
+        max_duration_s=max(durations) if metric == "duration_s" else None,
+        metric=metric,
     )
 
 

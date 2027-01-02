@@ -84,7 +84,7 @@ from app.places.build import (
 )
 from app.places.google_text_search import GoogleProTextSearch
 from app.places.landmarks import suggest_landmarks
-from app.places.rank import TOP_SHOPS, rank_shops
+from app.places.rank import rank_shops
 from app.runcodec import encode_playback, encode_roads
 
 MAX_RUNS = 10
@@ -620,6 +620,8 @@ class PlaygroundService:
                     index.search(sources, modes=modes),
                     objective,
                     allowed_mask=index.meeting_ok_mask,
+                    metric="duration_s",
+                    distance_fn=lambda _fid, eids, idx=index: idx.path_length_m(eids),
                 )
             except UnreachableFriendsError as exc:
                 unreachable = exc.friend_ids
@@ -689,14 +691,29 @@ class PlaygroundService:
                 continue
             per_friend = {}
             for fid, res in results.items():
-                path_nodes, edge_ids, distance = res.path(dst_node)
-                per_friend[fid] = FriendRoute(overlay.results[fid].node_id, distance,
-                                              path_nodes, edge_ids)
+                path_nodes, edge_ids, duration_s = res.path(dst_node)
+                dist_m = index.path_length_m(edge_ids)
+                per_friend[fid] = FriendRoute(
+                    overlay.results[fid].node_id,
+                    dist_m,
+                    path_nodes,
+                    edge_ids,
+                    duration_s=duration_s,
+                )
             dists = [r.distance_m for r in per_friend.values()]
+            durs = [r.duration_s for r in per_friend.values() if r.duration_s is not None]
             meeting = MeetingResult(
-                objective="fixed", meeting_node=dst_node, total_distance_m=sum(dists),
-                max_distance_m=max(dists), per_friend=per_friend, candidate_count=1,
-                results=results, tie_note="",
+                objective="fixed",
+                meeting_node=dst_node,
+                total_distance_m=sum(dists),
+                max_distance_m=max(dists),
+                total_duration_s=sum(durs),
+                max_duration_s=max(durs),
+                per_friend=per_friend,
+                candidate_count=1,
+                results=results,
+                tie_note="",
+                metric="duration_s",
             )
             snap = overlay.results[DESTINATION_ID]
             return self._store_run(
@@ -894,8 +911,7 @@ class PlaygroundService:
         self,
         region,
         meeting: MeetingResult,
-        friends: list[dict],
-        dists: dict[str, dict[int, float]],
+        durations: dict[str, dict[int, float]],
         categories: list[str],
         objective: str,
         *,
@@ -939,57 +955,30 @@ class PlaygroundService:
             ]
         )
         snapped = snap_places_to_nodes(frame, node_ids, g.lon[box_mask], g.lat[box_mask])
-        maps = [dists[f["friend_id"]] for f in friends]
-        rows: list[dict] = []
-        for rec in snapped.itertuples(index=False):
-            node = int(rec.node_id)
-            if node < 0:
-                continue
-            legs: list[float] = []
-            reachable = True
-            for dist_map in maps:
-                metres = dist_map.get(node)
-                if metres is None:
-                    reachable = False
-                    break
-                legs.append(float(metres))
-            if not reachable:
-                continue
-            rows.append(
-                {
-                    "place_id": str(rec.place_id),
-                    "google_place_id": str(rec.google_place_id),
-                    "name": str(rec.name),
-                    "category": str(rec.category),
-                    "lon": float(rec.lon),
-                    "lat": float(rec.lat),
-                    "node_id": node,
-                    "total_distance_m": sum(legs),
-                    "max_distance_m": max(legs),
-                }
-            )
-        if not rows:
-            return None
-        if objective == "min_sum":
-            rows.sort(key=lambda r: (r["total_distance_m"], r["max_distance_m"], r["place_id"]))
-        else:
-            rows.sort(key=lambda r: (r["max_distance_m"], r["total_distance_m"], r["place_id"]))
-        return rows[:TOP_SHOPS]
+        ranked = rank_shops(
+            snapped,
+            None,
+            categories,
+            objective,
+            durations=durations,
+            source="google",
+        )
+        return ranked or None
 
     def _fair_shops(self, region, overlay, index: _RunIndex, meeting: MeetingResult,
                     friends: list[dict], categories: list[str], objective: str,
                     client_ip: str | None = None) -> list[dict]:
         """Top shops inside this region, with a road path for every friend."""
-        dists = {f["friend_id"]: meeting.results[f["friend_id"]].dist for f in friends}
+        durations = {f["friend_id"]: meeting.results[f["friend_id"]].dist for f in friends}
         ranked = self._live_google_shops(
-            region, meeting, friends, dists, categories, objective, client_ip=client_ip
+            region, meeting, durations, categories, objective, client_ip=client_ip
         )
         if ranked is None:
             places = self.places
             lo_lon, lo_lat, hi_lon, hi_lat = (float(v) for v in region.bbox)
             hits = places.sindex.query(shapely.box(lo_lon, lo_lat, hi_lon, hi_lat), predicate="intersects")
             subset = places.iloc[hits] if len(hits) else places.iloc[0:0]
-            ranked = rank_shops(subset, dists, categories, objective)
+            ranked = rank_shops(subset, None, categories, objective, durations=durations)
         shops = []
         for row in ranked:
             where = locate(self.admin_areas, row["lon"], row["lat"])
@@ -1050,8 +1039,6 @@ class PlaygroundService:
             mlon, mlat = top["lon"], top["lat"]
             meeting_node = int(top["node_id"])
             where = (top["county"], top["district"])
-            total = top["total_distance_m"]
-            worst = top["max_distance_m"]
             tie_note = SHOP_TIE_NOTE
             nearby: list[dict] = []
             legs = {leg["friend_id"]: leg for leg in top["friends"]}
@@ -1060,8 +1047,6 @@ class PlaygroundService:
             meeting_node = meeting.meeting_node
             located = locate(self.admin_areas, mlon, mlat)
             where = (located[0], located[1]) if located else (None, None)
-            total = meeting.total_distance_m
-            worst = meeting.max_distance_m
             tie_note = meeting.tie_note
             nearby = nearest_places(self.places, mlon, mlat)
             legs = {}
