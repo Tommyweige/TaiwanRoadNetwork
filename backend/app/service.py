@@ -378,21 +378,31 @@ class PlaygroundService:
         if missing:
             raise CacheMissingError(f"missing {', '.join(missing)} in {cache_dir}")
         self.cache_dir = cache_dir
-        self.google_search = google_search
+        self._google_search: GoogleProTextSearch | None = None
         self.graph = RoadGraph.load(cache_dir)
         self.admin_areas = load_admin_areas(cache_dir / "admin_areas.parquet")
         self.places = load_places(cache_dir / "places.parquet")
         cache_match_names(self.places)
-        self._shop_sources: tuple[ShopSource, ...] = (
-            (GoogleShopSource(google_search), OsmShopSource(self.places))
-            if google_search is not None
-            else (OsmShopSource(self.places),)
-        )
+        self._shop_sources: tuple[ShopSource, ...] = (OsmShopSource(self.places),)
+        self.google_search = google_search
         self.meta = json.loads((cache_dir / "meta.json").read_text(encoding="utf-8"))
         self.data_version = str(self.meta.get("pbf_mtime_iso"))
         self._runs: OrderedDict[str, _Run] = OrderedDict()  # run_id (== request key) -> run
         self._lock = threading.RLock()
         warm_up()  # compile before searches run in parallel threads
+
+    @property
+    def google_search(self) -> GoogleProTextSearch | None:
+        return self._google_search
+
+    @google_search.setter
+    def google_search(self, value: GoogleProTextSearch | None) -> None:
+        self._google_search = value
+        self._shop_sources = (
+            (GoogleShopSource(value), OsmShopSource(self.places))
+            if value is not None
+            else (OsmShopSource(self.places),)
+        )
 
     # --- status -----------------------------------------------------------------
 

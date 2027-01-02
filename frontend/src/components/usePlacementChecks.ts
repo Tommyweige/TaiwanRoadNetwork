@@ -200,8 +200,11 @@ export function usePlacementChecks({
       showPlacementMessage(placed.message);
       dispatch({ type: "moveFriend", id, lng: placed.lng, lat: placed.lat });
       mergePlacementCheck("meeting", id, placed.lng, placed.lat, placed.result);
-      moveIfSelf(id, placed.lng, placed.lat);
-      if (sessionRef.current.room.selfId === id) commitSelfPosition(placed.lng, placed.lat);
+      if (sessionRef.current.room.selfId === id) {
+        commitSelfPosition(placed.lng, placed.lat);
+      } else {
+        moveIfSelf(id, placed.lng, placed.lat);
+      }
     },
     [commitSelfPosition, dispatch, mergePlacementCheck, moveIfSelf, sessionRef, showPlacementMessage, snapPlace],
   );

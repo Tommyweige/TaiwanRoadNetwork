@@ -396,7 +396,7 @@ describe("useSolveRunner", () => {
   it("sets isNoShop only for the active tab on a no_shop response and clears it on retry or non-no_shop failure", async () => {
     const solve = vi
       .fn()
-      .mockResolvedValueOnce({ status: "no_shop", message: "這幾類沒有大家都開得到的店" })
+      .mockResolvedValueOnce({ status: "no_shop", message: "這幾類沒有大家都到得了的店" })
       .mockResolvedValueOnce({ status: "unreachable", message: "無法到達" })
       .mockResolvedValueOnce(makeSolveOk("after-noshop"));
     vi.spyOn(client, "getApi").mockResolvedValue({ solve } as unknown as Api);

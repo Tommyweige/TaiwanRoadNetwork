@@ -318,6 +318,10 @@ export default function App() {
         return;
       }
       const placed = await snapPlace("map", lng, lat);
+      if (isGpsOnlyMeetingRoom()) {
+        showPlacementMessage(GPS_ONLY_ROOM_MESSAGE);
+        return;
+      }
       if (!onTaiwanIsland(placed.lng, placed.lat)) {
         showPlacementMessage("off-island");
         return;
@@ -353,6 +357,10 @@ export default function App() {
     const pickMode = mode;
     const placed = await snapPlace("search", lng, lat);
     if (modeRef.current !== pickMode) return;
+    if (!fromGps && isGpsOnlyMeetingRoom()) {
+      showPlacementMessage(GPS_ONLY_ROOM_MESSAGE);
+      return;
+    }
     if (!onTaiwanIsland(placed.lng, placed.lat)) {
       showPlacementMessage("off-island");
       return;

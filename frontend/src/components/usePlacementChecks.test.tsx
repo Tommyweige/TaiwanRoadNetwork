@@ -95,7 +95,7 @@ describe("usePlacementChecks", () => {
 
     expect(commitSelfPosition).toHaveBeenCalledTimes(1);
     expect(commitSelfPosition).toHaveBeenCalledWith(121.566, 25.034);
-    expect(moveIfSelf).toHaveBeenCalledWith("f1", 121.566, 25.034);
+    expect(moveIfSelf).not.toHaveBeenCalled();
     expect(result.current.session.meeting.friends[0]).toMatchObject({ lng: 121.566, lat: 25.034 });
   });
 

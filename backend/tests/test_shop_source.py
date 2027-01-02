@@ -303,3 +303,19 @@ def test_roads_bundle_reuses_run_index_edge_arrays(tmp_path: Path) -> None:
     decoded = decode_roads(raw)
     assert np.array_equal(decoded["edgeFrom"], run.index.edge_from_index)
     assert np.array_equal(decoded["edgeTo"], run.index.edge_to_index)
+
+
+def test_setting_google_search_after_init_updates_shop_sources(tmp_path: Path) -> None:
+    from tests.test_api import _write_cache
+
+    cache = tmp_path / "cache"
+    _write_cache(cache)
+    svc = PlaygroundService(cache)
+    assert [type(s) for s in svc._shop_sources] == [OsmShopSource]
+
+    fake = _StubGoogleSearch([])
+    svc.google_search = fake  # type: ignore[assignment]
+    assert [type(s) for s in svc._shop_sources] == [GoogleShopSource, OsmShopSource]
+
+    svc.google_search = None
+    assert [type(s) for s in svc._shop_sources] == [OsmShopSource]
