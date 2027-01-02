@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import os
 import shutil
 import subprocess
 import tarfile
-import tempfile
 from pathlib import Path
 
 import pytest
@@ -31,13 +29,32 @@ def test_deploy_dry_run_packages_backend_app_and_excludes_artifacts() -> None:
     had_pycache = pycache_dir.exists()
     pycache_dir.mkdir(exist_ok=True)
 
+    temp_proc = subprocess.run(
+        [POWERSHELL, "-NoProfile", "-Command", "[System.IO.Path]::GetTempPath()"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=30,
+        check=True,
+    )
+    tar_path = Path(temp_proc.stdout.strip()) / "trn-deploy" / "backend_app.tar.gz"
+    tar_path.unlink(missing_ok=True)
+
+    env_path = backend_app / ".env"
+    had_env = env_path.exists()
     sentinels = [
         pycache_dir / "_trn_deploy_sentinel_169.pyc",
         backend_app / "_trn_deploy_sentinel_169.pyc",
         backend_app / "_trn_deploy_sentinel_169.pyo",
         backend_app / "_trn_deploy_sentinel_169.sqlite",
         backend_app / "_trn_deploy_sentinel_169.sqlite3",
+        backend_app / ".env._trn_deploy_sentinel_169",
+        backend_app / "_trn_deploy_sentinel_169.log",
     ]
+    if not had_env:
+        sentinels.append(env_path)
     for path in sentinels:
         path.write_bytes(b"sentinel")
 
@@ -88,15 +105,16 @@ def test_deploy_dry_run_packages_backend_app_and_excludes_artifacts() -> None:
         ".pyc",
         ".pyo",
         ".sqlite",
+        ".env",
+        ".log",
         "_trn_deploy_sentinel_169",
     ):
         assert forbidden not in combined, f"Found forbidden {forbidden!r} in dry-run output:\n{combined}"
 
-    tar_path = Path(os.environ.get("TEMP") or tempfile.gettempdir()) / "trn-deploy" / "backend_app.tar.gz"
     assert tar_path.is_file(), f"Expected archive at {tar_path}"
 
     with tarfile.open(tar_path, "r:gz") as tf:
-        members = [m.name.replace("\\", "/").lstrip("./") for m in tf.getmembers() if m.isfile()]
+        members = [m.name.replace("\\", "/").removeprefix("./") for m in tf.getmembers() if m.isfile()]
 
     for required in (
         "places/shop_source.py",
@@ -110,10 +128,13 @@ def test_deploy_dry_run_packages_backend_app_and_excludes_artifacts() -> None:
 
     for member in members:
         parts = member.split("/")
+        name_lower = Path(member).name.lower()
         assert "__pycache__" not in parts, f"Archive leaked __pycache__: {member}"
-        assert not member.endswith(".pyc"), f"Archive leaked .pyc: {member}"
-        assert not member.endswith(".pyo"), f"Archive leaked .pyo: {member}"
-        assert ".sqlite" not in Path(member).name, f"Archive leaked .sqlite*: {member}"
+        assert not name_lower.endswith(".pyc"), f"Archive leaked .pyc: {member}"
+        assert not name_lower.endswith(".pyo"), f"Archive leaked .pyo: {member}"
+        assert ".sqlite" not in name_lower, f"Archive leaked .sqlite*: {member}"
+        assert name_lower != ".env" and not name_lower.startswith(".env."), f"Archive leaked .env*: {member}"
+        assert not name_lower.endswith(".log"), f"Archive leaked .log: {member}"
 
 
 @pytest.mark.skipif(POWERSHELL is None, reason="PowerShell is not installed")
@@ -121,9 +142,10 @@ def test_check_prod_parses_cleanly_and_declares_expected_defaults() -> None:
     assert POWERSHELL is not None
     assert CHECK_PROD_SCRIPT.is_file(), f"Missing {CHECK_PROD_SCRIPT}"
 
+    escaped_script = str(CHECK_PROD_SCRIPT).replace("'", "''")
     ps_expr = (
         "$tokens = $null; $errors = $null; "
-        f"$ast = [System.Management.Automation.Language.Parser]::ParseFile('{CHECK_PROD_SCRIPT}', [ref]$tokens, [ref]$errors); "
+        f"$ast = [System.Management.Automation.Language.Parser]::ParseFile('{escaped_script}', [ref]$tokens, [ref]$errors); "
         "if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_.ToString() }; exit 1 }; "
         "$params = $ast.ParamBlock.Parameters; "
         "$out = $params | ForEach-Object { \"$($_.Name.VariablePath.UserPath)=$($_.DefaultValue.Extent.Text)\" }; "

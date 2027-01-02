@@ -51,7 +51,13 @@ if ($WithBackend) {
         (-not ($segments -contains '__pycache__')) -and
           ($name -notlike '*.pyc') -and
           ($name -notlike '*.pyo') -and
-          ($name -notlike '*.sqlite*')
+          ($name -notlike '*.sqlite*') -and
+          ($name -ne '.env') -and
+          ($name -notlike '.env.*') -and
+          ($name -notlike '*.log') -and
+          ($name -notlike '*.db') -and
+          ($name -notlike '*.pem') -and
+          ($name -notlike '*.key')
       } |
       ForEach-Object {
         ($_.FullName.Substring($BackendAppDirFull.Length).TrimStart('\', '/')) -replace '\\', '/'
@@ -75,7 +81,7 @@ if ($WithBackend) {
       if (-not (Test-Path $dstParent)) {
         New-Item -ItemType Directory -Force -Path $dstParent | Out-Null
       }
-      Copy-Item $src $dst -Force
+      Copy-Item -LiteralPath $src -Destination $dst -Force
     }
     tar -czf $BackendTarPath -C $BackendStageDir .
     if ($LASTEXITCODE -ne 0) { throw "Failed to archive backend/app." }
@@ -101,6 +107,7 @@ if ($DryRun) {
 
 $RemoteScript = @"
 set -euo pipefail
+trap 'sudo rm -rf /tmp/deploy_be /tmp/backend_app.tar.gz /tmp/deploy_www /tmp/dist.tar.gz /tmp/deploy.sh' EXIT
 "@
 
 $ScpArgs = @("-q", $TarPath)
@@ -113,7 +120,7 @@ tar -xzf /tmp/backend_app.tar.gz -C /tmp/deploy_be
 sudo chown -R trn:trn /tmp/deploy_be
 sudo find /tmp/deploy_be -type d -exec chmod 755 {} +
 sudo find /tmp/deploy_be -type f -exec chmod 644 {} +
-sudo rsync -a --delete --exclude='__pycache__/' --exclude='*.pyc' --exclude='*.pyo' --exclude='*.sqlite*' /tmp/deploy_be/ /srv/trn/app/backend/app/
+sudo rsync -a --delete --exclude='__pycache__/' --exclude='*.[Pp][Yy][Cc]' --exclude='*.[Pp][Yy][Oo]' --exclude='*.[Ss][Qq][Ll][Ii][Tt][Ee]*' --exclude='.env' --exclude='.env.*' --exclude='*.log' --exclude='*.db' --exclude='*.pem' --exclude='*.key' /tmp/deploy_be/ /srv/trn/app/backend/app/
 sudo rm -rf /tmp/deploy_be /tmp/backend_app.tar.gz
 "@
 }

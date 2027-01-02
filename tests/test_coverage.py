@@ -4,6 +4,9 @@ The bounding box is only a fast reject. Open sea inside that box, and Penghu,
 Kinmen, Matsu and the mainland, are outside the coastline.
 """
 
+import importlib.util
+from pathlib import Path
+
 import pytest
 from app.coverage import (
     MAX_LAT,
@@ -99,3 +102,23 @@ def test_load_island_polygon_missing_file_explains_path_and_staging(tmp_path):
     assert str(missing) in message
     assert "frontend/src/map/taiwanMainIsland.json" in message
     assert "staging" in message.lower()
+
+
+def test_preprocess_osm_missing_coastline_returns_one_with_hint(tmp_path, monkeypatch, capsys):
+    script_path = Path(__file__).resolve().parent.parent / "scripts" / "preprocess_osm.py"
+    spec = importlib.util.spec_from_file_location("preprocess_osm", script_path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    missing = tmp_path / "missing_taiwanMainIsland.json"
+    fake_pbf = tmp_path / "x.osm.pbf"
+    fake_pbf.write_bytes(b"fake")
+    monkeypatch.setattr(module, "COASTLINE_PATH", missing)
+
+    rc = module.main(["--pbf", str(fake_pbf), "--out", str(tmp_path / "out")])
+
+    assert rc == 1
+    stderr = capsys.readouterr().err
+    assert str(missing) in stderr
+    assert "frontend/src/map/taiwanMainIsland.json" in stderr

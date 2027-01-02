@@ -31,10 +31,19 @@ else
 fi
 
 echo "=== env ==="
-metrics_status="unset"
+metrics_status="unknown"
 main_pid="$(systemctl show trn-backend -p MainPID --value 2>/dev/null || true)"
-if [ -n "$main_pid" ] && [ "$main_pid" != "0" ] && sudo grep -qz '^TRN_METRICS_TOKEN=.*[^[:space:]]' "/proc/${main_pid}/environ" 2>/dev/null; then
-  metrics_status="set"
+if [ -n "$main_pid" ] && [ "$main_pid" != "0" ]; then
+  if sudo -n grep -qz '^TRN_METRICS_TOKEN=.*[^[:space:]]' "/proc/${main_pid}/environ" 2>/dev/null; then
+    metrics_status="set"
+  else
+    rc=$?
+    if [ "$rc" -eq 1 ]; then
+      metrics_status="unset"
+    else
+      metrics_status="unknown"
+    fi
+  fi
 fi
 echo "TRN_METRICS_TOKEN=${metrics_status}"
 
