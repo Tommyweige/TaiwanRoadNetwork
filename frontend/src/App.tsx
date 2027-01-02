@@ -230,6 +230,7 @@ export default function App() {
     [resultOnlyRun],
   );
   const roomPath = useMemo(() => roomCodeFromPath(window.location.pathname), []);
+  const [roomOpen, setRoomOpen] = useState(() => roomPath !== null && roomPath !== "invalid");
   const roomApi = useRoom(
     dispatchRoomAction,
     session.room.code,
@@ -241,38 +242,8 @@ export default function App() {
     roomPath,
     session.room.hostId,
     session.room.locationMode,
+    { onOpenChange: setRoomOpen },
   );
-  const inRoom = roomApi.panel.selfId !== null && roomApi.panel.code !== null;
-  const [roomOpen, setRoomOpen] = useState(
-    () =>
-      roomApi.panel.preferOpen &&
-      !roomApi.panel.roomExpired &&
-      roomApi.panel.linkError === null &&
-      roomApi.panel.selfId === null,
-  );
-  const prevOpenNonce = useRef(roomApi.panel.openNonce);
-  useEffect(() => {
-    if (roomApi.panel.openNonce > prevOpenNonce.current) {
-      setRoomOpen(true);
-    }
-    prevOpenNonce.current = roomApi.panel.openNonce;
-  }, [roomApi.panel.openNonce]);
-  const prevInRoom = useRef(inRoom);
-  useEffect(() => {
-    if (!prevInRoom.current && inRoom && roomApi.panel.error === null) {
-      setRoomOpen(false);
-    } else if (prevInRoom.current && !inRoom) {
-      setRoomOpen(false);
-    }
-    prevInRoom.current = inRoom;
-  }, [inRoom, roomApi.panel.error]);
-  const prevRoomExpired = useRef(roomApi.panel.roomExpired);
-  useEffect(() => {
-    if (!prevRoomExpired.current && roomApi.panel.roomExpired) {
-      setRoomOpen(false);
-    }
-    prevRoomExpired.current = roomApi.panel.roomExpired;
-  }, [roomApi.panel.roomExpired]);
 
   const mode = session.mode;
   const active = session[mode];
