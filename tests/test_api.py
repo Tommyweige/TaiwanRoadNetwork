@@ -1349,33 +1349,36 @@ def test_rate_limited_solve_and_dijkstra_do_not_acquire_solve_slot(client, monke
             pass
 
     spy_slots = _SpySlots()
-    monkeypatch.setattr(app.state, "solve_slots", spy_slots)
+    prev_slots = app.state.solve_slots
+    app.state.solve_slots = spy_slots
+    try:
+        solve_allow_calls = 0
+        orig_solve_allow = app.state.solve_limiter.allow
 
-    solve_allow_calls = 0
-    orig_solve_allow = app.state.solve_limiter.allow
+        def counting_solve_allow(ip):
+            nonlocal solve_allow_calls
+            solve_allow_calls += 1
+            return orig_solve_allow(ip)
 
-    def counting_solve_allow(ip):
-        nonlocal solve_allow_calls
-        solve_allow_calls += 1
-        return orig_solve_allow(ip)
+        monkeypatch.setattr(app.state.solve_limiter, "allow", counting_solve_allow)
+        monkeypatch.setattr(app.state.solve_limiter, "limit", 0)
+        monkeypatch.setattr(app.state.dijkstra_limiter, "limit", 0)
 
-    monkeypatch.setattr(app.state.solve_limiter, "allow", counting_solve_allow)
-    monkeypatch.setattr(app.state.solve_limiter, "limit", 0)
-    monkeypatch.setattr(app.state.dijkstra_limiter, "limit", 0)
+        r_solve = client.post("/api/meeting/solve", json=_request(THREE))
+        assert r_solve.status_code == 429
+        assert r_solve.json()["detail"] == "操作太頻繁，請稍候幾秒再試"
+        assert solve_allow_calls == 1
+        assert spy_slots.acquire_calls == 0
 
-    r_solve = client.post("/api/meeting/solve", json=_request(THREE))
-    assert r_solve.status_code == 429
-    assert r_solve.json()["detail"] == "操作太頻繁，請稍候幾秒再試"
-    assert solve_allow_calls == 1
-    assert spy_slots.acquire_calls == 0
-
-    r_dijk = client.post(
-        "/api/algorithm/dijkstra",
-        json={
-            "source": {"lat": 25.0, "lng": 121.5},
-            "target": {"lat": 25.01, "lng": 121.51},
-        },
-    )
-    assert r_dijk.status_code == 429
-    assert r_dijk.json()["detail"] == "操作太頻繁，請稍候幾秒再試"
-    assert spy_slots.acquire_calls == 0
+        r_dijk = client.post(
+            "/api/algorithm/dijkstra",
+            json={
+                "source": {"lat": 25.0, "lng": 121.5},
+                "target": {"lat": 25.01, "lng": 121.51},
+            },
+        )
+        assert r_dijk.status_code == 429
+        assert r_dijk.json()["detail"] == "操作太頻繁，請稍候幾秒再試"
+        assert spy_slots.acquire_calls == 0
+    finally:
+        app.state.solve_slots = prev_slots
