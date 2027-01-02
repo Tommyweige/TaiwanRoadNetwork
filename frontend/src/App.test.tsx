@@ -1446,14 +1446,14 @@ describe("App", () => {
   });
 
   it("says when no shop in the chosen kinds is reachable", async () => {
-    fakeApi.solve.mockResolvedValue({ status: "no_shop", message: "這幾類沒有大家都開得到的店" });
+    fakeApi.solve.mockResolvedValue({ status: "no_shop", message: "這幾類沒有大家都到得了的店" });
     const user = userEvent.setup();
     render(<App />);
     await addTwoFriends(user);
     await chooseRestaurant(user);
     await user.click(screen.getByRole("button", { name: "找集合點" }));
 
-    expect((await screen.findByRole("alert")).textContent).toContain("這幾類沒有大家都開得到的店");
+    expect((await screen.findByRole("alert")).textContent).toContain("這幾類沒有大家都到得了的店");
     expect(screen.queryByRole("list", { name: "折衷推薦的店" })).toBeNull();
   });
 
@@ -1847,6 +1847,56 @@ describe("App", () => {
       expect(screen.queryByRole("dialog", { name: "房間" })).toBeNull();
     } finally {
       vi.unstubAllGlobals();
+      window.history.replaceState(null, "", "/");
+      sessionStorage.clear();
+      localStorage.clear();
+    }
+  });
+
+  it("refuses confirming a pending pin in a gps-only room", async () => {
+    FakeRoomSocket.instances = [];
+    vi.stubGlobal(
+      "WebSocket",
+      vi.fn(function WebSocket() {
+        return new FakeRoomSocket();
+      }),
+    );
+    try {
+      const user = userEvent.setup();
+      render(<App />);
+
+      const inspector = screen.getByRole("complementary", { name: "控制面板" });
+      await user.click(within(inspector).getByRole("button", { name: "房間" }));
+      const joinDialog = screen.getByRole("dialog", { name: "房間" });
+      await user.type(within(joinDialog).getByLabelText("房間代碼"), "2468");
+      await user.click(within(joinDialog).getByRole("button", { name: "加入房間" }));
+      await waitFor(() => expect(FakeRoomSocket.instances).toHaveLength(1));
+
+      const friends = [
+        { id: "f1", slot: 0, name: "小明", color: "#00E5FF", lng: 121.51, lat: 25.03 },
+        { id: "f2", slot: 1, name: "阿華", color: "#FF2BD6", lng: 121.56, lat: 25.05 },
+      ];
+      act(() => {
+        FakeRoomSocket.instances[0]!.serverMessage({
+          op: "room",
+          code: "2468",
+          self_id: "f1",
+          location_mode: "gps",
+          friends,
+        });
+      });
+
+      fakeApi.snapCheck.mockClear();
+      act(() => {
+        mapState.props?.onConfirmPending?.();
+      });
+
+      expect(await screen.findByText("此房間僅限 GPS 定位，請按「用我的位置」")).toBeTruthy();
+      expect(mapState.props?.pending).toBeNull();
+      expect(fakeApi.snapCheck).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      cleanup();
       window.history.replaceState(null, "", "/");
       sessionStorage.clear();
       localStorage.clear();
