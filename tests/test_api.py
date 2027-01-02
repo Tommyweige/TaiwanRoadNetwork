@@ -1188,18 +1188,18 @@ def test_has_exact_local_match_allows_canonical_sources_only():
 
 
 def test_local_geocode_evaluates_exact_match_before_limit_cap(cache, monkeypatch):
-    import app.service as service_mod
+    import app.local_suggest as local_suggest_mod
 
     svc = PlaygroundService(cache[0])
     six_stations = [
         {"name": f"中山分站{i}站", "category": "捷運站", "lng": 121.0 + i * 0.001, "lat": 25.0}
         for i in range(6)
     ]
-    monkeypatch.setattr(service_mod, "suggest_landmarks", lambda *a, **kw: [])
-    monkeypatch.setattr(service_mod, "suggest_metro_stations", lambda *a, **kw: six_stations)
-    monkeypatch.setattr(service_mod, "rank_admin_areas", lambda *a, **kw: [])
+    monkeypatch.setattr(local_suggest_mod, "suggest_landmarks", lambda *a, **kw: [])
+    monkeypatch.setattr(local_suggest_mod, "suggest_metro_stations", lambda *a, **kw: six_stations)
+    monkeypatch.setattr(local_suggest_mod, "rank_admin_areas", lambda *a, **kw: [])
     monkeypatch.setattr(
-        service_mod,
+        local_suggest_mod,
         "rank_places",
         lambda *a, **kw: [{"name": "中山", "category": "景點", "lng": 121.005, "lat": 25.005}],
     )

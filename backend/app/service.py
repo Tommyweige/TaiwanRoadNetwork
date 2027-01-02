@@ -29,14 +29,13 @@ each run's ``lock`` makes a bundle build once and orders it against renames.
 
 from __future__ import annotations
 
-import gzip
 import hashlib
 import json
 import logging
 import os
-import re
 import threading
 from collections import OrderedDict
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -52,7 +51,6 @@ from app.algorithms.weights import (
     route_speed_kmh,
     weighted_graph_view,
 )
-from app.chinese import match_key
 from app.graph.snap import (
     SnapOverlay,
     _Lines,
@@ -61,7 +59,13 @@ from app.graph.snap import (
     snap_friends,
 )
 from app.graph.store import Region, RoadGraph
-from app.metro import suggest_metro_stations
+from app.local_suggest import (
+    CANONICAL_LOCAL_CATEGORIES,
+    attach_admin,
+    collect_local_suggestions,
+    has_exact_local_match,
+    search_local_geocode,
+)
 from app.optimization.meeting_point import (
     FriendRoute,
     MeetingResult,
@@ -76,16 +80,17 @@ from app.places.build import (
     nearest_places,
     snap_places_to_nodes,
 )
-from app.places.build import (
-    suggest_admin_areas as rank_admin_areas,
-)
-from app.places.build import (
-    suggest_places as rank_places,
-)
 from app.places.google_text_search import GoogleProTextSearch
-from app.places.landmarks import suggest_landmarks
 from app.places.rank import rank_shops
-from app.runcodec import encode_playback, encode_roads
+from app.run_bundles import (
+    COORD_DECIMALS,
+    encode_playback_bundle,
+    encode_roads_bundle,
+    gzip_bundle,
+    playback_arrays,
+    playback_payload,
+    roads_payload,
+)
 
 MAX_RUNS = 10
 ROAD_SNAP_THRESHOLD_M = 2000.0
@@ -93,7 +98,6 @@ MAX_SNAP_M = ROAD_SNAP_THRESHOLD_M
 CHECK_RADIUS_M = ROAD_SNAP_THRESHOLD_M
 BASE_BUFFER_M = 5000.0
 RETRY_FACTOR = 4
-COORD_DECIMALS = 6
 DATA_SOURCE = "OpenStreetMap 台灣"
 NOTES = ["未考慮轉彎限制", "結果只限分析區域內"]
 NO_SHOP_MESSAGE = "這幾類沒有大家都開得到的店"
@@ -106,46 +110,15 @@ ROUTE_NAMES = {"source": "起點", "target": "終點"}
 DESTINATION_ID = "destination"  # snap id of a fixed destination (``solve_fixed``)
 DESTINATION_NAME = "目的地"
 PREPROCESS_HINT = "尚未載入道路資料，請先執行 python -u scripts/preprocess_osm.py 建立快取"
-CANONICAL_LOCAL_CATEGORIES = frozenset({"捷運站", "區域", "景點", "公園", "學校", "地標", "車站"})
 
-
-def _norm_local(text: str) -> str:
-    return re.sub(r"\s+", "", match_key(text))
-
-
-def _is_exact_canonical_hit(norm_q: str, hit: dict) -> bool:
-    if not norm_q:
-        return False
-    category = hit.get("category")
-    if category not in CANONICAL_LOCAL_CATEGORIES:
-        return False
-    norm_name = _norm_local(str(hit.get("name") or ""))
-    if not norm_name:
-        return False
-    if norm_name == norm_q:
-        return True
-    if category == "捷運站":
-        return norm_name == f"{norm_q}站" or f"捷運{norm_name}" in {norm_q, f"{norm_q}站"}
-    if category == "區域":
-        return norm_name.endswith((f"市{norm_q}", f"縣{norm_q}"))
-    return False
-
-
-def has_exact_local_match(query: str, hits: list[dict]) -> bool:
-    """True when ``hits`` has an exact canonical geographic/transit match for ``query``."""
-    norm_q = _norm_local(query)
-    return bool(norm_q) and any(_is_exact_canonical_hit(norm_q, hit) for hit in hits)
-
-# Playback per-friend fields: scalar meta, then arrays with their bundle dtype.
-_PLAYBACK_META = ("friendId", "color", "stepCount")
-_PLAYBACK_ARRAYS = {
-    "settleNode": np.int32,
-    "settleStep": np.int32,
-    "settleDist": np.float32,
-    "settlePredEdge": np.int32,
-    "discoverNode": np.int32,
-    "discoverStep": np.int32,
-}
+__all__ = [
+    "CANONICAL_LOCAL_CATEGORIES",
+    "CacheMissingError",
+    "PlaygroundService",
+    "RunNotFoundError",
+    "has_exact_local_match",
+    "load_service",
+]
 
 # Bundles are built in the background right after a run is stored.
 _BUNDLE_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="bundle")
@@ -430,99 +403,6 @@ class PlaygroundService:
             })
         return out
 
-    def _attach_admin(self, hits: list[dict]) -> list[dict]:
-        suggestions = []
-        for hit in hits:
-            where = locate(self.admin_areas, hit["lng"], hit["lat"])
-            suggestions.append({
-                **hit,
-                "county": where[0] if where else None,
-                "district": where[1] if where else None,
-            })
-        return suggestions
-
-    def _collect_local_suggestions(
-        self,
-        q: str,
-        center_lon: float,
-        center_lat: float,
-        viewbox: tuple[float, float, float, float] | None,
-        limit: int = 8,
-    ) -> list[dict]:
-        """Collect deduplicated local hits across all sources before applying ``limit``."""
-        norm_q = _norm_local(q)
-        source_limit = max(limit, 20) if norm_q else limit
-        merged: list[dict] = []
-        seen: set[tuple[str, int, int]] = set()
-        for hit in (
-            *suggest_landmarks(q, center_lon, center_lat, limit=source_limit),
-            *suggest_metro_stations(q, center_lon, center_lat, limit=source_limit),
-            *rank_admin_areas(self.admin_areas, q, center_lon, center_lat, limit=source_limit),
-            *rank_places(
-                self.places, q, center_lon, center_lat, viewbox=viewbox, limit=source_limit
-            ),
-        ):
-            key = (hit["name"], round(hit["lng"], 4), round(hit["lat"], 4))
-            if key in seen:
-                continue
-            seen.add(key)
-            merged.append(hit)
-        if norm_q:
-            strict_exact = [
-                hit
-                for hit in merged
-                if _is_exact_canonical_hit(norm_q, hit)
-                and _norm_local(str(hit.get("name") or "")) == norm_q
-            ]
-            variant_exact = [
-                hit
-                for hit in merged
-                if _is_exact_canonical_hit(norm_q, hit)
-                and _norm_local(str(hit.get("name") or "")) != norm_q
-            ]
-            rest = [hit for hit in merged if not _is_exact_canonical_hit(norm_q, hit)]
-            # Keep display-name matches (e.g. 臺北車站) ahead of alias-only matches (e.g. 公館 -> 臺北市公館).
-            # Within prefix/contains matches, surface major rail/HSR hubs before suburban stops
-            # regardless of distance from the whole-Taiwan map centre (Nantou).
-            def _hub_sort_key(hit: dict) -> tuple[int, int]:
-                name = _norm_local(str(hit.get("name") or ""))
-                is_hub = name.endswith(("車站", "高鐵站", "轉運站")) or (
-                    "高鐵" in name and name.endswith("站")
-                )
-                return (0 if is_hub else 1, len(name))
-
-            name_prefix = sorted(
-                (hit for hit in rest if _norm_local(str(hit.get("name") or "")).startswith(norm_q)),
-                key=_hub_sort_key,
-            )
-            name_contains = sorted(
-                (
-                    hit
-                    for hit in rest
-                    if norm_q in _norm_local(str(hit.get("name") or ""))
-                    and not _norm_local(str(hit.get("name") or "")).startswith(norm_q)
-                ),
-                key=_hub_sort_key,
-            )
-            alias_only = [
-                hit for hit in rest if norm_q not in _norm_local(str(hit.get("name") or ""))
-            ]
-            return [*strict_exact, *variant_exact, *name_prefix, *name_contains, *alias_only]
-        return merged
-
-    def _merge_local_suggestions(
-        self,
-        q: str,
-        center_lon: float,
-        center_lat: float,
-        viewbox: tuple[float, float, float, float] | None,
-        limit: int = 8,
-    ) -> list[dict]:
-        """Places, 捷運站, and 區域, de-duplicated, in one ranked list."""
-        return self._collect_local_suggestions(q, center_lon, center_lat, viewbox, limit=limit)[
-            :limit
-        ]
-
     def suggest_places(
         self,
         q: str,
@@ -531,35 +411,18 @@ class PlaygroundService:
         viewbox: tuple[float, float, float, float] | None = None,
     ) -> list[dict]:
         """Ranked place suggestions, with the county and district of each point."""
-        hits = self._merge_local_suggestions(q, center_lon, center_lat, viewbox)
-        return self._attach_admin(hits)
-
-    def _format_local_geocode(self, hits: list[dict]) -> list[dict]:
-        out: list[dict] = []
-        for hit in hits:
-            where = locate(self.admin_areas, hit["lng"], hit["lat"])
-            address = ""
-            if where:
-                address = f"{where[0]}{where[1]}"
-            elif hit.get("category"):
-                address = str(hit["category"])
-            out.append(
-                {
-                    "name": hit["name"],
-                    "address": address,
-                    "lat": hit["lat"],
-                    "lng": hit["lng"],
-                }
-            )
-        return out
+        hits = collect_local_suggestions(
+            self.admin_areas, self.places, q, center_lon, center_lat, viewbox, limit=8
+        )[:8]
+        return attach_admin(self.admin_areas, hits)
 
     def search_local_geocode(
         self, q: str, center_lon: float, center_lat: float
     ) -> tuple[list[dict], bool]:
         """Up to 5 local geocode hits and whether an exact canonical match exists before capping."""
-        all_hits = self._collect_local_suggestions(q, center_lon, center_lat, None, limit=5)
-        exact = has_exact_local_match(q, all_hits)
-        return self._format_local_geocode(all_hits[:5]), exact
+        return search_local_geocode(
+            self.admin_areas, self.places, q, center_lon, center_lat, limit=5
+        )
 
     def local_geocode(self, q: str, center_lon: float, center_lat: float) -> list[dict]:
         """Instant matches from the local cache (捷運, 區域, named places)."""
@@ -567,6 +430,40 @@ class PlaygroundService:
         return results
 
     # --- solve ------------------------------------------------------------------
+
+    def _solve_in_regions(
+        self,
+        ends: list[dict],
+        points: list[tuple[float, float]],
+        *,
+        on_region: Callable[[Region, SnapOverlay, _RunIndex], tuple[dict | None, list[str]]],
+        unreachable_result: Callable[[list[str]], dict],
+        modes: dict[str, str] | None = None,
+        anchor: str | None = None,
+    ) -> dict:
+        """Snap ``ends`` and run ``on_region`` across progressively larger regions."""
+        g = self.graph
+        ids = [e["friend_id"] for e in ends]
+        snap_inputs = [(e["friend_id"], p[0], p[1]) for e, p in zip(ends, points)]
+        unreachable: list[str] = []
+        for make_region in self._regions(points):
+            region = make_region()
+            overlay = snap_friends(
+                g, region, snap_inputs, max_snap_m=MAX_SNAP_M, modes=modes
+            )
+            failed = [e for e in ends if not overlay.results[e["friend_id"]].ok]
+            if failed:
+                return self._snap_failed(failed, overlay)
+            cut_off = self._other_islands(overlay, ids, anchor=anchor)
+            if cut_off:
+                unreachable = cut_off
+                break
+            index = _RunIndex(region, overlay)
+            response, retry_unreachable = on_region(region, overlay, index)
+            if response is not None:
+                return response
+            unreachable = retry_unreachable
+        return unreachable_result(unreachable)
 
     def solve(
         self,
@@ -594,25 +491,11 @@ class PlaygroundService:
 
         points = [(float(f["lng"]), float(f["lat"])) for f in friends]
         modes = {f["friend_id"]: str(f.get("mode") or "car") for f in friends}
-        g = self.graph
-        regions = self._regions(points)
         names = {f["friend_id"]: f["name"] for f in friends}
-        unreachable: list[str] = []
-        for make_region in regions:
-            region = make_region()
-            overlay = snap_friends(
-                g, region, [(f["friend_id"], p[0], p[1]) for f, p in zip(friends, points)],
-                max_snap_m=MAX_SNAP_M,
-                modes=modes,
-            )
-            failed = [f for f in friends if not overlay.results[f["friend_id"]].ok]
-            if failed:
-                return self._snap_failed(failed, overlay)
-            cut_off = self._other_islands(overlay, [f["friend_id"] for f in friends])
-            if cut_off:
-                unreachable = cut_off
-                break
-            index = _RunIndex(region, overlay)
+
+        def on_region(
+            region: Region, overlay: SnapOverlay, index: _RunIndex
+        ) -> tuple[dict | None, list[str]]:
             sources = {f["friend_id"]: overlay.results[f["friend_id"]].node_id for f in friends}
             try:
                 meeting = meeting_from_results(
@@ -624,22 +507,37 @@ class PlaygroundService:
                     distance_fn=lambda _fid, eids, idx=index: idx.path_length_m(eids),
                 )
             except UnreachableFriendsError as exc:
-                unreachable = exc.friend_ids
-                continue
+                return None, exc.friend_ids
             if categories:
                 shops = self._fair_shops(
-                    region, overlay, index, meeting, friends, categories, objective, client_ip=client_ip
+                    region,
+                    overlay,
+                    index,
+                    meeting,
+                    friends,
+                    categories,
+                    objective,
+                    client_ip=client_ip,
                 )
                 if not shops:
-                    return {"status": "no_shop", "message": NO_SHOP_MESSAGE}
-                return self._store_run(key, friends, region, overlay, index, meeting, shops=shops)
-            return self._store_run(key, friends, region, overlay, index, meeting)
+                    return {"status": "no_shop", "message": NO_SHOP_MESSAGE}, []
+                return (
+                    self._store_run(key, friends, region, overlay, index, meeting, shops=shops),
+                    [],
+                )
+            return self._store_run(key, friends, region, overlay, index, meeting), []
 
-        return {
-            "status": "unreachable",
-            "friend_ids": unreachable,
-            "message": _quote_names([names[f] for f in unreachable]) + "所在位置無法開車到達其他人",
-        }
+        return self._solve_in_regions(
+            friends,
+            points,
+            on_region=on_region,
+            unreachable_result=lambda ids: {
+                "status": "unreachable",
+                "friend_ids": ids,
+                "message": _quote_names([names[f] for f in ids]) + "所在位置無法開車到達其他人",
+            },
+            modes=modes,
+        )
 
     def solve_fixed(
         self,
@@ -658,28 +556,14 @@ class PlaygroundService:
         if run is not None:
             return run.rename(friends)
 
-        g = self.graph
         ends = [*friends, {"friend_id": DESTINATION_ID, "name": DESTINATION_NAME}]
         points = [(float(f["lng"]), float(f["lat"])) for f in friends] + [dest]
         modes = {f["friend_id"]: str(f.get("mode") or "car") for f in friends}
         names = {f["friend_id"]: f["name"] for f in friends}
-        unreachable: list[str] = []
-        for make_region in self._regions(points):
-            region = make_region()
-            overlay = snap_friends(
-                g, region, [(e["friend_id"], p[0], p[1]) for e, p in zip(ends, points)],
-                max_snap_m=MAX_SNAP_M,
-                modes=modes,
-            )
-            failed = [e for e in ends if not overlay.results[e["friend_id"]].ok]
-            if failed:
-                return self._snap_failed(failed, overlay)
-            cut_off = self._other_islands(overlay, [e["friend_id"] for e in ends],
-                                          anchor=DESTINATION_ID)
-            if cut_off:
-                unreachable = cut_off
-                break
-            index = _RunIndex(region, overlay)
+
+        def on_region(
+            region: Region, overlay: SnapOverlay, index: _RunIndex
+        ) -> tuple[dict | None, list[str]]:
             dst_node = overlay.results[DESTINATION_ID].node_id
             results = index.search(
                 {fid: overlay.results[fid].node_id for fid in names},
@@ -688,7 +572,7 @@ class PlaygroundService:
             )
             unreachable = [fid for fid, res in results.items() if not res.reaches(dst_node)]
             if unreachable:
-                continue
+                return None, unreachable
             per_friend = {}
             for fid, res in results.items():
                 path_nodes, edge_ids, duration_s = res.path(dst_node)
@@ -716,16 +600,31 @@ class PlaygroundService:
                 metric="duration_s",
             )
             snap = overlay.results[DESTINATION_ID]
-            return self._store_run(
-                key, friends, region, overlay, index, meeting,
-                (snap.snapped_lon, snap.snapped_lat),
+            return (
+                self._store_run(
+                    key,
+                    friends,
+                    region,
+                    overlay,
+                    index,
+                    meeting,
+                    (snap.snapped_lon, snap.snapped_lat),
+                ),
+                [],
             )
 
-        return {
-            "status": "unreachable",
-            "friend_ids": unreachable,
-            "message": _quote_names([names[f] for f in unreachable]) + "所在位置無法開車到達目的地",
-        }
+        return self._solve_in_regions(
+            ends,
+            points,
+            on_region=on_region,
+            unreachable_result=lambda ids: {
+                "status": "unreachable",
+                "friend_ids": ids,
+                "message": _quote_names([names[f] for f in ids]) + "所在位置無法開車到達目的地",
+            },
+            modes=modes,
+            anchor=DESTINATION_ID,
+        )
 
     def _lookup(self, run_id: str) -> _Run | None:
         """The run, marked most recently used; None when unknown or evicted."""
@@ -791,32 +690,28 @@ class PlaygroundService:
         if run is not None:
             return _copy_result(run.result)
 
-        g = self.graph
         ends = [{"friend_id": fid, "name": name} for fid, name in ROUTE_NAMES.items()]
-        for make_region in self._regions(points):
-            region = make_region()
-            overlay = snap_friends(
-                g, region, [(e["friend_id"], p[0], p[1]) for e, p in zip(ends, points)],
-                max_snap_m=MAX_SNAP_M,
-            )
-            failed = [e for e in ends if not overlay.results[e["friend_id"]].ok]
-            if failed:
-                return self._snap_failed(failed, overlay)
-            if self._other_islands(overlay, list(ROUTE_NAMES)):
-                break
-            index = _RunIndex(region, overlay)
+
+        def on_region(
+            region: Region, overlay: SnapOverlay, index: _RunIndex
+        ) -> tuple[dict | None, list[str]]:
             src_node = overlay.results["source"].node_id
             dst_node = overlay.results["target"].node_id
             res = index.search({"source": src_node}, target=dst_node)["source"]
             if not res.reaches(dst_node):
-                continue
-            return self._store_route(key, region, overlay, index, res)
+                return None, ["target"]
+            return self._store_route(key, region, overlay, index, res), []
 
-        return {
-            "status": "unreachable",
-            "friend_ids": ["target"],
-            "message": "從起點無法開車到達終點",
-        }
+        return self._solve_in_regions(
+            ends,
+            points,
+            on_region=on_region,
+            unreachable_result=lambda _ids: {
+                "status": "unreachable",
+                "friend_ids": ["target"],
+                "message": "從起點無法開車到達終點",
+            },
+        )
 
     def _route_key(self, points: list[tuple[float, float]]) -> str:
         parts = [(round(lon, 6), round(lat, 6)) for lon, lat in points]
@@ -895,10 +790,7 @@ class PlaygroundService:
                 "reason": r.reason,
                 "snap_distance_m": r.snap_distance_m,
             })
-            if r.reason == "too_far":
-                messages.append(f"{_quote_names([f['name']])}的位置不在路邊，請他重新放一次")
-            else:
-                messages.append(f"{_quote_names([f['name']])}的位置不在路邊，請他重新放一次")
+            messages.append(f"{_quote_names([f['name']])}的位置不在路邊，請他重新放一次")
         return {"status": "snap_failed", "friends": out, "message": "；".join(messages)}
 
     def _shop_cache_message(self) -> str | None:
@@ -1140,20 +1032,10 @@ class PlaygroundService:
 
     def roads(self, run_id: str) -> dict:
         """Built on each call (a debug endpoint); the bundle is what the app caches."""
-        a = self._roads_arrays(self._run(run_id))
-
-        def rounded(x: np.ndarray) -> list[float]:
-            return np.round(x, COORD_DECIMALS).tolist()
-
-        return {
-            "nodes": {"lon": rounded(a["lon"]), "lat": rounded(a["lat"])},
-            "edges": {
-                "from_index": a["from_index"].tolist(),
-                "to_index": a["to_index"].tolist(),
-                "coord_offsets": a["coord_offsets"].tolist(),
-                "coords": rounded(a["coords"]),
-            },
-        }
+        run = self._run(run_id)
+        return roads_payload(
+            self.graph, run.region, run.overlay, run.index, coord_decimals=COORD_DECIMALS
+        )
 
     def roads_bundle(self, run_id: str) -> bytes:
         """``roads`` as a v2 array bundle (``app.runcodec``)."""
@@ -1161,9 +1043,7 @@ class PlaygroundService:
         return run.bundle("roads.bin", lambda: self._build_roads_bundle(run))
 
     def _build_roads_bundle(self, run: _Run) -> bytes:
-        a = self._roads_arrays(run)
-        return encode_roads(a["lon"], a["lat"], a["from_index"], a["to_index"],
-                            a["coord_offsets"], a["coords"])
+        return encode_roads_bundle(self.graph, run.region, run.overlay, run.index)
 
     def gzipped_bundle(self, run_id: str, name: str) -> bytes:
         """``roads.bin`` or ``playback.bin`` gzipped once and cached with the run."""
@@ -1175,7 +1055,7 @@ class PlaygroundService:
 
         def compress() -> bytes:
             raw = run._cache.get(name) or build(run)
-            return gzip.compress(raw, compresslevel=3, mtime=0)
+            return gzip_bundle(raw)
 
         return run.bundle(f"{name}.gz", compress)
 
@@ -1187,45 +1067,9 @@ class PlaygroundService:
             except Exception:  # noqa: BLE001 - the request path builds (and reports) again
                 _log.exception("prebuilding %s for run %s failed", name, run.run_id)
 
-    def _roads_arrays(self, run: _Run) -> dict[str, np.ndarray]:
-        g = self.graph
-        idx = run.index
-        virt = [run.overlay.virtual_nodes[int(v)] for v in idx.virtual_ids]
-        mask = run.region.node_mask
-        lon = np.concatenate([g.lon[mask], np.array([v[0] for v in virt], dtype=np.float64)])
-        lat = np.concatenate([g.lat[mask], np.array([v[1] for v in virt], dtype=np.float64)])
-
-        kept = idx.kept_edge_ids
-        added = idx.added_edges
-        geoms = np.concatenate([
-            g.edge_geoms[kept],
-            np.array([e["geometry"] for e in added], dtype=object),
-        ]) if added else g.edge_geoms[kept]
-        counts = shapely.get_num_coordinates(geoms)
-        offsets = np.concatenate([[0], np.cumsum(counts)]).astype(np.int64)
-        coords = shapely.get_coordinates(geoms).ravel()
-
-        frm = np.concatenate([g.edge_from[kept],
-                              np.array([e["from_node"] for e in added], dtype=np.int64)])
-        to = np.concatenate([g.edge_to[kept],
-                             np.array([e["to_node"] for e in added], dtype=np.int64)])
-        arrays = {
-            "lon": lon,
-            "lat": lat,
-            "from_index": idx.node_index(frm),
-            "to_index": idx.node_index(to),
-            "coord_offsets": offsets,
-            "coords": coords,
-        }
-        return arrays
-
     def playback(self, run_id: str) -> dict:
         """Built on each call (a debug endpoint); the bundle is what the app caches."""
-        return {"friends": [
-            {**{k: v for k, v in f.items() if k in _PLAYBACK_META},
-             **{k: f[k].tolist() for k in _PLAYBACK_ARRAYS}}
-            for f in self._playback_arrays(self._run(run_id))
-        ]}
+        return playback_payload(self._playback_arrays(self._run(run_id)))
 
     def playback_bundle(self, run_id: str) -> bytes:
         """``playback`` as an array bundle; friend ``i``'s arrays are named ``"{i}.<field>"``."""
@@ -1233,31 +1077,12 @@ class PlaygroundService:
         return run.bundle("playback.bin", lambda: self._build_playback_bundle(run))
 
     def _build_playback_bundle(self, run: _Run) -> bytes:
-        return encode_playback(self._playback_arrays(run))
+        return encode_playback_bundle(self._playback_arrays(run))
 
     def _playback_arrays(self, run: _Run) -> list[dict]:
         # Under the run lock: colours change on rename, and traces are shared state.
         with run.lock:
-            return self._build_playback_arrays(run)
-
-    @staticmethod
-    def _build_playback_arrays(run: _Run) -> list[dict]:
-        # Search positions are the run's node and edge indices (see ``_RunIndex``).
-        out = []
-        for fid, res in run.searches.items():
-            n = res.visited_nodes
-            out.append({
-                "friendId": fid,
-                "color": run.friend_colors[fid],
-                "stepCount": res.step_count,
-                "settleNode": res.settle_pos,
-                "settleStep": np.arange(1, n + 1, dtype=np.int64),
-                "settleDist": res.settle_dist,
-                "settlePredEdge": res.settle_edge,
-                "discoverNode": res.discover_pos,
-                "discoverStep": res.discover_step,
-            })
-        return out
+            return playback_arrays(run.searches, run.friend_colors)
 
     def events(self, run_id: str, friend_id: str, offset: int = 0, limit: int = 1000) -> dict:
         trace = self._run(run_id).trace(friend_id)
