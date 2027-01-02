@@ -319,3 +319,38 @@ def test_setting_google_search_after_init_updates_shop_sources(tmp_path: Path) -
 
     svc.google_search = None
     assert [type(s) for s in svc._shop_sources] == [OsmShopSource]
+
+
+def test_lifespan_wires_google_and_osm_shop_sources_and_tears_down(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.main import app
+    from fastapi.testclient import TestClient
+
+    from tests.test_api import _write_cache
+
+    cache = tmp_path / "cache"
+    _write_cache(cache)
+    monkeypatch.setenv("TRN_CACHE_DIR", str(cache))
+    monkeypatch.setenv("TRN_GOOGLE_PLACE_CACHE", str(cache / "google_place_ids.sqlite"))
+    monkeypatch.setenv("TRN_METRICS_DB", str(cache / "metrics.sqlite"))
+
+    with TestClient(app) as client:
+        assert client.get("/api/health").json() == {"ok": True}
+        assert app.state.service is not None
+        assert app.state.google_search is not None
+        assert app.state.google_places is not None
+        assert app.state.metrics is not None
+        assert app.state.service.google_search is app.state.google_search
+        assert [type(s) for s in app.state.service._shop_sources] == [
+            GoogleShopSource,
+            OsmShopSource,
+        ]
+        google_source = app.state.service._shop_sources[0]
+        assert isinstance(google_source, GoogleShopSource)
+        assert google_source._search_client is app.state.google_search
+
+    assert app.state.service is None
+    assert app.state.google_search is None
+    assert app.state.google_places is None
+    assert app.state.metrics is None
