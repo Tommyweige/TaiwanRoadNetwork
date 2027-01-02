@@ -11,6 +11,7 @@ import {
   TREE_OPACITY_PLAYING,
   TREE_OPACITY_SETTLED,
 } from "./layers";
+import { slicePreparedRun } from "./timeSlice";
 import { meetingTitle, trimPath } from "./routeGeometry";
 
 // 3 nodes, 2 edges: e0 = 0->1, e1 = 1->2
@@ -553,5 +554,50 @@ describe("spotlight mode (> 10 friends)", () => {
     expect(dimCount).toBe(11);
     expect(focusCount).toBe(1);
     expect(mapData<string>(all, "route-labels", "getText")).toHaveLength(1);
+    const dimProps = props(all, "route-dim");
+    const casingProps = props(all, "route-casing");
+    const coreProps = props(all, "route-core");
+    expect(dimProps.getWidth).toBe(2.6);
+    expect(casingProps.getWidth).toBe(9);
+    expect(coreProps.getWidth).toBe(4.5);
+    const coreOffsets = mapData<number>(all, "route-core", "getOffset");
+    const casingOffsets = mapData<number>(all, "route-casing", "getOffset");
+    expect(casingOffsets[0]! * 9).toBeCloseTo(coreOffsets[0]! * 4.5, 6);
+    const dimOffsets = mapData<number>(all, "route-dim", "getOffset");
+    const firstDimDatum = (dimProps.data as { offset: number }[])[0]!;
+    expect(dimOffsets[0]! * 2.6).toBeCloseTo(firstDimDatum.offset * 4.5, 6);
+  });
+});
+
+describe("sliced search layers", () => {
+  it("emits chunked tree and frontier layers capped by activeChunks and hides roads", () => {
+    const sliced = slicePreparedRun(run, 1);
+    const all = buildLayers({
+      run,
+      result,
+      stepOf: () => 1,
+      finished: false,
+      reveal: 0,
+      sliced: { run: sliced, activeChunks: 1 },
+    });
+    expect(all.map((l) => l.id)).toEqual(["roads", "tree-a-c0", "tree-b-c0", "frontier-a-c0", "frontier-b-c0"]);
+    expect(props(all, "roads").visible).toBe(false);
+    expect(props(all, "roads").opacity).toBe(0);
+    expect(props(all, "tree-a-c0").getOffset).toBe(-0.5);
+    expect(props(all, "tree-b-c0").getOffset).toBe(0.5);
+    expect(props(all, "frontier-a-c0").visible).toBe(true);
+
+    const finished = buildLayers({
+      run,
+      result,
+      stepOf: () => 1,
+      finished: true,
+      reveal: 1,
+      sliced: { run: sliced, activeChunks: 2 },
+    });
+    expect(finished.filter((l) => l.id.startsWith("frontier-")).every((l) => l.props.visible === false)).toBe(true);
+    for (const tree of finished.filter((l) => l.id.startsWith("tree-"))) {
+      expect(tree.props.opacity).toBeCloseTo(TREE_OPACITY_SETTLED, 5);
+    }
   });
 });
