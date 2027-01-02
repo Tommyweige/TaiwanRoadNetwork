@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
 
 from app import coverage, metro
+from app.algorithms.traffic import describe_traffic, sample_curve
 from app.geocode import Geocoder, GeocodeUnavailable
 from app.places.categories import SHOP_CATEGORY_IDS, ordered_categories
 from app.places.google_place_id import GooglePlaceIdResolver
@@ -131,6 +132,8 @@ class SolveRequest(BaseModel):
     friends: list[Friend] = Field(min_length=1, max_length=20)
     objective: Literal["min_sum", "minimax"] = "min_sum"
     routing: Literal["time", "distance"] = "time"
+    departure_time: str | None = Field(default=None, max_length=16)
+    day_type: Literal["auto", "weekday", "weekend", "holiday"] = "auto"
     destination: LatLng | None = None
     categories: list[str] = Field(default_factory=list, max_length=8)
 
@@ -268,6 +271,17 @@ class Shop(BaseModel):
     google_place_id: str | None = None
 
 
+class TrafficInfo(BaseModel):
+    day_type: Literal["weekday", "weekend", "holiday"]
+    holiday_name: str | None = None
+    is_holiday: bool = False
+    hour: float
+    time_label: str
+    car_multiplier: float
+    scooter_multiplier: float
+    warning: str | None = None
+
+
 class SolveOk(BaseModel):
     status: Literal["ok"]
     run_id: str
@@ -284,6 +298,7 @@ class SolveOk(BaseModel):
     nearby_places: list[Place]
     shops: list[Shop] = Field(default_factory=list)
     notes: list[str]
+    traffic_info: TrafficInfo | None = None
 
 
 class SnapFailedFriend(BaseModel):
@@ -427,6 +442,18 @@ def metro_routes() -> MetroRoutesResponse:
     return MetroRoutesResponse(routes=metro.metro_routes())
 
 
+@app.get("/api/traffic/curve")
+def traffic_curve(
+    day_type: Literal["auto", "weekday", "weekend", "holiday"] = "auto",
+    departure_time: str | None = Query(default=None, max_length=16),
+) -> dict:
+    info = describe_traffic(departure_time=departure_time, day_type_override=day_type)
+    return {
+        "info": info,
+        "points": sample_curve(info["day_type"], step_minutes=30),
+    }
+
+
 @app.get("/api/graph/status", response_model=GraphStatus)
 def graph_status(request: Request) -> GraphStatus:
     service = getattr(request.app.state, "service", None)
@@ -542,10 +569,20 @@ def meeting_solve(body: SolveRequest, request: Request, service: Service):
         friends = [f.model_dump() for f in body.friends]
         if body.destination is not None:
             return service.solve_fixed(
-                friends, body.destination.model_dump(), routing=body.routing
+                friends,
+                body.destination.model_dump(),
+                routing=body.routing,
+                departure_time=body.departure_time,
+                day_type=body.day_type,
             )
         return service.solve(
-            friends, body.objective, body.categories, client_ip=ip, routing=body.routing
+            friends,
+            body.objective,
+            body.categories,
+            client_ip=ip,
+            routing=body.routing,
+            departure_time=body.departure_time,
+            day_type=body.day_type,
         )
     finally:
         slots.release()

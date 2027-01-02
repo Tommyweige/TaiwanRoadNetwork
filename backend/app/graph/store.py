@@ -17,6 +17,12 @@ import pandas as pd
 import shapely
 from shapely import STRtree
 
+from app.algorithms.traffic import (
+    EXPRESSWAY_HIGHWAYS,
+    HIGHWAY_CONGESTION_WEIGHT,
+    SIGNAL_DELAY_CAR_S,
+    SIGNAL_DELAY_SCOOTER_S,
+)
 from app.algorithms.weights import route_speeds_array
 
 # Metres per degree, chosen so a buffer of ``buffer_m`` metres in degrees is never shorter
@@ -103,7 +109,19 @@ class RoadGraph:
             if self.has_maxspeed
             else np.zeros(len(edges), dtype=np.float64)
         )
+        self.has_signals = "has_signal" in nodes.columns
+        self.node_has_signal = (
+            nodes["has_signal"].fillna(False).to_numpy(dtype=bool)
+            if self.has_signals
+            else np.zeros(len(self.node_id), dtype=bool)
+        )
         highways = edges["highway"].tolist() if "highway" in edges.columns else [""] * len(edges)
+        hw_lower = [str(h or "").strip().lower() for h in highways]
+        self.edge_congestion_weight = np.fromiter(
+            (HIGHWAY_CONGESTION_WEIGHT.get(h, 0.50) for h in hw_lower),
+            dtype=np.float64,
+            count=len(hw_lower),
+        )
         self.edge_speed_car_mps = route_speeds_array(highways, "car", self.edge_maxspeed_kmh) / 3.6
         self.edge_speed_scooter_mps = (
             route_speeds_array(highways, "scooter", self.edge_maxspeed_kmh) / 3.6
@@ -118,10 +136,14 @@ class RoadGraph:
         self.edge_from_pos = self._node_pos(self.edge_from)
         self.edge_to_pos = self._node_pos(self.edge_to)
         # Intersections touching at least one surface (non-expressway) road are valid meeting spots.
-        surface_edge = np.array(
-            [str(h or "").strip().lower() not in {"motorway", "motorway_link", "trunk", "trunk_link"} for h in highways],
+        surface_edge = np.fromiter(
+            (h not in EXPRESSWAY_HIGHWAYS for h in hw_lower),
             dtype=bool,
+            count=len(hw_lower),
         )
+        to_signal = surface_edge & self.node_has_signal[self.edge_to_pos]
+        self.edge_signal_delay_car_s = np.where(to_signal, SIGNAL_DELAY_CAR_S, 0.0)
+        self.edge_signal_delay_scooter_s = np.where(to_signal, SIGNAL_DELAY_SCOOTER_S, 0.0)
         meeting_ok = np.zeros(len(self.node_id), dtype=bool)
         if surface_edge.any():
             meeting_ok[self.edge_from_pos[surface_edge]] = True

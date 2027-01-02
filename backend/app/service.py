@@ -48,6 +48,10 @@ import shapely
 from app.algorithms.dijkstra import Dijkstra
 from app.algorithms.fast import SearchGraph, SearchResult, search, warm_up
 from app.algorithms.trace import Trace
+from app.algorithms.traffic import (
+    HIGHWAY_CONGESTION_WEIGHT,
+    describe_traffic,
+)
 from app.algorithms.weights import (
     effective_speed_kmh,
     scooter_graph_view,
@@ -238,7 +242,13 @@ def _copy_result(result: dict) -> dict:
 class _RunIndex:
     """Node / edge index maps for one run (see module docstring)."""
 
-    def __init__(self, region: Region, overlay: SnapOverlay) -> None:
+    def __init__(
+        self,
+        region: Region,
+        overlay: SnapOverlay,
+        car_multiplier: float = 1.0,
+        scooter_multiplier: float = 1.0,
+    ) -> None:
         g = region.graph
         self.real_ids = region.node_ids
         self.virtual_ids = np.array(sorted(overlay.virtual_nodes, reverse=True), dtype=np.int64)
@@ -292,8 +302,25 @@ class _RunIndex:
             ],
             dtype=np.float64,
         )
-        self.edge_time_car = np.concatenate([g.edge_time_car_s[kept], added_time_car])
-        self.edge_time_scooter = np.concatenate([g.edge_time_scooter_s[kept], added_time_scooter])
+        added_cong_w = np.array(
+            [HIGHWAY_CONGESTION_WEIGHT.get(str(e.get("highway") or "").strip().lower(), 0.50) for e in added],
+            dtype=np.float64,
+        )
+        cong_w = np.concatenate([g.edge_congestion_weight[kept], added_cong_w])
+        car_factor = 1.0 + (float(car_multiplier) - 1.0) * cong_w
+        scooter_factor = 1.0 + (float(scooter_multiplier) - 1.0) * cong_w
+        base_car = np.concatenate([g.edge_time_car_s[kept], added_time_car])
+        base_scooter = np.concatenate([g.edge_time_scooter_s[kept], added_time_scooter])
+        sig_car = np.concatenate([g.edge_signal_delay_car_s[kept], np.zeros(len(added), dtype=np.float64)])
+        sig_scooter = np.concatenate([
+            g.edge_signal_delay_scooter_s[kept], np.zeros(len(added), dtype=np.float64)
+        ])
+        self.edge_time_car = base_car * car_factor + sig_car
+        self.edge_time_scooter = np.where(
+            self.edge_scooter_ok,
+            base_scooter * scooter_factor + sig_scooter,
+            np.inf,
+        )
         self.meeting_ok_mask = np.concatenate([
             g.node_meeting_ok[np.searchsorted(g.node_id, self.real_ids)],
             np.zeros(len(self.virtual_ids), dtype=bool),
@@ -590,6 +617,8 @@ class PlaygroundService:
         categories: list[str] | None = None,
         client_ip: str | None = None,
         routing: str = "time",
+        departure_time: str | None = None,
+        day_type: str = "auto",
     ) -> dict:
         """Snap ``friends`` and either rank real shops or pick one intersection.
 
@@ -602,9 +631,16 @@ class PlaygroundService:
             missing = self._shop_cache_message()
             if missing is not None:
                 return {"status": "no_shop", "message": missing}
+        traffic_info = describe_traffic(
+            departure_time=departure_time, day_type_override=day_type  # type: ignore[arg-type]
+        )
+        car_mult = float(traffic_info["car_multiplier"])
+        scooter_mult = float(traffic_info["scooter_multiplier"])
         obj_key: str | list = [objective, categories, routing] if categories else [objective, routing]
         if routing == "time":
             obj_key = [objective, categories] if categories else objective
+        if departure_time is not None or day_type != "auto":
+            obj_key = [obj_key, traffic_info["day_type"], round(car_mult, 2), round(scooter_mult, 2)]
         key = self._request_key(friends, obj_key)
         run = self._lookup(key)
         if run is not None:
@@ -630,7 +666,9 @@ class PlaygroundService:
             if cut_off:
                 unreachable = cut_off
                 break
-            index = _RunIndex(region, overlay)
+            index = _RunIndex(
+                region, overlay, car_multiplier=car_mult, scooter_multiplier=scooter_mult
+            )
             sources = {f["friend_id"]: overlay.results[f["friend_id"]].node_id for f in friends}
             try:
                 meeting = meeting_from_results(
@@ -649,9 +687,13 @@ class PlaygroundService:
                 if not shops:
                     return {"status": "no_shop", "message": NO_SHOP_MESSAGE}
                 return self._store_run(
-                    key, friends, region, overlay, index, meeting, shops=shops, routing=routing
+                    key, friends, region, overlay, index, meeting,
+                    shops=shops, routing=routing, traffic_info=traffic_info,
                 )
-            return self._store_run(key, friends, region, overlay, index, meeting, routing=routing)
+            return self._store_run(
+                key, friends, region, overlay, index, meeting,
+                routing=routing, traffic_info=traffic_info,
+            )
 
         return {
             "status": "unreachable",
@@ -660,7 +702,12 @@ class PlaygroundService:
         }
 
     def solve_fixed(
-        self, friends: list[dict], destination: dict, routing: str = "time"
+        self,
+        friends: list[dict],
+        destination: dict,
+        routing: str = "time",
+        departure_time: str | None = None,
+        day_type: str = "auto",
     ) -> dict:
         """Route each of ``friends`` to the fixed ``destination`` (lat, lng): no 集合點 search.
 
@@ -669,11 +716,18 @@ class PlaygroundService:
         destination's id is ``DESTINATION_ID``) or "unreachable".
         """
         dest = (float(destination["lng"]), float(destination["lat"]))
-        fixed_key = (
+        traffic_info = describe_traffic(
+            departure_time=departure_time, day_type_override=day_type  # type: ignore[arg-type]
+        )
+        car_mult = float(traffic_info["car_multiplier"])
+        scooter_mult = float(traffic_info["scooter_multiplier"])
+        fixed_key: list = (
             ["fixed", round(dest[0], 6), round(dest[1], 6)]
             if routing == "time"
             else ["fixed", round(dest[0], 6), round(dest[1], 6), routing]
         )
+        if departure_time is not None or day_type != "auto":
+            fixed_key = [*fixed_key, traffic_info["day_type"], round(car_mult, 2), round(scooter_mult, 2)]
         key = self._request_key(friends, fixed_key)
         run = self._lookup(key)
         if run is not None:
@@ -700,7 +754,9 @@ class PlaygroundService:
             if cut_off:
                 unreachable = cut_off
                 break
-            index = _RunIndex(region, overlay)
+            index = _RunIndex(
+                region, overlay, car_multiplier=car_mult, scooter_multiplier=scooter_mult
+            )
             dst_node = overlay.results[DESTINATION_ID].node_id
             results = index.search(
                 {fid: overlay.results[fid].node_id for fid in names},
@@ -723,8 +779,11 @@ class PlaygroundService:
                 results=results, tie_note="",
             )
             snap = overlay.results[DESTINATION_ID]
-            return self._store_run(key, friends, region, overlay, index, meeting,
-                                   (snap.snapped_lon, snap.snapped_lat), routing=routing)
+            return self._store_run(
+                key, friends, region, overlay, index, meeting,
+                (snap.snapped_lon, snap.snapped_lat),
+                routing=routing, traffic_info=traffic_info,
+            )
 
         return {
             "status": "unreachable",
@@ -1064,7 +1123,8 @@ class PlaygroundService:
     def _store_run(self, key, friends, region, overlay, index: _RunIndex, meeting: MeetingResult,
                    meeting_lonlat: tuple[float, float] | None = None,
                    shops: list[dict] | None = None,
-                   routing: str = "time") -> dict:
+                   routing: str = "time",
+                   traffic_info: dict | None = None) -> dict:
         """Store a solved run. ``meeting_lonlat`` overrides the meeting node's position
         (a fixed destination may be a virtual snap node). ``shops`` makes the top shop
         the result instead of the intersection."""
@@ -1146,6 +1206,7 @@ class PlaygroundService:
             "nearby_places": nearby,
             "shops": public_shops,
             "notes": list(NOTES),
+            "traffic_info": traffic_info,
         }
         for res in meeting.results.values():
             res.release()

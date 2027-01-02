@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState } from "react";
-import { Check, Navigation, Share } from "lucide-react";
+import { Check, Navigation, Share, TriangleAlert } from "lucide-react";
 import { selectedPointLabel } from "../map/pointLabel";
 import { schemeRouteColor, useColorScheme } from "../theme";
 import type { SolveOk } from "../types/api";
@@ -138,6 +138,12 @@ export default function ResultPanel({
   return (
     <section className="result">
       <div className="result-hero">
+        {result.traffic_info?.warning && (
+          <p className="traffic-holiday-banner result-hero__holiday" role="status">
+            <TriangleAlert size={15} aria-hidden />
+            <span>{result.traffic_info.warning}</span>
+          </p>
+        )}
         <h2 className="result-hero__title">
           <span className="sr-only">{title}：</span>
           <span className="result-hero__place">{placeName}</span>
