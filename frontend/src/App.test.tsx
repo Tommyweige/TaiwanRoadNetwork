@@ -1701,6 +1701,36 @@ describe("App", () => {
     expect(screen.queryByRole("button", { name: "查看結果" })).toBeNull();
   });
 
+  it("displays 總車程 in hero KPI and re-solves directly when toggling 公平 / 省時 in result view", async () => {
+    fakeApi.solve.mockImplementation((req: SolveRequest) => {
+      const ok = solveOk(req);
+      ok.run_id = `run-${req.objective}`;
+      ok.total_duration_s = 1320;
+      ok.max_duration_s = 600;
+      ok.friends = ok.friends.map((f, idx) => ({ ...f, duration_s: idx === 0 ? 300 : idx === 1 ? 420 : 600 }));
+      return Promise.resolve(ok);
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    await clickMap(user, 121.52, 25.05);
+    await clickMap(user, 121.53, 25.06);
+    await clickMap(user, 121.54, 25.07);
+    await chooseRestaurant(user);
+    await user.click(screen.getByRole("button", { name: "找集合點" }));
+
+    expect(await screen.findByRole("heading", { name: /^集合點：/ })).toBeTruthy();
+    expect(document.querySelector(".result-hero__summary")?.textContent).toContain("總車程 22 分鐘");
+    expect(document.querySelector(".objective-callout")).toBeNull();
+
+    fakeApi.solve.mockClear();
+    await user.click(screen.getByRole("radio", { name: "省時" }));
+
+    await waitFor(() => expect(fakeApi.solve).toHaveBeenCalledTimes(1));
+    expect((fakeApi.solve.mock.calls[0]![0] as SolveRequest).objective).toBe("min_sum");
+    expect(screen.getByRole("heading", { name: /^集合點：/ })).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "省時" }).getAttribute("aria-checked")).toBe("true");
+  });
+
   it("on a phone, shows collapsed result peek and keeps PrimaryAction accessible when collapsed in edit view", async () => {
     phone = true;
     const user = userEvent.setup();
